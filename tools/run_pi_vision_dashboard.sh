@@ -4,6 +4,11 @@ set -eu
 PROJECT_DIR="${TELESCOPE_OPTICAL_TRACKING_CONTROL_DIR:-${TELESCOPE_CONTROL_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}}"
 VENV_DIR="${TELESCOPE_OPTICAL_TRACKING_CONTROL_VENV:-${TELESCOPE_CONTROL_VENV:-$PROJECT_DIR/.venv}}"
 TELESCOPE_HOST="${CELESTRON_TELESCOPE_HOST:-192.168.1.231}"
+CAMERA_SOURCE="${TELESCOPE_CAMERA_SOURCE:-picamera2}"
+CAMERA_DEVICE="${TELESCOPE_CAMERA_DEVICE:-picamera2:0}"
+CAMERA_WIDTH="${TELESCOPE_CAMERA_WIDTH:-640}"
+CAMERA_HEIGHT="${TELESCOPE_CAMERA_HEIGHT:-480}"
+CAMERA_FPS="${TELESCOPE_CAMERA_FPS:-20}"
 LOCAL_IP=$(/usr/bin/ip -4 route get "$TELESCOPE_HOST" 2>/dev/null | /usr/bin/awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
 if [ -z "$LOCAL_IP" ]; then
     # HTTP must still start when Wi-Fi/DHCP or the telescope route is late.
@@ -15,8 +20,8 @@ fi
 cd "$PROJECT_DIR"
 export PYTHONPATH="$PROJECT_DIR"
 exec "$VENV_DIR/bin/python" "$PROJECT_DIR/tools/vision_dashboard.py" \
-    --mode live-run --source picamera2 --device picamera2:0 \
-    --width 640 --height 480 --fps 20 \
+    --mode live-run --source "$CAMERA_SOURCE" --device "$CAMERA_DEVICE" \
+    --width "$CAMERA_WIDTH" --height "$CAMERA_HEIGHT" --fps "$CAMERA_FPS" \
     --hil-host "$LOCAL_IP" --hil-port 2000 --hil-route-target "$TELESCOPE_HOST" \
     --hil-envelope-degrees 0 --hil-display-span-degrees 5 \
     --hil-dispatch-rate-hz 4 --host 0.0.0.0 --allow-lan --port 8000 \

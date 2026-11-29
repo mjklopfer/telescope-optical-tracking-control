@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["ruff>=0.9,<1"]
 desktop-vision = ["numpy>=1.24", "opencv-contrib-python>=4.8"]
+zwo-asi = ["zwoasi==0.2.0"]
 
 [project.urls]
 Repository = "https://github.com/mjklopfer/telescope-optical-tracking-control"
@@ -26,6 +27,7 @@ Issues = "https://github.com/mjklopfer/telescope-optical-tracking-control/issues
 [tool.setuptools]
 py-modules = [
   "celestron_probe",
+  "camera_sources",
   "endpoint_lock",
   "motor_control",
   "network_info",

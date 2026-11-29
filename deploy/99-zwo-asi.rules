@@ -1,0 +1,3 @@
+# Permit non-root astronomy applications to open ZWO ASI USB cameras.
+# 03c3 is ZWO's USB vendor ID; this does not alter permissions for other USB devices.
+SUBSYSTEM=="usb", ATTR{idVendor}=="03c3", MODE="0666", TAG+="uaccess"

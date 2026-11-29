@@ -1,6 +1,35 @@
-# Development resume checkpoint — 2026-11-25
+# Development resume checkpoint — 2026-11-29
 
-## 2026-11-25 closeout update
+## Current handoff — 2026-11-29
+
+- The core ASI120MM Mini live-video problem is solved on the pi-top Raspberry
+  Pi 3B+ (`192.168.1.209` during verification). The full dashboard on port
+  `8000` sustained advancing 640x480 frames at approximately 24-25 processed
+  FPS through the direct ZWO SDK.
+- The same camera and replacement cable also sustained approximately 97 FPS at
+  320x240, 54 FPS at 640x480, and 13.5 FPS at 1280x960 in the isolated direct
+  SDK benchmark with no SDK timeouts or dropped frames.
+- `deploy/99-zwo-asi.rules` fixes the post-reboot USB permission regression.
+  The earlier `Camera removed` state was caused by a `root:root 0664` device
+  node, not a failed camera or cable.
+- Camera controls and their hardware-reported limits now populate dynamically.
+  Requested FPS choices are explicitly labeled application caps because the
+  ASI SDK does not expose a definitive supported-FPS table.
+- The Camera Capture Lab on port `8010` remains an intentionally separate
+  diagnostic. Keep it stopped during normal port-8000 operation because the
+  ASI camera has exclusive process ownership.
+- Bridge/motor integration was not tested on the pi-top because no companion
+  Bridge was listening on port `2000`. The dashboard correctly kept video live
+  while reporting motor control unavailable.
+- Dashboard service installation and reboot-to-ready verification on the
+  pi-top, a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
+  concurrent multi-camera workers, and bounded optical tracking remain open.
+  The authoritative queue is [TODO.md](TODO.md).
+
+The sections below preserve earlier telescope-Pi and optical-control evidence.
+Addresses are historical and must be rediscovered before reuse.
+
+## Historical 2026-11-25 closeout update
 
 - Used the companion application's existing discovery implementation, not a new
   scanner. It found the physical SkyQLink/WiFly RN-171 at `192.168.1.231:2000`,
@@ -29,7 +58,7 @@
 - No real-camera closed-loop tracking or fresh physical movement was performed
   during this closeout.
 
-## Frozen state
+## Historical paused state
 
 Development was deliberately paused after a live lunar test with the Moon very
 near zenith. Do not use that geometry to judge normal azimuth tracking. The
@@ -40,15 +69,15 @@ The short-lived change that made adaptive feed-forward the default was undone.
 The default outer-loop preset is again **Off — latest position only**. Feed-forward
 presets remain available for later controlled evaluation.
 
-## Live system addresses and services
+## Historical system addresses and services
 
 - Raspberry Pi: `192.168.1.149`
 - Telescope Wi-Fi interface: `192.168.1.231:2000`
 - Tracking dashboard: `http://192.168.1.149:8000/`
 - Pi user services: `celestron-bridge.service` and
   `telescope-vision-dashboard.service`
-- Pi deployment directories: `/home/mklopfer/vision-tracking` and
-  `/home/mklopfer/celestron-telescope-network-control`
+- Pi deployment directories: `~/vision-tracking` and
+  `~/celestron-telescope-network-control`
 
 ## Verified during this session
 
@@ -95,7 +124,7 @@ presets remain available for later controlled evaluation.
   validation.
 - Focused position-control and reconnect tests passed locally.
 
-## Important unresolved behavior
+## Earlier unresolved behavior retained for control-architecture context
 
 - **Required architecture correction:** The Control Bridge must be the single
   persistent owner and authority for the telescope TCP/Wi-Fi session. The vision
@@ -195,8 +224,48 @@ presets remain available for later controlled evaluation.
 8. Only after latest-position control converges should Conservative/Auto
    feed-forward be evaluated as an optional improvement.
 
-## Repository state
+## ASI120MM Mini capture investigation - November 29, 2026
 
-This checkpoint is included with the 2026-11-25 closeout changes. Generated
-captures and runtime logs remain local and are intentionally excluded from Git.
+The new isolated Camera Capture Lab passed its synthetic producer, browser/API,
+and AVI paths at approximately 20 FPS. On the telescope Pi/Trixie host, the
+ASI120MM Mini was discovered and its controls enumerated, but direct Python/C++
+SDK, Lin_guider-style buffer flushing, and INDI continuous-video tests did not
+sustain advancing frames. The Allsky native capture loop recovered real 640x480
+frames at only approximately 0.25 FPS while handling USB timeouts/resets. This
+was a host-specific ASI/Pi capture problem below the dashboard, not a generic
+tracking-loop or camera failure.
+
+KStars 3.6.2 is running on the Pi with an isolated camera profile targeting the
+separate ASI INDI server on port 7626. Device/property enumeration passed. A
+1-second 1280x960 preview and five consecutive 0.1-second previews returned FITS
+images, while KStars live video remained at exactly zero FPS. The complete
+hardware and test matrix is in
+`docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md`. No firmware was flashed and
+the prepared DWC FIQ boot-parameter experiment was not applied.
+
+That investigation document records what is verified, failed, ruled out,
+suspected and still untested. The former telescope-Pi transport experiments
+remain optional compatibility research; they are not prerequisites for the
+working pi-top path.
+
+The second-host test subsequently passed on the pi-top Pi 3B+ Rev 1.3 with its
+older kernel 5.10 environment. The same ASI120MM Mini and replacement cable
+sustained approximately 97 FPS at 320x240, 54 FPS at 640x480, and 13.5 FPS at
+1280x960 with zero SDK timeouts or dropped frames. The immediate priority is no
+longer camera replacement: cross-test the pi-top SDK on the telescope Pi, then
+separate board hardware from kernel/OS behavior with matched software.
+
+The full dashboard integration subsequently passed on that pi-top at port 8000:
+640x480 ZWO frames advanced continuously at approximately 24-25 processed FPS,
+and the MJPEG feed remained live. The apparent post-reboot `Camera removed`
+failure was a USB permission regression (`root:root 0664`), not a camera fault;
+`deploy/99-zwo-asi.rules` now persists vendor-scoped access. The UI dynamically
+reports the SDK exposure/gain capabilities and ranges, while clearly labeling
+FPS entries as tested requested caps. Bridge/motor integration was not tested
+there because no Bridge service was listening on port 2000.
+
+## Repository state at this checkpoint
+
+Generated captures and runtime logs remain local and are intentionally excluded
+from Git.
 

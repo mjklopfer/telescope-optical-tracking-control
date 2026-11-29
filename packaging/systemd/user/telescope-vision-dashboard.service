@@ -13,6 +13,7 @@ TimeoutStopSec=5
 KillMode=control-group
 SendSIGKILL=yes
 Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/telescope-optical-tracking-control/environment
 
 [Install]
 WantedBy=default.target

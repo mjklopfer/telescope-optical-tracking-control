@@ -7,6 +7,7 @@ try:
     import cv2
     import numpy as np
     from tools.vision_dashboard import (BrightObjectTracker, VisionDashboardEngine,
+                                        camera_source_for_device,
                                         create_feature_tracker,
                                         estimate_backlash_breakpoint,
                                         hil_marker_from_status, hil_target_from_pixel,
@@ -53,6 +54,13 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('zero encoder marker at center', dashboard)
         self.assertIn('manual — center here', dashboard)
         self.assertIn("rate:number(document.getelementbyid('manualjogspeed').value)", dashboard)
+        self.assertIn('selected camera role', dashboard)
+        self.assertIn('primary tracking camera', dashboard)
+        self.assertIn('preview / acquisition camera', dashboard)
+        self.assertIn('three expected frame periods', dashboard)
+        self.assertIn('selected rate met; preview only (<8 fps)', dashboard)
+        self.assertIn('tracking ready (≥8 fps)', dashboard)
+        self.assertNotIn('has not advanced for more than 1.5 seconds.`', dashboard)
 
     @staticmethod
     def frame(points):
@@ -208,6 +216,41 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('<img id="video" alt="Live tracking camera">', dashboard)
         self.assertIn("window.addEventListener('load'", dashboard)
         self.assertIn('CAMERA UNAVAILABLE — RESUME DISABLED', dashboard)
+
+    def test_camera_transport_and_role_selection(self):
+        self.assertEqual(camera_source_for_device('picamera2:0'), 'picamera2')
+        self.assertEqual(camera_source_for_device('/dev/video0'), 'v4l2')
+        self.assertEqual(camera_source_for_device('zwoasi:0'), 'zwoasi')
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.cameras = [{
+            'device': 'zwoasi:0', 'available': True,
+            'roles': [{'value': 'tracking'}, {'value': 'acquisition'}],
+            'settings': [{'width': 640, 'height': 480, 'fps': 30.0}],
+        }]
+        engine.set_camera('zwoasi:0', 640, 480, 30, 'acquisition')
+        self.assertEqual(engine.desired_source, 'zwoasi')
+        self.assertEqual(engine.camera_role, 'acquisition')
+        engine.hil_controller = MagicMock()
+        with self.assertRaisesRegex(ValueError, 'Primary tracking camera'):
+            engine.set_hil_enabled(True)
+
+    def test_capture_retry_adopts_requested_camera_before_open(self):
+        engine = VisionDashboardEngine(
+            source='picamera2', device='picamera2:0', ui_mode='live')
+        engine.desired_source = 'zwoasi'
+        engine.device = 'zwoasi:0'
+        opened_sources = []
+        capture = MagicMock()
+
+        def open_requested_source():
+            opened_sources.append(engine.source)
+            engine.stop_event.set()
+            return capture
+
+        engine._open_capture = open_requested_source
+        engine._capture_once()
+        self.assertEqual(opened_sources, ['zwoasi'])
+        capture.release.assert_called_once()
 
     def test_hybrid_mode_keeps_camera_and_supplies_known_target(self):
         engine = VisionDashboardEngine(

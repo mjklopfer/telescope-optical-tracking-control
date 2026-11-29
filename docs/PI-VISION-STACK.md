@@ -8,11 +8,12 @@ client connection and command bounded physical movement only after output is arm
 
 ## Test host and installed base
 
-Validated on 2026-11-22 on a Raspberry Pi 3B+, Raspberry Pi OS Trixie 32-bit
-(`armv7l`), Python 3.13.5. The isolated environment is:
+The base optical/control stack was validated on 2026-11-22 on a Raspberry Pi
+3B+, Raspberry Pi OS Trixie 32-bit (`armv7l`), Python 3.13.5. The recommended
+checkout and isolated environment are:
 
 ```text
-/home/mklopfer/telescope-optical-tracking-control/.venv
+~/telescope-optical-tracking-control/.venv
 ```
 
 It uses the operating system's OpenCV 4.10.0, NumPy 2.2.4, SciPy 1.15.3 and
@@ -42,17 +43,17 @@ a camera reopen. The complete detected manifest is available read-only at
 `/api/camera-controls`. USB/V4L2 devices without Picamera2 control enumeration use
 the documented conservative fallback limits.
 
-The camera-only probe is at `tools/vision_tracker_probe.py` in this repository and
-was copied to `/home/mklopfer/telescope-optical-tracking-control/tools`. It never commands motors.
+The camera-only probe is at `tools/vision_tracker_probe.py` in this repository.
+It never commands motors.
 A 640x480 USB-camera bright-centroid run processed 96 frames in 5.012 seconds
 (19.15 FPS, mean processing time 52.0 ms). This does not include a detector,
 registration, Kalman/PID, web display or motor I/O.
 
 ## Candidate source inventory
 
-Candidate repositories are shallow source checkouts below
-`/home/mklopfer/telescope-optical-tracking-control/candidates`. They were not installed into the
-system Python and have no telescope authority.
+Candidate repositories were evaluated as shallow source checkouts below the
+repository's `candidates` directory. They were not installed into the system
+Python and have no telescope authority.
 
 | Candidate and exact checkout | Useful material | Current result / boundary |
 | --- | --- | --- |
@@ -114,7 +115,7 @@ python tools/vision_dashboard.py --mode display-only --source v4l2 --device /dev
 From another computer, create an SSH tunnel and open the local URL:
 
 ```console
-ssh -L 8000:127.0.0.1:8000 mklopfer@raspberrypi.local
+ssh -L 8000:127.0.0.1:8000 <pi-user>@raspberrypi.local
 # Open http://127.0.0.1:8000
 ```
 
@@ -143,16 +144,71 @@ outside the request path so an absent or failing camera does not prevent the pag
 or Bridge controls from loading. On the validated Pi, `auto` selects the USB UVC
 camera in preference to a generic video node.
 
+The same selector also lists Raspberry Pi CSI/Picamera2 cameras and native ZWO
+ASI SDK cameras. Assign the active device one role:
+
+- **Primary tracking camera** supplies the optical error used for mount output.
+- **Preview / acquisition camera** supplies a selectable live view but cannot
+  enable optical motor output.
+- **Imaging / recording camera** is reserved for image/telemetry recording and
+  likewise cannot drive the mount.
+
+Camera transports are independent and individually enableable. ZWO is an
+optional backend and must never replace or disable Picamera2 or generic V4L2.
+The intended concurrent arrangement can use ZWO for Primary tracking while a Pi
+CSI or USB webcam remains active for Preview/acquisition or Imaging/recording.
+Failure or disablement of one backend must leave the others usable.
+
+The present capture worker opens one selected camera at a time; role assignment
+makes authority explicit, but simultaneous capture from multiple enabled roles
+is still an implementation item. Complete that work by adding one independently
+supervised capture worker per enabled role, not by replacing the existing camera
+paths. Install ZWO support with `tools/install_zwo_asi_support.sh`. The ASI SDK is
+proprietary and optional, so missing SDK/Python/USB permission is reported beside
+the camera without preventing Picamera2 or V4L2 operation. The ASI120 family
+requires valid SDK ROI dimensions; the application offers 640x480 and
+sensor-bounded presets.
+
+### Tested ASI120MM Mini compatibility status (2026-11-29)
+
+- The dashboard and isolated lab discover the ASI120MM Mini and read its
+  controls.
+- KStars/INDI individual exposures return FITS frames, including five
+  consecutive 0.1-second requests.
+- Standard Python/C++ SDK and INDI continuous-video paths do not sustain an
+  advancing stream on the telescope Pi 3B+/Trixie 32-bit USB path. Small ROI,
+  RAW8, manual bandwidth and high-speed ON/OFF did not resolve it; kernel logs
+  show repeated `dwc_otg` USB resets.
+- The same camera and replacement cable pass direct SDK streaming on the older
+  pi-top Pi 3B+/kernel 5.10 environment: approximately 97 FPS at 320x240,
+  54 FPS at 640x480 and 13.5 FPS at 1280x960, with zero timeouts or SDK drops.
+  This rules out the camera and cable as the primary cause and makes the
+  telescope-Pi board/kernel/SDK combination the compatibility target.
+- The full dashboard on the pi-top now passes live integration on port 8000 at
+  640x480 and approximately 24-25 processed FPS with a 30 FPS requested cap.
+  A persistent vendor-scoped udev rule fixes the reboot-time USB permission;
+  the separate port-8010 Camera Capture Lab remains stopped during normal use.
+- A native Allsky `capture_ZWO` recovery process returns real frames at only
+  approximately 0.25 FPS. It is diagnostic, not tracking-ready.
+- The authoritative test matrix, suspected causes, remaining experiments,
+  production architecture and release gates are in
+  [ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md](ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md).
+- The slow alternating-frame behavior applies only to the telescope-Pi Allsky
+  diagnostic. It does not describe the pi-top direct-SDK dashboard, which
+  sustains advancing video. Closed-loop motor tracking remains separately
+  unverified.
+- The UI reports `Camera live` only after it has received a fresh frame; old
+  offline/retry text is cleared on successful capture.
+
 Start Control Bridge first, with no other data client, then run:
 
 ```console
-PYTHONPATH=/home/mklopfer/telescope-optical-tracking-control \
-  /home/mklopfer/telescope-optical-tracking-control/.venv/bin/python \
-  /home/mklopfer/telescope-optical-tracking-control/tools/vision_dashboard.py \
-  --mode live-run --device auto --hil-host 192.168.1.149 --hil-port 2000 \
+cd ~/telescope-optical-tracking-control
+PYTHONPATH="$PWD" .venv/bin/python tools/vision_dashboard.py \
+  --mode live-run --device auto --hil-host 127.0.0.1 --hil-port 2000 \
   --hil-envelope-degrees 5 --hil-display-span-degrees 5 \
   --hil-dispatch-rate-hz 4 --host 0.0.0.0 --allow-lan --port 8000 \
-  --log-directory /home/mklopfer/telescope-optical-tracking-control/logs/live-optical
+  --log-directory "$PWD/logs/live-optical"
 ```
 
 ### Automatic Pi startup
@@ -163,7 +219,7 @@ The legacy Celestron Control Bridge remains a separate companion service from
 requires that proxy. Neither project requires a root-owned service file:
 
 ```console
-cd /home/mklopfer/telescope-optical-tracking-control
+cd ~/telescope-optical-tracking-control
 ./tools/install_pi_dashboard_service.sh
 ```
 
@@ -292,14 +348,13 @@ the requested target.
 Start the Control Bridge first, with no other client connected. Then run:
 
 ```console
-PYTHONPATH=/home/mklopfer/telescope-optical-tracking-control \
-  /home/mklopfer/telescope-optical-tracking-control/.venv/bin/python \
-  /home/mklopfer/telescope-optical-tracking-control/tools/vision_dashboard.py \
-  --mode synthetic-hardware-loop --hil-host 192.168.1.149 \
+cd ~/telescope-optical-tracking-control
+PYTHONPATH="$PWD" .venv/bin/python tools/vision_dashboard.py \
+  --mode synthetic-hardware-loop --hil-host 127.0.0.1 \
   --hil-port 2000 --hil-envelope-degrees 5 --hil-display-span-degrees 5 \
   --hil-dispatch-rate-hz 4 \
   --host 0.0.0.0 --allow-lan --port 8000 \
-  --log-directory /home/mklopfer/telescope-optical-tracking-control/logs/synthetic-hardware-loop
+  --log-directory "$PWD/logs/synthetic-hardware-loop"
 ```
 
 Replace the bridge address with the Pi or computer actually running the bridge.

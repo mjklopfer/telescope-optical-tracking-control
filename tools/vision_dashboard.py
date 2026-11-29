@@ -8,7 +8,7 @@ IDs, serves an MJPEG preview and sends timestamped telemetry over a WebSocket.
 Examples:
   python tools/vision_dashboard.py --source synthetic --polarity dark
   python tools/vision_dashboard.py --source v4l2 --device /dev/video1
-  ssh -L 8000:127.0.0.1:8000 mklopfer@raspberrypi.local
+  ssh -L 8000:127.0.0.1:8000 <pi-user>@raspberrypi.local
 
 Then open http://127.0.0.1:8000. The server binds to loopback by default.
 """
@@ -33,11 +33,21 @@ import time
 import cv2
 import numpy as np
 
+from camera_sources import CAMERA_ROLES, ZwoCapture, enumerate_zwo_cameras
 from network_info import route_source_address
 
 
+def camera_source_for_device(device):
+    device = str(device)
+    if device.startswith('picamera2:'):
+        return 'picamera2'
+    if device.startswith('zwoasi:'):
+        return 'zwoasi'
+    return 'v4l2'
+
+
 def enumerate_cameras():
-    """Return Pi/libcamera and Linux V4L2 capture devices."""
+    """Return Pi/libcamera, Linux V4L2 and ZWO ASI capture devices."""
     cameras = []
     try:
         from picamera2 import Picamera2
@@ -45,6 +55,9 @@ def enumerate_cameras():
             cameras.append({
                 'device': f'picamera2:{index}',
                 'name': f"{info.get('Model', 'Raspberry Pi CSI camera')} (Picamera2)",
+                'transport': 'picamera2', 'available': True,
+                'roles': list(CAMERA_ROLES),
+                'settings_source': 'application presets',
                 'settings': [
                     {'width': 640, 'height': 480, 'fps': 30.0},
                     {'width': 640, 'height': 480, 'fps': 20.0},
@@ -81,7 +94,13 @@ def enumerate_cameras():
         except (OSError, subprocess.SubprocessError):
             pass
         if settings:
-            cameras.append({'device': device, 'name': name, 'settings': settings})
+            cameras.append({
+                'device': device, 'name': f'{name} (USB / V4L2)',
+                'transport': 'v4l2', 'available': True,
+                'roles': list(CAMERA_ROLES),
+                'settings_source': 'V4L2 advertised modes',
+                'settings': settings})
+    cameras.extend(enumerate_zwo_cameras())
     return cameras
 
 
@@ -454,6 +473,7 @@ class VisionDashboardEngine:
                  bridge_recovery_quiet_seconds=8):
         self.source, self.device = source, device
         self.desired_source = source
+        self.camera_role = 'tracking'
         self.ui_mode = ui_mode
         self.aim_mode = 'center'
         self.aim_point = (.5, .5)
@@ -495,6 +515,8 @@ class VisionDashboardEngine:
         self.camera_device_auto = str(self.device).lower() == 'auto'
         if str(self.device).startswith('picamera2:'):
             self.source = self.desired_source = 'picamera2'
+        elif str(self.device).startswith('zwoasi:'):
+            self.source = self.desired_source = 'zwoasi'
         self.camera_reopen_requested = False
         self.camera_recovery_requested = False
         self.camera_recovery_count = 0
@@ -504,6 +526,7 @@ class VisionDashboardEngine:
         self.camera_recovery_result = None
         self.camera_metadata = {}
         self.camera_control_ranges = {}
+        self.camera_capabilities = {}
         self.camera_auto_exposure = True
         self.camera_gain_locked = False
         self.camera_software_ae_last = 0.0
@@ -654,6 +677,14 @@ class VisionDashboardEngine:
                 target=self._bridge_monitor, name='bridge-status', daemon=True)
             self.bridge_monitor_thread.start()
         self._start_camera_inventory()
+        # The ZWO SDK exposes process-global camera state.  Opening a camera
+        # during discovery while the capture worker opens the same device can
+        # let the discovery close invalidate the live capture handle.  Finish
+        # the initial inventory before assigning the camera to its single
+        # long-lived capture owner.
+        if (self.desired_source == 'zwoasi' and
+                self.camera_inventory_thread is not None):
+            self.camera_inventory_thread.join(timeout=10.0)
         self.camera_recovery_requested = False
         self.thread = threading.Thread(target=self._run, name='vision-capture', daemon=True)
         self.thread.start()
@@ -669,13 +700,13 @@ class VisionDashboardEngine:
                 with self.lock:
                     self.cameras = cameras
                     if self.camera_device_auto and cameras:
-                        preferred = next((camera for camera in cameras
-                                          if 'usb' in camera['name'].lower()
-                                          or 'uvc' in camera['name'].lower()), cameras[0])
+                        available = [camera for camera in cameras
+                                     if camera.get('available', True)]
+                        preferred = next((camera for camera in available
+                                          if camera.get('transport') == 'v4l2'),
+                                         available[0] if available else cameras[0])
                         self.device = preferred['device']
-                        self.desired_source = ('picamera2'
-                                               if self.device.startswith('picamera2:')
-                                               else 'v4l2')
+                        self.desired_source = camera_source_for_device(self.device)
                         self.camera_reopen_requested = True
                 self.camera_inventory_status = (
                     f'Camera discovery complete: {len(cameras)} capture device(s) found.')
@@ -1037,6 +1068,14 @@ class VisionDashboardEngine:
             capture = Picamera2(index)
             self.camera_control_ranges = normalize_camera_controls(
                 capture.camera_controls)
+            self.camera_capabilities = {
+                'manual_exposure': 'ExposureTime' in capture.camera_controls,
+                'automatic_exposure': 'AeEnable' in capture.camera_controls,
+                'manual_gain': 'AnalogueGain' in capture.camera_controls,
+                'automatic_gain': 'AeEnable' in capture.camera_controls,
+                'resolution_source': 'Picamera2 advertised configuration',
+                'frame_rate_source': 'Picamera2 requested frame rate',
+            }
             configuration = capture.create_video_configuration(
                 main={'size': (self.width, self.height), 'format': 'RGB888'},
                 controls={'FrameRate': self.requested_fps})
@@ -1050,7 +1089,22 @@ class VisionDashboardEngine:
             capture.set_controls(controls)
             capture.start()
             return capture
+        if self.source == 'zwoasi':
+            capture = ZwoCapture(
+                self.device, self.width, self.height, self.requested_fps)
+            self.camera_control_ranges = capture.control_ranges()
+            self.camera_capabilities = capture.capabilities()
+            capture.start(self.camera_auto_exposure,
+                          self.camera_manual_exposure_us,
+                          self.camera_manual_gain)
+            return capture
         self.camera_control_ranges = {}
+        self.camera_capabilities = {
+            'manual_exposure': False, 'automatic_exposure': False,
+            'manual_gain': False, 'automatic_gain': False,
+            'resolution_source': 'V4L2 advertised modes',
+            'frame_rate_source': 'V4L2 advertised modes',
+        }
         device = int(self.device) if str(self.device).isdigit() else self.device
         capture = cv2.VideoCapture(device)
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
@@ -1269,6 +1323,10 @@ class VisionDashboardEngine:
         if not self.hil_controller:
             raise ValueError('Hardware-loop mode was not enabled at launch')
         if enabled:
+            if self.camera_role != 'tracking':
+                raise ValueError(
+                    'Assign the selected camera the Primary tracking camera role '
+                    'before enabling motor output')
             status = self.hil_controller.status()
             if status.get('connection') != 'live':
                 raise ValueError('Motor link is not live; wait for fresh encoder feedback')
@@ -1586,8 +1644,7 @@ class VisionDashboardEngine:
         # camera capture draining. Their synthetic targets replace detector
         # output for control, but the live background exposes CSI/USB capture
         # failures that occur only while the mount is moving.
-        self.desired_source = (('picamera2' if str(self.device).startswith('picamera2:')
-                                else 'v4l2')
+        self.desired_source = (camera_source_for_device(self.device)
                                if mode in ('live', 'hybrid', 'transfer') else 'synthetic')
         self.aim_mode = 'center'
         self.aim_point = (.5, .5)
@@ -2296,6 +2353,14 @@ class VisionDashboardEngine:
     def refresh_cameras(self):
         if self.hil_enabled:
             raise ValueError('Turn tracking output OFF before refreshing cameras')
+        # Do not probe an actively streaming ZWO device from a second SDK
+        # handle.  The existing inventory remains authoritative until capture
+        # is stopped or a different backend is selected.
+        if self.source == 'zwoasi' and self.capture is not None:
+            self.camera_inventory_status = (
+                'ZWO camera is active; retained the current camera inventory '
+                'to avoid interrupting live video.')
+            return self.cameras
         self._start_camera_inventory()
         return self.cameras
 
@@ -2363,7 +2428,7 @@ class VisionDashboardEngine:
             target=worker, name='camera-recovery', daemon=True)
         self.camera_recovery_thread.start()
 
-    def set_camera(self, device, width, height, fps):
+    def set_camera(self, device, width, height, fps, role='tracking'):
         if self.hil_enabled:
             raise ValueError('Turn tracking output OFF before changing cameras')
         device = str(device)
@@ -2371,11 +2436,18 @@ class VisionDashboardEngine:
         camera = next((item for item in self.cameras if item['device'] == device), None)
         if not camera:
             raise ValueError('Refresh cameras and select an available capture device')
+        if not camera.get('available', True):
+            raise ValueError(camera.get('error') or
+                             'Selected camera needs its driver or USB access configured')
+        supported_roles = {item['value'] for item in camera.get('roles', CAMERA_ROLES)}
+        if role not in supported_roles:
+            raise ValueError('Select a role supported by that camera')
         if not any(item['width'] == width and item['height'] == height
                    and abs(item['fps'] - fps) < .01 for item in camera['settings']):
             raise ValueError('Select a resolution and frame rate advertised by that camera')
         self.device, self.width, self.height, self.requested_fps = device, width, height, fps
-        self.desired_source = ('picamera2' if device.startswith('picamera2:') else 'v4l2')
+        self.camera_role = role
+        self.desired_source = camera_source_for_device(device)
         self.camera_reopen_requested = True
         self.feature_tracker = None
         self.feature_roi_pending = None
@@ -2409,9 +2481,12 @@ class VisionDashboardEngine:
         self.camera_exposure_value = exposure_value
         self.camera_manual_exposure_us = exposure_time_us
         self.camera_manual_gain = analogue_gain
-        if self.source != 'picamera2' or not self.capture:
-            if str(self.device).startswith('picamera2:'):
+        if self.source not in ('picamera2', 'zwoasi') or not self.capture:
+            if str(self.device).startswith(('picamera2:', 'zwoasi:')):
                 self.camera_reopen_requested = True
+            return
+        if self.source == 'zwoasi':
+            self.capture.set_exposure(automatic, exposure_time_us, analogue_gain)
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else
@@ -3197,8 +3272,16 @@ class VisionDashboardEngine:
     def _capture_once(self):
         started = time.monotonic()
         frame_index = 0
+        last_processed_monotonic = None
         consecutive_capture_timeouts = 0
         try:
+            # A previous source can fail before the frame loop gets a chance to
+            # observe ``desired_source``.  Adopt the requested source before
+            # opening so camera recovery can switch from a failed CSI device to
+            # USB/V4L2 or native ASI without restarting the whole service.
+            with self.lock:
+                self.source = self.desired_source
+                self.camera_reopen_requested = False
             self.capture = self._open_capture()
             while not self.stop_event.is_set():
                 cycle = time.monotonic()
@@ -3247,8 +3330,30 @@ class VisionDashboardEngine:
                 else:
                     ok, frame = self.capture.read()
                     if not ok:
-                        raise RuntimeError('Camera/video source stopped returning frames')
+                        consecutive_capture_timeouts += 1
+                        if self.source == 'zwoasi' and consecutive_capture_timeouts <= 5:
+                            self.stop_event.wait(.05)
+                            continue
+                        detail = getattr(self.capture, 'last_error', None)
+                        raise RuntimeError(
+                            'Camera/video source stopped returning frames' +
+                            (f': {detail}' if detail else ''))
+                    consecutive_capture_timeouts = 0
+                    if self.source == 'zwoasi':
+                        self.camera_metadata = dict(self.capture.metadata)
                     gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+                # Drain hardware cameras continuously so their buffers remain
+                # healthy, but cap expensive detection/JPEG/tracking work at
+                # the selected frame rate. The ASI120MM Mini can deliver well
+                # above 30 FPS at small ROIs; the tracker does not need to burn
+                # Pi CPU processing every native frame.
+                if self.source != 'synthetic' and self.requested_fps > 0:
+                    period = 1.0 / self.requested_fps
+                    if (last_processed_monotonic is not None and
+                            cycle - last_processed_monotonic < period):
+                        continue
+                    last_processed_monotonic = cycle
                 self._adjust_locked_gain_exposure(gray, cycle)
                 gray = self._apply_image_curve(gray)
                 gray = self._apply_image_orientation(gray)
@@ -3385,10 +3490,11 @@ class VisionDashboardEngine:
                     'transfer_function_test': (dict(self.transfer_state)
                                                if self.ui_mode == 'transfer' else None),
                     'camera_device': self.device,
+                    'camera_role': self.camera_role,
                     'camera_settings': {'width': self.width, 'height': self.height,
                                         'fps': self.requested_fps},
                     'camera_auto': {
-                        'available': self.source == 'picamera2',
+                        'available': self.source in ('picamera2', 'zwoasi'),
                         'enabled': self.camera_auto_exposure,
                         'gain_locked': self.camera_gain_locked,
                         'agc_locked': (not self.camera_auto_exposure and
@@ -3404,6 +3510,7 @@ class VisionDashboardEngine:
                             for name in ('ExposureValue', 'ExposureTime', 'AnalogueGain')
                             if name in self.camera_control_ranges
                         },
+                        'capabilities': dict(self.camera_capabilities),
                     },
                     'image_curve': {'black': self.curve_black,
                                     'white': self.curve_white,
@@ -3423,6 +3530,10 @@ class VisionDashboardEngine:
                 with self.frame_ready:
                     self.jpeg = data.tobytes()
                     self.telemetry = telemetry
+                    self.camera_recovery_status = (
+                        f'Camera live: {self.device} is delivering fresh '
+                        f'{width}x{height} frames.')
+                    self.camera_recovery_result = 'live'
                     self._record(telemetry, selected)
                     self.frame_ready.notify_all()
                 frame_index += 1
@@ -3450,6 +3561,7 @@ class VisionDashboardEngine:
                 ui_mode=self.ui_mode,
                 tracking_mode=self.tracking_mode,
                 camera_device=self.device,
+                camera_role=self.camera_role,
                 cameras=self.cameras,
                 camera_inventory_status=self.camera_inventory_status,
                 image_curve={'black': self.curve_black,
@@ -3461,8 +3573,8 @@ class VisionDashboardEngine:
                     'vertical': ('reversed' if self.image_vertical_reversed
                                  else 'normal')},
                 camera_auto={
-                    'available': self.source == 'picamera2' or
-                                 str(self.device).startswith('picamera2:'),
+                    'available': self.source in ('picamera2', 'zwoasi') or
+                                 str(self.device).startswith(('picamera2:', 'zwoasi:')),
                     'enabled': self.camera_auto_exposure,
                     'gain_locked': self.camera_gain_locked,
                     'agc_locked': (not self.camera_auto_exposure and
@@ -3477,6 +3589,7 @@ class VisionDashboardEngine:
                         name: dict(self.camera_control_ranges[name])
                         for name in ('ExposureValue', 'ExposureTime', 'AnalogueGain')
                         if name in self.camera_control_ranges},
+                    'capabilities': dict(self.camera_capabilities),
                 })
             snapshot['camera_recovery'] = {
                 'in_progress': self.camera_recovery_in_progress,
@@ -3625,7 +3738,8 @@ class VisionDashboardEngine:
                 self.recover_camera_service()
             elif action == 'set_camera':
                 self.set_camera(message['device'], message['width'],
-                                message['height'], message['fps'])
+                                message['height'], message['fps'],
+                                message.get('role', 'tracking'))
             elif action == 'set_camera_exposure':
                 self.set_camera_exposure(
                     message.get('automatic', True), message.get('exposure_value', 0),
@@ -3746,7 +3860,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('live-run', 'display-only', 'synthetic-hardware-loop'),
                         default='live-run')
-    parser.add_argument('--source', choices=('synthetic', 'v4l2', 'picamera2', 'file'),
+    parser.add_argument('--source', choices=('synthetic', 'v4l2', 'picamera2', 'zwoasi', 'file'),
                         default='synthetic')
     parser.add_argument('--device', default='auto')
     parser.add_argument('--width', type=int, default=640)
@@ -3781,8 +3895,7 @@ def main():
     elif args.mode == 'live-run':
         if not args.hil_host:
             raise SystemExit('live-run mode requires --hil-host')
-        args.source = ('picamera2' if str(args.device).startswith('picamera2:')
-                       else 'v4l2')
+        args.source = camera_source_for_device(args.device)
     if args.host not in ('127.0.0.1', 'localhost', '::1') and not args.allow_lan:
         raise SystemExit('Non-loopback binding requires --allow-lan; SSH tunneling is recommended')
     if not 1 <= args.jpeg_quality <= 95 or not 1 <= args.threshold <= 254:
@@ -3804,7 +3917,7 @@ def main():
         hil_feedback_timeout_seconds=args.hil_feedback_timeout_seconds,
         hil_display_span_degrees=args.hil_display_span_degrees,
         ui_mode=('live' if args.mode == 'live-run'
-                 or args.source in ('v4l2', 'picamera2', 'file') else 'demo'))
+                 or args.source in ('v4l2', 'picamera2', 'zwoasi', 'file') else 'demo'))
     app = create_app(engine)
     import uvicorn
     uvicorn.run(app, host=args.host, port=args.port, access_log=False,

@@ -1,0 +1,104 @@
+# Camera Capture Lab
+
+`tools/camera_capture_lab.py` is a standalone video-path test. It deliberately
+contains no telescope or motor control. Its purpose is to establish reliable
+camera capture, preview, recording, timing, and recovery before that producer
+is integrated into optical tracking.
+
+## Architecture
+
+One producer thread owns the camera and continuously reads frames into a small,
+bounded in-memory buffer. Browser preview and AVI recording consume the newest
+available frame. Slow consumers never gate the camera read loop; old frames are
+dropped when the buffer is full.
+
+The status endpoint reports requested and achieved FPS, total frames, frame
+age, timeouts, errors, buffer occupancy, recording status, and camera control
+capabilities.
+
+## Synthetic end-to-end test
+
+```bash
+cd ~/telescope-optical-tracking-control
+.venv/bin/python tools/camera_capture_lab.py \
+  --source synthetic --width 640 --height 480 --fps 20 --port 8010
+```
+
+Open `http://<raspberry-pi-address>:8010/`. Use **Start recording** and
+**Stop recording** to create a Motion-JPEG AVI under
+`~/.local/share/telescope-optical-tracking/captures`.
+
+## Direct ZWO SDK test
+
+```bash
+cd ~/telescope-optical-tracking-control
+PYTHONPATH="$PWD" .venv/bin/python tools/camera_capture_lab.py \
+  --source zwo --camera-index 0 \
+  --width 640 --height 480 --binning 1 --fps 30 \
+  --exposure-us 512 --gain 0 --bandwidth 40 \
+  --disable-recording --port 8010
+```
+
+## ZWO compatibility preview
+
+The compatibility backend uses Allsky's native `capture_ZWO` recovery loop:
+
+```bash
+cd ~/telescope-optical-tracking-control
+PYTHONPATH="$PWD" .venv/bin/python tools/camera_capture_lab.py \
+  --source zwo-allsky --camera-index 0 \
+  --width 640 --height 480 --binning 2 --fps 1 \
+  --exposure-us 10000 --gain 50 --port 8010
+```
+
+This is an opt-in diagnostic fallback, not the normal implementation. On the
+telescope Pi it delivered real frames at only about 0.25 FPS while recovering
+repeated USB timeouts/resets. Direct continuous video is already the verified
+path on the pi-top and does not require Allsky.
+
+Width must be divisible by 8 and height by 2. ZWO FPS is measured output, not a
+camera FPS register: exposure, ROI, binning, bit depth, USB bandwidth, and host
+performance determine the achieved rate.
+
+## Verified status on November 29, 2026
+
+- Synthetic source: **passed** at approximately 19.2–19.9 FPS when requested at
+  20 FPS on the Raspberry Pi.
+- Browser/API path: **passed**.
+- Recording path: **passed**; a 26-frame Motion-JPEG AVI was written while the
+  producer continued running.
+- ASI120MM Mini discovery and control enumeration: **passed**.
+- ASI120MM Mini continuous video on the telescope Pi/Trixie/kernel 6.18:
+  **failed**; the isolated worker received zero frames and repeated
+  `ZWO_IOError: Timeout` replies.
+- The same camera and replacement cable on the pi-top Pi 3B+/kernel 5.10:
+  **passed direct SDK streaming** at approximately 97 FPS at 320x240, 54 FPS at
+  640x480 and 13.5 FPS at 1280x960, with zero timeouts or SDK-dropped frames.
+- KStars/Ekos through the isolated INDI CCD server: **exposure mode passed**
+  (one 1-second preview and five consecutive 0.1-second previews); **live video
+  failed** with the stream ON but both FPS counters remaining zero.
+
+The complete hardware matrix, direct SDK, Allsky, INDI, and KStars/Ekos test
+record is maintained in
+[ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md](ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md).
+
+On the pi-top, the lab serves advancing 640x480 MJPEG video over the LAN at
+about 56 FPS with zero capture timeouts. Its old OpenCV 3.2 MJPEG AVI writer
+terminated the service and produced an incomplete file, so run this host with
+`--disable-recording`. The UI disables both recording controls and leaves live
+preview operating. A separate FFmpeg recorder remains required.
+
+The full port-8000 dashboard now uses this same direct SDK path on the pi-top
+and has passed fresh-frame and MJPEG checks at about 24-25 processed FPS. The
+lab remains an intentionally separate ad-hoc diagnostic on port 8010. Do not
+run both simultaneously: ASICamera2 camera ownership is exclusive, and the
+second process will fail to open or stream. The lab is not part of normal app
+startup.
+
+## Intended integration
+
+Once physical capture is reliable, move camera ownership into an isolated
+process and publish the latest frames through shared memory. The tracking
+engine, browser preview, and recorder should remain independent consumers.
+An SDK hang can then restart only the camera process without dropping telescope
+control.

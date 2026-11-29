@@ -1,0 +1,121 @@
+import unittest
+from unittest.mock import patch
+
+from camera_sources import ZwoCapture, enumerate_zwo_cameras
+
+
+class FakeCamera:
+    def __init__(self, index):
+        self.index = index
+        self.closed = False
+        self.started = False
+        self.values = {0: 12, 1: 5000}
+
+    def get_camera_property(self):
+        return {'Name': 'ASI120MM Mini', 'MaxWidth': 1280, 'MaxHeight': 960}
+
+    def get_controls(self):
+        return {
+            'Gain': {'MinValue': 0, 'MaxValue': 100, 'DefaultValue': 20,
+                     'ControlType': 0, 'IsWritable': True,
+                     'IsAutoSupported': True},
+            'Exposure': {'MinValue': 32, 'MaxValue': 1000000,
+                         'DefaultValue': 10000, 'ControlType': 1,
+                         'IsWritable': True, 'IsAutoSupported': True},
+            'BandWidth': {'MinValue': 40, 'MaxValue': 100,
+                          'DefaultValue': 80, 'ControlType': 6},
+        }
+
+    def set_roi(self, **values):
+        self.roi = values
+
+    def set_control_value(self, control, value, auto=False):
+        self.values[control] = value
+
+    def get_control_value(self, control):
+        return self.values[control], False
+
+    def start_video_capture(self):
+        self.started = True
+
+    def capture_video_frame(self, timeout=None):
+        import numpy as np
+        return np.zeros((480, 640), dtype=np.uint8)
+
+    def get_dropped_frames(self):
+        return 0
+
+    def stop_video_capture(self):
+        self.started = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeAsi:
+    ASI_IMG_RAW8 = 0
+    ASI_GAIN = 0
+    ASI_EXPOSURE = 1
+
+    def __init__(self):
+        self.library = None
+
+    def init(self, library):
+        self.library = library
+
+    def get_num_cameras(self):
+        return 1
+
+    def list_cameras(self):
+        return ['ASI120MM Mini']
+
+    Camera = FakeCamera
+
+
+class CameraSourceTests(unittest.TestCase):
+    def test_zwo_inventory_has_transport_roles_and_presets(self):
+        fake = FakeAsi()
+        cameras = enumerate_zwo_cameras(module=fake, library='fake-sdk.so')
+        self.assertEqual(cameras[0]['device'], 'zwoasi:0')
+        self.assertEqual(cameras[0]['transport'], 'zwoasi')
+        self.assertTrue(cameras[0]['available'])
+        self.assertEqual(cameras[0]['roles'][0]['value'], 'tracking')
+        self.assertIn({'width': 640, 'height': 480, 'fps': 30.0},
+                      cameras[0]['settings'])
+
+    @patch('camera_sources._usb_zwo_devices', return_value=['ASI120MM Mini'])
+    def test_usb_only_zwo_is_reported_as_setup_required(self, _usb):
+        class BrokenAsi(FakeAsi):
+            def list_cameras(self):
+                raise PermissionError('USB access denied')
+
+        cameras = enumerate_zwo_cameras(module=BrokenAsi(), library='fake-sdk.so')
+        self.assertFalse(cameras[0]['available'])
+        self.assertIn('setup required', cameras[0]['name'])
+        self.assertIn('USB access denied', cameras[0]['error'])
+
+    def test_zwo_capture_has_opencv_style_frame_and_controls(self):
+        capture = ZwoCapture('zwoasi:0', 640, 480, 30,
+                             library='fake-sdk.so', module=FakeAsi())
+        capture.start(True, 5000, 12)
+        ok, frame = capture.read()
+        self.assertTrue(ok)
+        self.assertEqual(frame.shape, (480, 640))
+        self.assertEqual(capture.metadata['ExposureTime'], 5000)
+        self.assertTrue(capture.capabilities()['automatic_exposure'])
+        self.assertTrue(capture.capabilities()['manual_gain'])
+        camera = capture.camera
+        capture.release()
+        self.assertIsNone(capture.camera)
+        self.assertTrue(camera.closed)
+
+    def test_native_helper_is_not_selected_for_injected_test_module(self):
+        capture = ZwoCapture('zwoasi:0', 640, 480, 30,
+                             library='fake-sdk.so', module=FakeAsi())
+        self.assertFalse(capture.native_available)
+        self.assertFalse(capture.allsky_available)
+        capture.release()
+
+
+if __name__ == '__main__':
+    unittest.main()
