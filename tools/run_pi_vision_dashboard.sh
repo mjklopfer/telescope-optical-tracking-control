@@ -19,6 +19,11 @@ fi
 
 cd "$PROJECT_DIR"
 export PYTHONPATH="$PROJECT_DIR"
+mkdir -p "$PROJECT_DIR/logs"
+if ! "$VENV_DIR/bin/python" "$PROJECT_DIR/tools/runtime_preflight.py" --json \
+        --output "$PROJECT_DIR/logs/runtime-preflight.json"; then
+    echo "Runtime preflight reported blocked requirements; attempting dashboard startup so its recovery UI remains available." >&2
+fi
 exec "$VENV_DIR/bin/python" "$PROJECT_DIR/tools/vision_dashboard.py" \
     --mode live-run --source "$CAMERA_SOURCE" --device "$CAMERA_DEVICE" \
     --width "$CAMERA_WIDTH" --height "$CAMERA_HEIGHT" --fps "$CAMERA_FPS" \

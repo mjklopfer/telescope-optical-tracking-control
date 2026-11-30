@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "application": "Telescope Optical Tracking Control",
+  "supported_python": ">=3.10",
+  "legacy_verified_python": "3.7.3 on Raspbian Buster; compatibility deployment only",
+  "capability_groups": {
+    "dashboard_core": {
+      "required": true,
+      "python_modules": ["fastapi", "uvicorn", "websockets", "psutil"],
+      "purpose": "Web dashboard, telemetry and service supervision"
+    },
+    "vision_core": {
+      "required": true,
+      "python_modules": ["numpy", "cv2"],
+      "opencv_functions": [
+        "VideoCapture", "cvtColor", "threshold", "findContours", "imencode",
+        "matchTemplate", "minMaxLoc", "Laplacian"
+      ],
+      "purpose": "Capture, threshold-object tracking, fallback reacquisition and MJPEG"
+    },
+    "feature_tracking": {
+      "required_for": "KCF, MOSSE or CSRT image-feature locks",
+      "recommended_package": "opencv-contrib-python>=4.8",
+      "runtime_symbols": ["TrackerKCF_create", "TrackerMOSSE_create", "TrackerCSRT_create"],
+      "fallback": "Built-in thresholded-object tracking; camera capture must remain live",
+      "notes": "Verify symbols at runtime. Package version alone does not prove tracker availability. ARM32/Python 3.7 may require a source build or OS upgrade because current wheels may not exist."
+    },
+    "zwo_camera": {
+      "required_for": "ZWO ASI camera capture",
+      "python_modules": ["zwoasi"],
+      "native_libraries": ["libASICamera2.so"],
+      "system_files": ["/etc/udev/rules.d/99-zwo-asi.rules"],
+      "installer": "tools/install_zwo_asi_support.sh"
+    },
+    "modern_pi_csi": {
+      "required_for": "Picamera2/libcamera CSI capture",
+      "python_modules": ["picamera2"],
+      "recommended_os_packages": ["python3-picamera2", "python3-libcamera"]
+    },
+    "legacy_pi_csi": {
+      "required_for": "Buster MMAL CSI compatibility capture",
+      "python_modules": ["picamera"],
+      "status": "Legacy compatibility only"
+    }
+  },
+  "installation_profiles": {
+    "supported_modern_pi": {
+      "python": ">=3.10",
+      "recommended_os_packages": [
+        "python3-venv", "python3-opencv", "python3-numpy", "python3-picamera2"
+      ],
+      "pip_install": ".venv/bin/pip install -e .",
+      "feature_tracker_install": ".venv/bin/pip install -e '.[feature-trackers]'"
+    },
+    "legacy_buster_pi": {
+      "python": "3.7.3 verified",
+      "opencv_observed": "3.2.0 without KCF, MOSSE or CSRT",
+      "expected_mode": "Threshold tracker fallback unless OpenCV-contrib is built separately"
+    }
+  },
+  "verification": {
+    "command": ".venv/bin/python tools/runtime_preflight.py --json",
+    "strict_feature_command": ".venv/bin/python tools/runtime_preflight.py --json --require-feature-tracker",
+    "boot_report": "logs/runtime-preflight.json"
+  }
+}

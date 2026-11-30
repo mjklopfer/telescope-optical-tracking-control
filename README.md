@@ -105,6 +105,20 @@ the repository's vendor-scoped udev rule. It requires administrator
 authentication for those system files. Native ASI cameras do not normally
 appear as `/dev/video*`; their absence from V4L2 is not a detection failure.
 
+The complete human and machine-readable runtime requirements are documented in
+[`docs/RUNTIME-REQUIREMENTS.md`](docs/RUNTIME-REQUIREMENTS.md) and
+[`runtime-requirements.json`](runtime-requirements.json). Verify the actual
+interpreter, OpenCV tracker symbols and camera backends with:
+
+```console
+.venv/bin/python tools/runtime_preflight.py --json
+```
+
+The managed Pi launcher writes the same check to
+`logs/runtime-preflight.json` at every start. Missing KCF/MOSSE/CSRT support is
+reported as degraded and uses the threshold tracker fallback; missing core
+dashboard or vision functions are reported as blocked.
+
 Results are host-dependent. On Configuration A, a Pi 3B+/Trixie/kernel 6.18 system,
 SDK discovery and controls work but direct continuous video times out and the
 native Allsky recovery path returns only about 0.25 FPS. The same physical
