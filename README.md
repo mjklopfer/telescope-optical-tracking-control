@@ -22,6 +22,10 @@ removed from it during this extraction.
   back to the built-in thresholded-object tracker; tracker failure does not stop
   camera capture or report the camera itself as offline.
 - Lost-target latch that freezes correction rather than hunting blindly.
+- A common object overlay across live feature, threshold, demo, hybrid and
+  transfer-function modes: every credible target uses the same bounding box,
+  object ID and centroid cross. Lost/reacquiring targets do not display a false
+  centroid until a credible position is available again.
 - A default-ON target-lock exposure hold freezes automatic exposure, exposure
   time and analogue gain while a credible optical lock is active. Its adjustable
   expiration restores the previous camera state even if the lock continues;

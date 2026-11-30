@@ -123,6 +123,7 @@
           <div id="videoStaleOverlay"><div>CAMERA FRAME STALE — NO LIVE VIDEO<small id="videoStaleText">Waiting for a current camera frame.</small></div></div>
         </div>
         <p id="videoHelp" style="color:var(--muted)">Click the image to select a tracking target.</p>
+        <p class="small"><b>Common object overlay:</b> green box + ID + centroid cross = selected credible target; amber = another detected object. The white cross is the tracking aim point, the blue circle is encoder-reported location, and purple is temporary manual placement.</p>
       </div>
       <aside id="liveControls" class="panel controls">
         <h2 id="controlPanelTitle">Live optical tracking</h2>
@@ -601,6 +602,25 @@
       if (selectedId != null && [...select.options].some(o => Number(o.value) === selectedId)) select.value = selectedId;
     }
 
+    function drawObjectIdentityOverlay(object, selected) {
+      const box=Array.isArray(object?.bbox)?object.bbox:[0,0,0,0];
+      const [x,y,w,h]=box.map(Number);
+      const centroidX=Number.isFinite(Number(object?.x))?Number(object.x):x+w/2;
+      const centroidY=Number.isFinite(Number(object?.y))?Number(object.y):y+h/2;
+      const color=selected?'#4ee38a':'#ffc857';
+      ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=selected?3:2;
+      ctx.strokeRect(x,y,w,h);ctx.font='bold 14px system-ui';ctx.fillText(`ID ${object.track_id}`,x,Math.max(14,y-4));
+      // A dark underlay keeps the shared centroid cross visible over Moon,
+      // daylight, threshold, feature-tracker and synthetic imagery.
+      ctx.strokeStyle='#081018cc';ctx.lineWidth=selected?5:4;ctx.beginPath();
+      ctx.moveTo(centroidX-7,centroidY);ctx.lineTo(centroidX+7,centroidY);
+      ctx.moveTo(centroidX,centroidY-7);ctx.lineTo(centroidX,centroidY+7);ctx.stroke();
+      ctx.strokeStyle=color;ctx.lineWidth=selected?3:2;ctx.beginPath();
+      ctx.moveTo(centroidX-7,centroidY);ctx.lineTo(centroidX+7,centroidY);
+      ctx.moveTo(centroidX,centroidY-7);ctx.lineTo(centroidX,centroidY+7);ctx.stroke();
+      return {x:centroidX,y:centroidY};
+    }
+
     function drawOverlay() {
       if (!state) return;
       if (overlay.width !== state.width || overlay.height !== state.height) {
@@ -610,13 +630,10 @@
       const cx=(state.aim_point?.x??.5)*overlay.width, cy=(state.aim_point?.y??.5)*overlay.height;
       ctx.strokeStyle='#ffffffaa'; ctx.lineWidth=1;
       ctx.beginPath(); ctx.moveTo(cx-18,cy); ctx.lineTo(cx+18,cy); ctx.moveTo(cx,cy-18); ctx.lineTo(cx,cy+18); ctx.stroke();
-      state.objects.forEach(object => {
-        const [x,y,w,h]=object.bbox; const selected=object.track_id===state.selected_track_id;
-        ctx.strokeStyle=selected?'#4ee38a':'#ffc857'; ctx.fillStyle=ctx.strokeStyle; ctx.lineWidth=selected?3:2;
-        ctx.strokeRect(x,y,w,h); ctx.font='bold 14px system-ui'; ctx.fillText(`ID ${object.track_id}`,x,Math.max(14,y-4));
-        ctx.beginPath(); ctx.moveTo(object.x-6,object.y); ctx.lineTo(object.x+6,object.y);
-        ctx.moveTo(object.x,object.y-6); ctx.lineTo(object.x,object.y+6); ctx.stroke();
-        if (selected && state.ui_mode!=='live') { ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(object.x,object.y); ctx.stroke(); }
+      (state.objects||[]).forEach(object => {
+        const selected=object.track_id===state.selected_track_id;
+        const centroid=drawObjectIdentityOverlay(object,selected);
+        if (selected && state.ui_mode!=='live') { ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(centroid.x,centroid.y); ctx.stroke(); }
       });
       const held=state.hardware_loop?.manual_lock_hold;
       if(held){const size=Number(held.box_fraction||.12),w=overlay.width*size,h=overlay.height*size,x=held.x*overlay.width-w/2,y=held.y*overlay.height-h/2;ctx.strokeStyle='#bd8cff';ctx.fillStyle='#bd8cff';ctx.lineWidth=4;ctx.setLineDash([8,4]);ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);ctx.font='bold 14px system-ui';ctx.fillText('Manual — Center Here',x,Math.min(overlay.height-5,y+h+18));}
