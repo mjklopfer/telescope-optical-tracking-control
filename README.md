@@ -153,7 +153,8 @@ exposure longer than one requested frame interval, so actual FPS can fall while
 the sensor gathers more light. **Maintain requested frame rate** caps automatic
 exposure through the dashboard's software AE/AGC loop to approximately
 `1 / requested FPS`, raises gain as needed, and clearly warns that the result
-can remain underexposed.
+can remain underexposed. This exposure budget does not guarantee the requested
+end-to-end rate when USB transfer or image processing is slower.
 
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
@@ -232,6 +233,12 @@ Configuration B full-stack run:
   22-25 FPS result but above the dashboard's 8 FPS general-operation floor.
 - Real-camera closed-loop optical tracking has not yet been verified on this
   full stack.
+- Live automatic-exposure strategy switching passed with the ASI120MM Mini. At
+  a 30 FPS request, frame-rate preservation held exposure at 33,000 µs and
+  raised gain to 100; low-light integration subsequently allowed exposure to
+  rise above 100,000 µs. Actual processing remained approximately 14-16 FPS,
+  proving the exposure cap works while also demonstrating that it cannot remove
+  separate USB/processing limits.
 
 Earlier Configuration A control/CSI evidence, retained for context:
 

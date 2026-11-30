@@ -33,6 +33,12 @@
   FPS while the Pi reported `get_throttled=0x80008`. Cooling/performance retest,
   a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
   concurrent multi-camera workers, and bounded real optical tracking remain open.
+- Automatic exposure now has two verified ZWO strategies. Low-light integration
+  permits exposures longer than a frame interval. Frame-rate preservation uses
+  a software AE/AGC loop; with 30 FPS requested it held exposure at 33,000 µs
+  and raised gain to 100 in the dark test scene. Actual processing was 14-16
+  FPS, so the exposure budget is enforced but USB/processing throughput remains
+  an independent limit.
   The authoritative queue is [TODO.md](TODO.md).
 
 The sections below preserve earlier Configuration A and optical-control evidence.
