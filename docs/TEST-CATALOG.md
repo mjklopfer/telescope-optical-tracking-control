@@ -13,6 +13,10 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
+November 30 closeout result: **153 tests passed, 2 optional OpenCV-contrib
+tracker tests skipped**. The skips cover unavailable CSRT symbols, not the
+built-in Template or threshold paths.
+
 The tests use fakes/synthetic frames unless a test explicitly says otherwise;
 they do not authorize or move physical hardware.
 
@@ -144,6 +148,13 @@ content rather than treating a running process as a functional system:
 ```console
 ss -ltnp | grep -E ':(2000|3000|8000|8010)\b'
 curl -fsS http://127.0.0.1:8000/api/status
+
+# Compact learning telemetry for an observer; safe during motion.
+curl -fsS http://127.0.0.1:8000/api/learning-status
+
+# One current processed frame, without and with server diagnostics.
+curl -fsS -o raw.jpg http://127.0.0.1:8000/api/frame/raw.jpg
+curl -fsS -o annotated.jpg http://127.0.0.1:8000/api/frame/annotated.jpg
 curl -fsS http://127.0.0.1:3000/status
 ```
 
@@ -172,6 +183,15 @@ Port 8010 should normally be absent when the dashboard is using ZWO.
   slows before engagement, and stops on real-pixel loss/nonlinear response.
   Focused tests passed; this correction has not completed a physical mapping
   acceptance run.
+- The fast optical-onset correction subsequently traversed approximately
+  0.284–0.290 degrees without accepting visible azimuth movement, so it was
+  removed from the normal workflow and retained as disabled experimental code.
+- On November 30 the restored bounded adaptive mapper persisted both physical
+  axis vectors independently: Azimuth `Left 29.85 / Down 3.20 px`, Elevation
+  `Right 1.54 / Down 11.74 px`. The ZWO feed advanced near 5.8 FPS, both encoders
+  were fresh, and Bridge upstream feedback was confirmed. Final elevation
+  return stalled with `0.200°` remaining at level 5; both measurements survived
+  but the combined profile remained unarmed. Return and Verify remain pending.
 - A native rate remained latched when the TCP path could not deliver Stop. The
   recovered first-traffic Stop held both encoders, but this proves cleanup only.
   Client-death and lease-expiry tests remain required after the Bridge-owned

@@ -63,18 +63,18 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   losing and later reacquiring the target begins a new bounded hold interval.
 - Automatic reacquisition only after two consistent, unique matches to the
   original selected image patch.
-- Adaptive camera-to-mount mapping that begins at no more than `0.05°` and treats
-  the selected movement as a maximum.
-- Directional backlash characterization retains separate positive-going and
-  negative-going hysteresis distances for both azimuth and elevation; probe
-  preload uses the value for its actual direction rather than one averaged gap.
-  Initial gear loading uses one continuous same-direction slew until coherent
-  image motion confirms engagement instead of pulsing Start/Stop inside the dead
-  travel. A known directional prior limits that load to the prior plus `0.08°`
-  and reduces it to native rate 1 before the expected engagement point; only an
-  unknown prior can use the absolute `0.50°` fallback bound. Edge-aware probes
-  use the measured image vector to begin toward frame center and reverse after a
-  bounded outward move.
+- Per-axis camera-to-mount mapping with separate **Learn Azimuth**, **Learn
+  Elevation**, **Learn Both**, and corresponding **Verify** operations. Azimuth
+  is the default next operation. A successful axis is saved immediately and a
+  failure on the other axis cannot erase it. Each axis vector includes both X
+  and Y pixel components, so a rotated camera is represented in the eventual
+  2×2 transform.
+- The default mapper uses the previously reliable adaptive axis probe with
+  separate positive- and negative-direction backlash priors. It takes up the
+  prior for the actual commanded direction, settles, then measures a bounded
+  image/encoder displacement. The newer fast onset learner and the older
+  multi-trial breakpoint fitter are both preserved as experimental code but are
+  disabled from normal Learn after failed physical runs.
 - Four editable **directional backlash training values** provide initial search
   priors. Early COSMOS 90GT WiFi Telescope measurements supply defaults of
   **azimuth +0.161° / -0.197°** and **elevation +0.200° / -0.200°**. The
@@ -90,10 +90,9 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   centroid cluster after post-move vibration settles,
   restores the exact previous exposure state afterward, and always attempts a
   bounded return to the starting encoder positions after success, failure, or abort.
-  Azimuth and elevation measurements are saved independently: if one axis
-  succeeds and the other fails, choose **Resume saved partial mapping** to keep
-  it and measure only the missing axis. Choose **Fully relearn both axes** to
-  deliberately replace both measurements; **Clear saved mapping** only erases
+  Azimuth and elevation measurements are saved independently. Choose the exact
+  axis operation from the menu; **Learn Both** deliberately runs both operations
+  in sequence. **Clear saved mapping** only erases
   the stored profile after warning that partial axes are included. **Abort
   learning** sends Stop but retains completed axes. Measured positive/negative
   backlash and median/spread are
@@ -139,10 +138,30 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   tracking-rate caps, immediate jog controls and a relative encoder marker.
 - Non-blocking camera discovery and recovery: the page and Bridge controls remain
   usable while a camera is absent or retrying.
-- External automation can use `GET /api/status`, `GET /api/camera-controls`,
-  `POST /api/command`, `/ws`, and `/video_feed`. A repository-local MCP facade
-  for dashboard camera/tracking/learning operations is future work; the
-  companion Celestron MCP is not that dashboard interface.
+- ZWO full-frame saturation protection: automatic-exposure/control transitions
+  that produce structureless white frames retain the last credible image for
+  preview and tracking until image detail returns. The audit records the rejected
+  histogram and camera controls. See
+  [camera failure paths](docs/CAMERA-FAILURE-PATHS.md) for observed stalls and
+  the verified dashboard-only restart sequence.
+- External automation can use `GET /api/status`, compact live learner telemetry
+  at `GET /api/learning-status`, `GET /api/camera-controls`, `POST
+  /api/command`, `/ws`, `/video_feed`, and one-shot raw/annotated JPEGs at
+  `/api/frame/raw.jpg` and `/api/frame/annotated.jpg`.
+  `vision_dashboard_mcp.py` is a read-only MCP observer over these endpoints.
+  Its `learning_status`, `wait_for_learning_update`, and `capture_frame` tools
+  let an AI follow pixel/encoder motion and exact per-trial rejection reasons
+  without opening another telescope socket. The companion Celestron MCP remains
+  the separate hardware-control interface.
+- Verbose JSONL audit logging is ON by default and is independent of optional
+  high-rate CSV telemetry. It records every browser/API command, button action,
+  submitted setting, result/error, learning update, Bridge state transition,
+  camera transient and automatic system action with wall-clock and monotonic
+  timestamps plus its origin. Credential-like fields are redacted. A one-second
+  camera evidence sample records mean, median, standard deviation, min/max,
+  dark/saturated percentages, a 16-bin luminance histogram, and current
+  exposure metadata. Isolated white-frame rejection has its own audit event.
+  The active path is reported as `audit_log.path` by `/api/status`.
 
 Physical optical closed-loop performance is still under supervised development.
 Passing software tests does not establish unattended tracking safety, mechanical
@@ -383,33 +402,36 @@ Latest mapping/control checkpoint:
 - Initial directional backlash priors are editable and persist by profile.
   Azimuth +0.161/-0.197 degrees are based on direct early measurements;
   elevation +0.200/-0.200 degrees remain provisional estimates.
-- A physical learning attempt retained its successful azimuth axis, then
-  stopped before elevation completed when encoder replies became stale despite
-  the dashboard TCP connection remaining open. Stop was sent and no later
-  trial or unverified return was started.
+- Earlier physical learning retained a useful azimuth axis, but subsequent
+  learner revisions either stopped on stale encoder replies or traversed about
+  `0.284–0.290°` without accepting the visually apparent displacement. The
+  normal path has therefore returned to the older bounded adaptive mapping
+  probe, now seeded by separate positive/negative backlash priors. Physical
+  acceptance of that restored path remains pending.
 - The existing Recover Bridge & Motor Link operation restored fresh replies
   from both encoders without restarting camera capture. The UI now treats a
   live socket with stale replies as unavailable for Learn/jog and tells the
   operator that recovery is required. Persistent staleness now starts the same
   full recovery automatically after a second monitor pass; recovery disarms
   motion and does not silently resume the previous learning or tracking run.
-- A later live learning run showed that the pre-correction initial gear load
-  could carry the selected feature completely out of frame. The deployed build
-  now bounds known-prior loading to prior + `0.08°` (approximately `0.24–0.28°`
-  with the current COSMOS priors), slows before expected engagement, and stops
-  after 0.15 seconds without real selected-target pixels or on a nonlinear
-  response. Focused range/edge tests passed; another physical learning run is
-  still required.
-- A provisional mapping can now be replaced through ordinary **Resume / learn
-  missing axis** without clearing backlash priors. The page warns when Resume
-  has no measured axis and will therefore run a full two-axis sequence; explicit
-  **Fully relearn** continues to require confirmation.
-- The four 2x2 transform coefficients are not yet editable in Live Mode and
-  there is no distinct **Verify imported profile** sequence. That workflow is
-  cataloged in `TODO.md`; current Resume and Full relearn are measurement runs,
-  not validation of an operator-entered transform.
+- The fast optical-onset learner and exhaustive six-trial breakpoint learner
+  remain in the source for later evaluation but are disabled in the normal UI.
+  Their observed long runtime, target-loss sensitivity and false no-motion
+  failures are not represented as solved.
+- The UI now provides explicit **Learn Azimuth**, **Learn Elevation**, and
+  **Learn Both Axes** actions. Each completed axis is saved immediately; Abort
+  stops the active axis without deleting a previously completed one, while
+  Clear saved mapping requires confirmation.
+- The four 2x2 transform coefficients are not yet editable in Live Mode. Verify
+  and Fine Tune actions exist for measured axes, but imported-profile numerical
+  tolerances and comparison remain cataloged in `TODO.md`.
 - OFF and RESUME / ON now render as distinct non-wrapping rocker buttons on
-  narrow/mobile layouts.
+  narrow/mobile layouts. A synchronized copy beside the live image keeps the
+  tracking arm visible while aiming; the lower detailed control remains.
+- Mapping provenance is displayed per axis: learner method, save time,
+  prior-assisted versus measured backlash, Verify result and Fine Tune result.
+  A retained two-axis pair whose final return failed is labeled unarmed rather
+  than ambiguously called a partial mapping.
 - The full local test result for this checkpoint is recorded in the release
   commit and [test catalog](docs/TEST-CATALOG.md); optional contrib-tracker
   cases can skip when those OpenCV symbols are absent.

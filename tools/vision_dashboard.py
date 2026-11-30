@@ -721,7 +721,10 @@ class VisionDashboardEngine:
         self.orientation_profile_path = (Path(data_root) /
             'vision-orientation-profiles.json')
         self.bridge_status = {'management_reachable': False, 'verified_proxy': False,
-                              'message': 'Bridge status not checked yet.'}
+                              'activation_state': 'not_checked',
+                              'message': 'Bridge status endpoint not checked yet.'}
+        self.bridge_management_ever_reachable = False
+        self.bridge_management_seen_since_restart = False
         self.bridge_status_next_poll = 0.0
         self.bridge_monitor_thread = None
         self.bridge_manual_reconnects = 0
@@ -813,11 +816,21 @@ class VisionDashboardEngine:
         self.feature_error = None
         self.log_directory = Path(log_directory).expanduser()
         self.lock = threading.RLock()
+        self.audit_lock = threading.Lock()
+        self.audit_verbose = True
+        self.audit_path = None
+        self.audit_last_camera_sample = 0.0
         self.frame_ready = threading.Condition(self.lock)
         self.stop_event = threading.Event()
         self.thread = None
         self.capture = None
         self.jpeg = None
+        self.camera_last_credible_gray = None
+        self.camera_last_credible_mean = None
+        self.camera_transient_candidate_count = 0
+        self.camera_transient_rejected_count = 0
+        self.camera_transient_last = None
+        self.target_selection_generation = 0
         # Keep the first WebSocket snapshot schema complete even when camera
         # discovery or CSI recovery has not produced a frame yet.  The browser
         # must remain usable for Bridge status and recovery controls.
@@ -919,10 +932,85 @@ class VisionDashboardEngine:
             'path_offset_pixels': None, 'plant_offset_pixels': None}
         self._load_orientation_profile()
 
+    @staticmethod
+    def _audit_safe(value, key=''):
+        """Return JSON-safe audit data without retaining credentials."""
+        lowered = str(key).lower()
+        if any(secret in lowered for secret in
+               ('password', 'passwd', 'secret', 'token', 'credential')):
+            return '[REDACTED]'
+        if isinstance(value, dict):
+            return {str(item_key): VisionDashboardEngine._audit_safe(
+                    item_value, item_key) for item_key, item_value in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [VisionDashboardEngine._audit_safe(item) for item in value]
+        if isinstance(value, np.generic):
+            return value.item()
+        if isinstance(value, Path):
+            return str(value)
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        return str(value)
+
+    def _audit(self, event, origin='system', **fields):
+        """Append one durable JSONL operator/system audit event.
+
+        Audit logging is deliberately independent of optional frame telemetry.
+        A logging failure must never block camera, motor, Stop, or recovery work.
+        """
+        if not self.audit_verbose:
+            return
+        try:
+            if self.audit_path is None:
+                self.log_directory.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+                self.audit_path = self.log_directory / f'vision-audit-{stamp}-{os.getpid()}.jsonl'
+            payload = {
+                'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'utc_epoch_s': time.time(),
+                'monotonic_ns': time.monotonic_ns(),
+                'event': str(event),
+                'origin': str(origin),
+                **self._audit_safe(fields),
+            }
+            line = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+            with self.audit_lock:
+                with self.audit_path.open('a', encoding='utf-8') as stream:
+                    stream.write(line + '\n')
+        except Exception:
+            # An audit disk/path problem is diagnostic, never a control gate.
+            pass
+
+    @staticmethod
+    def _image_statistics(gray):
+        """Compact luminance evidence suitable for logs and the live API."""
+        histogram = np.bincount(gray.reshape(-1), minlength=256)
+        bins = histogram.reshape(16, 16).sum(axis=1)
+        pixel_count = max(1, int(gray.size))
+        return {
+            'mean': round(float(np.mean(gray)), 3),
+            'median': round(float(np.median(gray)), 3),
+            'stddev': round(float(np.std(gray)), 3),
+            'minimum': int(np.min(gray)),
+            'maximum': int(np.max(gray)),
+            'saturated_percent': round(
+                100.0 * float(np.count_nonzero(gray >= 248)) / pixel_count, 4),
+            'dark_percent': round(
+                100.0 * float(np.count_nonzero(gray <= 7)) / pixel_count, 4),
+            'histogram_16_bins': [int(value) for value in bins],
+            'histogram_bin_width': 16,
+        }
+
     def start(self):
         if self.thread and self.thread.is_alive():
             return
         self.stop_event.clear()
+        self._audit(
+            'application_started', source=self.source, device=self.device,
+            requested_width=self.width, requested_height=self.height,
+            requested_fps=self.requested_fps, ui_mode=self.ui_mode,
+            hil_host=self.hil_host, hil_port=self.hil_port,
+            settings=self._audit_settings_snapshot())
         # Motor/link state is independent of camera health.  Establish it
         # first so a failed CSI open still leaves a usable dashboard shell and
         # an active Recover Camera action.
@@ -1020,6 +1108,7 @@ class VisionDashboardEngine:
         self.hil_controller = None
 
     def stop(self):
+        self._audit('application_stopping')
         self.orientation_cancel.set()
         self.stop_event.set()
         with self.frame_ready:
@@ -1034,6 +1123,33 @@ class VisionDashboardEngine:
             self.bridge_monitor_thread.join(2)
         self._close_capture()
         self._close_recording()
+        self._audit('application_stopped')
+
+    def _audit_settings_snapshot(self):
+        return {
+            'tracking_mode': self.tracking_mode,
+            'feature_algorithm': self.feature_algorithm,
+            'threshold': self.tracker.threshold,
+            'polarity': self.tracker.polarity,
+            'minimum_contour_area': self.tracker.min_area,
+            'maximum_candidates': self.tracker.max_objects,
+            'image_curve': {'black': self.curve_black,
+                            'white': self.curve_white,
+                            'gamma': self.curve_gamma},
+            'image_orientation': {
+                'horizontal_reversed': self.image_horizontal_reversed,
+                'vertical_reversed': self.image_vertical_reversed},
+            'camera_auto_exposure': self.camera_auto_exposure,
+            'camera_exposure_strategy': self.camera_exposure_strategy,
+            'camera_manual_exposure_us': self.camera_manual_exposure_us,
+            'camera_manual_gain': self.camera_manual_gain,
+            'target_lock_exposure_enabled': self.target_lock_exposure_enabled,
+            'target_lock_exposure_timeout_seconds': (
+                self.target_lock_exposure_timeout_seconds),
+            'hil_feedback_timeout_seconds': self.hil_feedback_timeout_seconds,
+            'hil_dispatch_rate_hz': self.hil_dispatch_rate_hz,
+            'hil_max_tracking_slew_deg_s': self.hil_max_tracking_slew_deg_s,
+        }
 
     def _orientation_profile_key(self):
         telescope = self.hil_route_target or self.hil_host or 'display-only'
@@ -1186,6 +1302,7 @@ class VisionDashboardEngine:
         now = time.monotonic()
         if not self.hil_host or (not force and now < self.bridge_status_next_poll):
             return self.bridge_status
+        previous_status = dict(self.bridge_status)
         self.bridge_status_next_poll = now + 2.0
         sock = None
         try:
@@ -1207,11 +1324,16 @@ class VisionDashboardEngine:
 
             version = read('version')
             if not version.startswith('COSMOSBridge-AMW007-'):
+                self.bridge_management_ever_reachable = True
+                self.bridge_management_seen_since_restart = True
                 self.bridge_status = {
                     'management_reachable': True, 'verified_proxy': False,
+                    'activation_state': 'identity_unverified',
                     'version': version,
                     'message': 'Endpoint answered on management port but is not the verified Control Bridge.'}
             else:
+                self.bridge_management_ever_reachable = True
+                self.bridge_management_seen_since_restart = True
                 identity = json.loads(read('get cosmos.proxy'))
                 telemetry = json.loads(read('get cosmos.telemetry'))
                 cached_positions = telemetry.get('positions', {})
@@ -1226,6 +1348,7 @@ class VisionDashboardEngine:
                     upstream_state = 'unknown'
                 self.bridge_status = {
                     'management_reachable': True, 'verified_proxy': True,
+                    'activation_state': 'active',
                     'version': version, 'ready': bool(identity.get('ready')),
                     'data_port': identity.get('data_port'),
                     'management_port': identity.get('management_port'),
@@ -1235,6 +1358,12 @@ class VisionDashboardEngine:
                         max(cached_ages) if cached_ages else None),
                     'message': ('Bridge management API verified.' if identity.get('ready')
                                 else 'Bridge process replied but is not ready.')}
+                if (upstream_state == 'confirmed' and
+                        not self.bridge_service_restart_in_progress and
+                        self.bridge_service_restart_result and
+                        ('did not return' in self.bridge_service_restart_result or
+                         'never became active' in self.bridge_service_restart_result.lower())):
+                    self.bridge_service_restart_result = None
         except (OSError, ValueError, json.JSONDecodeError) as error:
             service_state = None
             try:
@@ -1245,18 +1374,93 @@ class VisionDashboardEngine:
                 service_state = service.stdout.strip() or None
             except (OSError, subprocess.SubprocessError):
                 pass
-            message = f'Bridge management API unavailable: {error}'
+            startup_failure = self._latest_bridge_startup_failure()
+            if startup_failure.get('kind') == 'aux_replies_missing':
+                activation_state = 'startup_failed'
+                message = (
+                    'BRIDGE STARTUP FAILED — telescope accepted the network '
+                    'connection but returned no motor/encoder replies. Disconnect '
+                    'other telescope apps; verify telescope/AUX power, then press '
+                    'Retry Bridge Startup.')
+            elif (self.bridge_service_restart_count > 0 and
+                    not self.bridge_management_seen_since_restart):
+                activation_state = 'startup_failed'
+                message = (
+                    'Bridge never became active after the latest restart: the '
+                    'status endpoint did not appear. The telescope network '
+                    'endpoint may accept TCP while returning no AUX motor replies. '
+                    'Disconnect other telescope apps, verify telescope/AUX power, '
+                    'then use Retry Bridge Startup.')
+            elif self.bridge_management_ever_reachable:
+                activation_state = 'lost_after_active'
+                message = (
+                    'Bridge status endpoint was previously live but is now lost. '
+                    'Use Retry Bridge Startup; if it repeats, verify telescope/AUX '
+                    'power and disconnect other telescope clients.')
+            else:
+                activation_state = 'never_active'
+                message = (
+                    'Bridge has not become active: its status endpoint has never '
+                    'responded during this dashboard run.')
             if service_state in ('active', 'activating'):
-                message = (f'Control Bridge service is {service_state}, but its management '
-                           'port is not ready. It is retrying the telescope connection; '
-                           'verify telescope power, Wi-Fi association and endpoint address.')
+                message += (f' The service is {service_state} and is retrying '
+                            'startup verification.')
             self.bridge_status = {
                 'management_reachable': False, 'verified_proxy': False,
+                'activation_state': activation_state,
+                'startup_failure': startup_failure,
                 'service_state': service_state, 'message': message}
         finally:
             if sock:
                 sock.close()
+        previous_signature = (
+            previous_status.get('management_reachable'),
+            previous_status.get('verified_proxy'),
+            previous_status.get('ready'),
+            previous_status.get('telescope_upstream_state'),
+            previous_status.get('service_state'))
+        current_signature = (
+            self.bridge_status.get('management_reachable'),
+            self.bridge_status.get('verified_proxy'),
+            self.bridge_status.get('ready'),
+            self.bridge_status.get('telescope_upstream_state'),
+            self.bridge_status.get('service_state'))
+        if current_signature != previous_signature:
+            self._audit('bridge_status_changed', origin='bridge-monitor',
+                        previous=previous_status, current=self.bridge_status)
         return self.bridge_status
+
+    @staticmethod
+    def _latest_bridge_startup_failure():
+        """Decode the newest failed Bridge report when management never starts."""
+        data_root = Path(os.getenv(
+            'COSMOS90GT_DATA_DIR', Path.home() / '.cosmos90gt'))
+        try:
+            reports = sorted(
+                (data_root / 'logs').glob('*/report.json'),
+                key=lambda item: item.stat().st_mtime, reverse=True)
+            if not reports:
+                return {}
+            newest = reports[0]
+            # Do not present an old historical fault as the cause of a new run.
+            age_seconds = max(0.0, time.time() - newest.stat().st_mtime)
+            if age_seconds > 300:
+                return {}
+            payload = json.loads(newest.read_text(encoding='utf-8'))
+            errors = [str(item) for item in payload.get('errors', []) if item]
+            combined = ' '.join(errors).lower()
+            if 'encoder replies missing' in combined:
+                kind = 'aux_replies_missing'
+            elif 'refused' in combined or 'unreachable' in combined:
+                kind = 'telescope_unreachable'
+            elif errors:
+                kind = 'bridge_startup_error'
+            else:
+                return {}
+            return {'kind': kind, 'errors': errors,
+                    'age_seconds': age_seconds, 'report': str(newest)}
+        except (OSError, ValueError, json.JSONDecodeError):
+            return {}
 
     def _bridge_monitor(self):
         while not self.stop_event.is_set():
@@ -1346,6 +1550,7 @@ class VisionDashboardEngine:
         # before tearing down the old connection.
         self.manual_stop()
         self.bridge_service_restart_in_progress = True
+        self.bridge_management_seen_since_restart = False
         self.bridge_service_restart_started = time.monotonic()
         self.bridge_service_restart_result = (
             ('Automatic recovery requested' if automatic else 'Restart requested') +
@@ -1531,6 +1736,9 @@ class VisionDashboardEngine:
                 capture.close()
         else:
             capture.release()
+        self.camera_last_credible_gray = None
+        self.camera_last_credible_mean = None
+        self.camera_transient_candidate_count = 0
 
     def _synthetic(self, index):
         if self.synthetic_scene == 'moon':
@@ -1957,7 +2165,8 @@ class VisionDashboardEngine:
             self.hil_reference_rebasing = False
 
     def _run_when_motor_link_live(self, action, step=None, rate=None,
-                                  freeze_exposure=True, force_full=False):
+                                  freeze_exposure=True, force_full=False,
+                                  axes=None, verify=False, fine_tune=False):
         """Reconnect stale motor feedback, then perform the requested action."""
         if not self.hil_controller:
             raise ValueError('Motor control was not configured at launch')
@@ -1970,7 +2179,8 @@ class VisionDashboardEngine:
                 self.set_hil_enabled(True)
             else:
                 self.start_orientation_learning(
-                    step, rate, freeze_exposure, force_full=force_full)
+                    step, rate, freeze_exposure, force_full=force_full,
+                    axes=axes, verify=verify, fine_tune=fine_tune)
             return
         self.hil_link_action_cancel.clear()
         self.hil_link_action = action
@@ -1988,7 +2198,8 @@ class VisionDashboardEngine:
                         else:
                             self.start_orientation_learning(
                                 step, rate, freeze_exposure,
-                                force_full=force_full)
+                                force_full=force_full, axes=axes,
+                                verify=verify, fine_tune=fine_tune)
                         return
                     time.sleep(.1)
                 if not self.hil_link_action_cancel.is_set():
@@ -2009,9 +2220,11 @@ class VisionDashboardEngine:
         self._run_when_motor_link_live('enable')
 
     def request_orientation_learning(self, step=None, rate=None,
-                                     freeze_exposure=True, force_full=False):
+                                     freeze_exposure=True, force_full=False,
+                                     axes=None, verify=False, fine_tune=False):
         self._run_when_motor_link_live(
-            'learn', step, rate, bool(freeze_exposure), bool(force_full))
+            'learn', step, rate, bool(freeze_exposure), bool(force_full),
+            axes=axes, verify=bool(verify), fine_tune=bool(fine_tune))
 
     def abort_orientation_learning(self):
         thread = self.orientation_calibration_thread
@@ -2252,7 +2465,7 @@ class VisionDashboardEngine:
                                         'backlash_seed': backlash_seed}
         self.soft_start_ramp_started = None
 
-    def _stable_feature_sample(self, after, timeout=6):
+    def _stable_feature_sample(self, after, timeout=6, minimum_samples=6):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and not self.stop_event.is_set():
             if self.orientation_cancel.is_set():
@@ -2268,7 +2481,8 @@ class VisionDashboardEngine:
                 after = time.monotonic()
                 time.sleep(.04)
                 continue
-            if selected and len(samples) >= 6:
+            minimum_samples = max(3, int(minimum_samples))
+            if selected and len(samples) >= minimum_samples:
                 box = selected.get('bbox') or [0, 0, 20, 20]
                 frame_width = max(1, self.telemetry.get('width', self.width))
                 frame_height = max(1, self.telemetry.get('height', self.height))
@@ -2328,7 +2542,8 @@ class VisionDashboardEngine:
                 inliers = [item for item in recent
                            if math.hypot(item[1] - median_x,
                                          item[2] - median_y) <= allowed_spread]
-                minimum_inliers = max(6, math.ceil(len(recent) * .70))
+                minimum_inliers = max(
+                    minimum_samples, math.ceil(len(recent) * .70))
                 if len(inliers) >= minimum_inliers:
                     center_x = float(np.mean([item[1] for item in inliers]))
                     center_y = float(np.mean([item[2] for item in inliers]))
@@ -2626,15 +2841,24 @@ class VisionDashboardEngine:
     def _backlash_refinement_rate(maximum_rate, swept_degrees,
                                   estimated_breakpoint=None,
                                   optical_displacement_px=0):
-        """Cross confirmed dead travel quickly, then creep at optical onset."""
+        """Cross dead travel quickly, then refine without stalling the axis.
+
+        A one-pixel change is normal centroid jitter at high magnification and
+        previously dropped the native command to rate 1 prematurely. Physical
+        testing showed rate 1 may not traverse a 0.02-degree sample inside the
+        bounded timeout. Treat three pixels as optical onset and keep rate 3 as
+        the refinement floor; the selected maximum remains in use beforehand.
+        """
         maximum_rate = max(1, min(9, int(maximum_rate)))
-        if float(optical_displacement_px) >= 1:
-            return 1
+        refinement_rate = min(maximum_rate, 3)
+        if float(optical_displacement_px) >= 3:
+            return refinement_rate
         if estimated_breakpoint is None:
             return maximum_rate
         estimate = max(.02, float(estimated_breakpoint))
         transition = max(.04, estimate - .04)
-        return 1 if float(swept_degrees) + 1e-9 >= transition else maximum_rate
+        return (refinement_rate if
+                float(swept_degrees) + 1e-9 >= transition else maximum_rate)
 
     @staticmethod
     def _backlash_sweep_has_motion(samples, minimum_sweep=.20):
@@ -2689,13 +2913,15 @@ class VisionDashboardEngine:
 
     def _load_axis_until_optically_engaged(self, axis, direction, slew_rate,
                                            maximum_distance=.50,
-                                           estimated_breakpoint=None):
+                                           estimated_breakpoint=None,
+                                           progressive_refinement=True):
         """Continuously load one direction until the gear train moves the image."""
         motor = 'Azimuth' if axis == 0 else 'Elevation'
         address = 0x10 if axis == 0 else 0x11
         status = self.hil_controller.status()
         self._require_learning_feedback(status, motor)
-        start_px = self._stable_feature_sample(time.monotonic(), timeout=6)
+        start_px = self._stable_feature_sample(
+            time.monotonic(), timeout=3, minimum_samples=4)
         start_encoder = status['positions'][motor]['encoder']
         response_threshold = max(
             3.0, float(self.orientation_calibration.get(
@@ -2709,6 +2935,7 @@ class VisionDashboardEngine:
         lost_since = None
         nonlinear_since = None
         last_response = 0.0
+        onset_distance = None
         try:
             while time.monotonic() < deadline:
                 if self.orientation_cancel.is_set():
@@ -2730,6 +2957,19 @@ class VisionDashboardEngine:
                             'left the camera frame')
                 else:
                     lost_since = None
+                # This preserved experimental fast learner only needs the first displacement
+                # beyond measured standing jitter. Stop immediately; do not
+                # wait for a longer coherent trajectory that can throw a
+                # narrow-field target out of frame.
+                if response >= response_threshold:
+                    controller.freeze()
+                    onset_distance = float(traveled)
+                    time.sleep(.20)
+                    settled = self._stable_feature_sample(
+                        time.monotonic(), timeout=3, minimum_samples=4)
+                    final_status = controller.status()
+                    self._require_learning_feedback(final_status, motor)
+                    return settled, onset_distance
                 if response >= response_threshold and not coherent:
                     nonlinear_since = nonlinear_since or now
                     if (now - nonlinear_since >= .15 or
@@ -2745,8 +2985,10 @@ class VisionDashboardEngine:
                         f'{motor} learning stopped: optical response reversed or '
                         'collapsed during one-direction motion')
                 last_response = max(last_response, response)
-                requested_rate = self._backlash_refinement_rate(
-                    slew_rate, traveled, estimated_breakpoint, response)
+                requested_rate = (
+                    self._backlash_refinement_rate(
+                        slew_rate, traveled, estimated_breakpoint, response)
+                    if progressive_refinement else int(slew_rate))
                 if requested_rate != active_rate:
                     controller.slew_rate(address, direction, requested_rate)
                     active_rate = requested_rate
@@ -2755,20 +2997,9 @@ class VisionDashboardEngine:
                              f'{traveled:.3f}\u00b0 encoder, {response:.1f} px '
                              'optical response…'),
                     phase=f'{motor.lower()} gear engagement')
-                if response >= response_threshold and coherent:
-                    controller.freeze()
-                    time.sleep(.25)
-                    settled = self._stable_feature_sample(
-                        time.monotonic(), timeout=6)
-                    final_status = controller.status()
-                    self._require_learning_feedback(final_status, motor)
-                    final_encoder = final_status['positions'][motor]['encoder']
-                    traveled = abs(wrapped_encoder_delta(
-                        final_encoder, start_encoder) * 360 / (1 << 24))
-                    return settled, traveled
                 if traveled >= float(maximum_distance):
                     raise RuntimeError(
-                        f'{motor} did not produce coherent optical movement after '
+                        f'{motor} did not produce optical movement above jitter after '
                         f'{traveled:.3f}\u00b0 of continuous same-direction travel')
                 time.sleep(.04)
             raise RuntimeError(
@@ -2777,10 +3008,131 @@ class VisionDashboardEngine:
             controller.freeze()
             time.sleep(.20)
 
+    def _simple_directional_backlash(self, axis, baseline, baseline_px,
+                                     slew_rate, prior_backlash=None):
+        """Experimental fast coarse/refine take-up measurement, currently disabled.
+
+        Each direction gets at most two passes: selected maximum slew until the
+        first displacement above measured jitter, then one slower onset check.
+        Each pass Stops immediately when motion appears. A valid coarse result
+        is kept when refinement fails. The disabled experimental multi-trial
+        fitter remains available for later stability work.
+        """
+        motor = 'Azimuth' if axis == 0 else 'Elevation'
+        values = {}
+        passes = {}
+        positive_unit = None
+        for direction, key in ((-1, 'negative_degrees'),
+                               (1, 'positive_degrees')):
+            reference_px = self._stable_feature_sample(
+                time.monotonic(), timeout=3, minimum_samples=4)
+            estimated = float((prior_backlash or {}).get(
+                key, (prior_backlash or {}).get('degrees', .20)) or .20)
+            self._update_training_diagnostics(
+                motor, phase='simple directional backlash', state='moving',
+                command_direction=direction, direction_name=key,
+                reference_centroid=[float(reference_px[0]), float(reference_px[1])])
+            coarse_limit = min(.35, max(.10, estimated + .08))
+            coarse_px, coarse_distance = self._load_axis_until_optically_engaged(
+                axis, direction, slew_rate, maximum_distance=coarse_limit,
+                estimated_breakpoint=estimated,
+                progressive_refinement=False)
+            self._return_to_probe_start_rate(
+                baseline, baseline_px, slew_rate)
+
+            refinement_rate = max(1, int(slew_rate) - 2)
+            moved_px = coarse_px
+            distance = float(coarse_distance)
+            refinement_error = None
+            try:
+                reference_px = self._stable_feature_sample(
+                    time.monotonic(), timeout=3, minimum_samples=4)
+                moved_px, distance = self._load_axis_until_optically_engaged(
+                    axis, direction, refinement_rate,
+                    maximum_distance=min(
+                        .50, max(.10, float(coarse_distance) + .08)),
+                    estimated_breakpoint=coarse_distance,
+                    progressive_refinement=False)
+            except ConnectionError:
+                raise
+            except (RuntimeError, ValueError) as exc:
+                refinement_error = str(exc)
+                moved_px = coarse_px
+                distance = float(coarse_distance)
+                self._audit(
+                    'learning_refinement_fallback', axis=motor,
+                    direction=direction, coarse_degrees=coarse_distance,
+                    refinement_rate=refinement_rate, error=str(exc))
+
+            values[key] = float(distance)
+            passes[key] = {
+                'coarse_degrees': float(coarse_distance),
+                'coarse_rate': int(slew_rate),
+                'refinement_degrees': (
+                    None if refinement_error else float(distance)),
+                'refinement_rate': int(refinement_rate),
+                'used': 'coarse' if refinement_error else 'refined',
+                'refinement_error': refinement_error,
+            }
+            vector = (moved_px[0] - reference_px[0],
+                      moved_px[1] - reference_px[1])
+            magnitude = math.hypot(*vector)
+            if direction > 0 and magnitude > 1e-9:
+                positive_unit = [vector[0] / magnitude, vector[1] / magnitude]
+            self._return_to_probe_start_rate(
+                baseline, baseline_px, slew_rate)
+        estimate = {
+            **values,
+            'degrees': float(np.median(list(values.values()))),
+            'spread_degrees': abs(values['positive_degrees'] -
+                                  values['negative_degrees']),
+            'axis': motor,
+            'method': 'simple-two-direction-optical-onset',
+            'passes': passes,
+            'positive_image_direction_unit': positive_unit,
+        }
+        self._update_training_diagnostics(
+            motor, phase='simple directional backlash', state='complete',
+            estimate_degrees=estimate['degrees'],
+            positive_degrees=estimate['positive_degrees'],
+            negative_degrees=estimate['negative_degrees'])
+        return estimate
+
+    def _directional_backlash_prior(self, axis):
+        """Return the two directional priors used by the restored mapper.
+
+        This deliberately does not claim that a prior is a newly measured
+        breakpoint. The previously reliable adaptive mapping probe consumes the
+        positive/negative values for directional take-up; Learn can establish
+        the camera vector without first running the unstable onset learner.
+        """
+        name = 'azimuth' if axis == 0 else 'elevation'
+        seed = dict((self.orientation_calibration.get(
+            'backlash_seed') or {}).get(name) or {})
+        positive = float(seed.get('positive_degrees', .20))
+        negative = float(seed.get('negative_degrees', .20))
+        previous = ((self.orientation_calibration.get(
+            'axis_measurements') or {}).get(name) or {}).get(
+                'backlash_characterization') or {}
+        result = {
+            'axis': name.title(),
+            'positive_degrees': positive,
+            'negative_degrees': negative,
+            'degrees': float(np.median([positive, negative])),
+            'spread_degrees': abs(positive - negative),
+            'method': 'directional-prior-assisted-adaptive-probe',
+            'source': seed.get('source', 'operator-provided prior'),
+            'measured': False,
+        }
+        if previous.get('positive_image_direction_unit'):
+            result['positive_image_direction_unit'] = list(
+                previous['positive_image_direction_unit'])
+        return result
+
     def _characterize_axis_backlash(self, axis, baseline, baseline_px,
                                     slew_rate, trial_count=3,
                                     prior_backlash=None):
-        """Measure encoder dead travel after reversals using image response.
+        """Experimental multi-trial breakpoint fitter; disabled by default.
 
         The axis is first loaded opposite the trial direction.  It is then
         reversed through 0.02-degree encoder increments while settled feature
@@ -2797,6 +3149,10 @@ class VisionDashboardEngine:
         accepted_directions = []
         accepted_motor_directions = []
         maximum_attempts = max(int(trial_count) + 3, 6)
+        self._update_training_diagnostics(
+            motor, phase='backlash characterization', state='starting',
+            attempt=0, maximum_attempts=maximum_attempts,
+            accepted_trials=0, required_trials=int(trial_count), trials=[])
         for attempt_number in range(maximum_attempts):
             if (len(trial_samples) >= int(trial_count) and
                     set(accepted_motor_directions) == {-1, 1}):
@@ -2808,6 +3164,14 @@ class VisionDashboardEngine:
             feedback_failed = False
             trial_return_strategy = None
             try:
+                self._update_training_diagnostics(
+                    motor, phase='loading opposite direction', state='moving',
+                    attempt=attempt_number + 1,
+                    maximum_attempts=maximum_attempts,
+                    command_direction=-direction,
+                    accepted_trials=len(trial_samples),
+                    required_trials=int(trial_count), latest_rejection=None,
+                    trials=list(trial_records))
                 self.orientation_calibration.update(
                     message=(f'{motor} backlash attempt {attempt_number + 1}/'
                              f'{maximum_attempts} ({len(trial_samples)}/'
@@ -2829,6 +3193,14 @@ class VisionDashboardEngine:
                         or None))
                 reversal_status = self.hil_controller.status()
                 reversal_encoder = reversal_status['positions'][motor]['encoder']
+                self._update_training_diagnostics(
+                    motor, phase='reversal sweep', state='sampling',
+                    reference_pixel=[float(reversal_px[0]), float(reversal_px[1])],
+                    current_pixel=[float(reversal_px[0]), float(reversal_px[1])],
+                    delta_pixels=[0.0, 0.0], pixel_distance=0.0,
+                    encoder_travel_degrees=0.0,
+                    opposite_load_engagement_degrees=float(engagement_distance),
+                    command_direction=direction)
                 samples.append((0.0, 0.0))
                 pixel_points.append((0.0, 0.0))
                 sample_rates.append(0)
@@ -2866,6 +3238,21 @@ class VisionDashboardEngine:
                         point[0] - reversal_px[0], point[1] - reversal_px[1])
                     pixel_vector = (point[0] - reversal_px[0],
                                     point[1] - reversal_px[1])
+                    self._update_training_diagnostics(
+                        motor, phase='reversal sweep', state='sampling',
+                        attempt=attempt_number + 1,
+                        command_direction=direction,
+                        slew_level=int(refinement_rate),
+                        reference_pixel=[float(reversal_px[0]),
+                                         float(reversal_px[1])],
+                        current_pixel=[float(point[0]), float(point[1])],
+                        delta_pixels=[float(pixel_vector[0]),
+                                      float(pixel_vector[1])],
+                        pixel_distance=float(pixel_distance),
+                        encoder_travel_degrees=float(encoder_degrees),
+                        sample_number=sample_number + 1,
+                        accepted_trials=len(trial_samples),
+                        trials=list(trial_records))
                     previous_point = pixel_points[-1]
                     incremental_jump = math.hypot(
                         pixel_vector[0] - previous_point[0],
@@ -2934,6 +3321,12 @@ class VisionDashboardEngine:
                                  'pixel_distance': item[1],
                                  'slew_level': sample_rates[index]}
                                 for index, item in enumerate(samples)]})
+                self._update_training_diagnostics(
+                    motor, phase='backlash characterization', state='accepted',
+                    attempt=attempt_number + 1,
+                    command_direction=direction,
+                    accepted_trials=len(trial_samples),
+                    latest_rejection=None, trials=list(trial_records))
             except ConnectionError as error:
                 feedback_failed = True
                 trial_records.append({'accepted': False,
@@ -2941,6 +3334,11 @@ class VisionDashboardEngine:
                     'samples': [{'encoder_degrees': item[0],
                                  'pixel_distance': item[1]}
                                 for item in samples], 'error': str(error)})
+                self._update_training_diagnostics(
+                    motor, phase='backlash characterization', state='failed',
+                    attempt=attempt_number + 1,
+                    accepted_trials=len(trial_samples),
+                    latest_rejection=str(error), trials=list(trial_records))
                 raise
             except (KeyError, RuntimeError, ValueError) as error:
                 if self.orientation_cancel.is_set():
@@ -2949,6 +3347,11 @@ class VisionDashboardEngine:
                     'attempt': attempt_number + 1, 'direction': direction, 'samples': [
                     {'encoder_degrees': item[0], 'pixel_distance': item[1]}
                     for item in samples], 'error': str(error)})
+                self._update_training_diagnostics(
+                    motor, phase='backlash characterization', state='rejected',
+                    attempt=attempt_number + 1,
+                    accepted_trials=len(trial_samples),
+                    latest_rejection=str(error), trials=list(trial_records))
             finally:
                 if feedback_failed:
                     self.hil_controller.freeze()
@@ -2972,6 +3375,13 @@ class VisionDashboardEngine:
                         trial_return_strategy)
         if (len(trial_samples) < int(trial_count) or
                 set(accepted_motor_directions) != {-1, 1}):
+            self._update_training_diagnostics(
+                motor, phase='backlash characterization', state='failed',
+                accepted_trials=len(trial_samples),
+                latest_rejection=(trial_records[-1].get('error')
+                                  if trial_records else
+                                  'No backlash trial completed'),
+                trials=list(trial_records))
             raise RuntimeError(
                 f'{motor} learning accepted only {len(trial_samples)} of '
                 f'{maximum_attempts} backlash attempts. The feature lock '
@@ -2982,6 +3392,11 @@ class VisionDashboardEngine:
             trial_samples, directions=accepted_motor_directions)
         estimate['trials'] = trial_records
         estimate['axis'] = motor
+        self._update_training_diagnostics(
+            motor, phase='backlash characterization', state='complete',
+            accepted_trials=len(trial_samples), latest_rejection=None,
+            estimate_degrees=float(estimate.get('degrees', 0)),
+            trials=list(trial_records))
         # All accepted vectors were normalized above into the image direction
         # for positive motor motion. Preserve their robust mean so the full
         # probe starts inward instead of blindly guessing positive first.
@@ -3050,7 +3465,7 @@ class VisionDashboardEngine:
                     axis, direction, takeup_distance, slew_rate,
                     require_feature=True)
                 takeup_px = self._stable_feature_sample(
-                    time.monotonic(), timeout=6)
+                    time.monotonic(), timeout=3, minimum_samples=4)
                 takeup_status = self.hil_controller.status()
                 motor = 'Azimuth' if axis == 0 else 'Elevation'
                 self._require_learning_feedback(takeup_status, motor)
@@ -3062,7 +3477,8 @@ class VisionDashboardEngine:
                     takeup_px[1] - baseline_px[1])
                 status = self._rate_axis_displacement(
                     axis, direction, step, slew_rate, require_feature=True)
-                moved_px = self._stable_feature_sample(time.monotonic(), timeout=6)
+                moved_px = self._stable_feature_sample(
+                    time.monotonic(), timeout=3, minimum_samples=4)
                 # Pair the settled image measurement with an encoder reading
                 # taken after the same stop/settling interval.  The status
                 # returned by _rate_axis_displacement is the threshold-crossing
@@ -3334,7 +3750,7 @@ class VisionDashboardEngine:
         }
 
     def _save_axis_measurement(self, axis, vector, counts, step, attempts,
-                               backlash):
+                               backlash, persist=True):
         """Persist one proven camera/motor axis without requiring the other.
 
         A camera-to-mount matrix still requires both axes, so ``valid`` remains
@@ -3361,24 +3777,160 @@ class VisionDashboardEngine:
                 math.hypot(*vector) / abs(counts) if counts else None),
             'saved_utc_epoch_s': time.time(),
         }
+        if not persist:
+            return measurement
         axes[name] = measurement
+        measured_names = [key for key in ('azimuth', 'elevation')
+                          if (axes.get(key) or {}).get('valid')]
+        if len(measured_names) == 2:
+            progress_message = (
+                'Azimuth and Elevation mappings measured and saved. Final '
+                'return-to-start and matrix validation are still in progress.')
+        else:
+            missing_name = 'Elevation' if name == 'azimuth' else 'Azimuth'
+            progress_message = (
+                f'{name.title()} mapping measured and saved. '
+                f'{missing_name} remains to be measured.')
         calibration.update(
             status='partial', valid=False, axis_measurements=axes,
-            message=(f'{name.title()} mapping measured and saved. '
-                     f'{"Elevation" if axis == 0 else "Azimuth"} remains to be measured.'))
+            message=progress_message)
         calibration[f'{name}_vector_px'] = measurement['vector_px']
         with self.lock:
             self.orientation_calibration = calibration
             self._save_orientation_profile(calibration)
         return measurement
 
-    def _learn_orientation_worker(self, step, slew_rate, freeze_exposure=True):
+    @staticmethod
+    def _verification_comparison(saved, candidate):
+        """Classify a non-destructive remeasurement against one saved axis."""
+        old_vector = np.asarray(saved.get('vector_px') or [], dtype=float)
+        new_vector = np.asarray(candidate.get('vector_px') or [], dtype=float)
+        if (old_vector.shape != (2,) or new_vector.shape != (2,) or
+                not np.all(np.isfinite(old_vector)) or
+                not np.all(np.isfinite(new_vector))):
+            return {'classification': 'nonsensical',
+                    'recommendation': 'Run a full Learn for this axis.',
+                    'reason': 'A finite two-component image vector is missing.'}
+        old_magnitude = float(np.linalg.norm(old_vector))
+        new_magnitude = float(np.linalg.norm(new_vector))
+        if old_magnitude < 1e-6 or new_magnitude < 1e-6:
+            return {'classification': 'nonsensical',
+                    'recommendation': 'Run a full Learn for this axis.',
+                    'reason': 'The measured image vector is effectively zero.'}
+        cosine = float(np.clip(np.dot(old_vector, new_vector) /
+                               (old_magnitude * new_magnitude), -1.0, 1.0))
+        angle = math.degrees(math.acos(cosine))
+        scale_ratio = new_magnitude / old_magnitude
+        scale_difference = abs(scale_ratio - 1.0)
+        old_backlash = saved.get('backlash_characterization') or {}
+        new_backlash = candidate.get('backlash_characterization') or {}
+        backlash_differences = {}
+        for name in ('positive_degrees', 'negative_degrees'):
+            try:
+                backlash_differences[name] = abs(
+                    float(new_backlash[name]) - float(old_backlash[name]))
+            except (KeyError, TypeError, ValueError):
+                backlash_differences[name] = None
+        finite_backlash = [value for value in backlash_differences.values()
+                           if value is not None and math.isfinite(value)]
+        maximum_backlash_difference = max(finite_backlash, default=0.0)
+        if (angle > 45 or not .5 <= scale_ratio <= 2.0 or
+                maximum_backlash_difference > .25):
+            classification = 'major'
+            recommendation = 'Run a full Learn for this axis; do not replace the saved values.'
+        elif (angle > 20 or scale_difference > .35 or
+              maximum_backlash_difference > .10):
+            classification = 'major'
+            recommendation = 'Run a full Learn for this axis; current and measured values disagree.'
+        elif (angle > 5 or scale_difference > .10 or
+              maximum_backlash_difference > .03):
+            classification = 'close'
+            recommendation = ('Current values are usable. Keep them or run a bounded Fine Tune '
+                              'and retain it only if a close-out check improves the error.')
+        else:
+            classification = 'good'
+            recommendation = 'Saved values verified; continue using them.'
+        return {
+            'classification': classification,
+            'recommendation': recommendation,
+            'vector_angle_difference_degrees': angle,
+            'vector_scale_ratio': scale_ratio,
+            'vector_scale_difference_fraction': scale_difference,
+            'backlash_difference_degrees': backlash_differences,
+            'maximum_backlash_difference_degrees': maximum_backlash_difference,
+        }
+
+    @staticmethod
+    def _verification_score(comparison):
+        if comparison.get('classification') == 'nonsensical':
+            return float('inf')
+        return (
+            float(comparison.get('vector_angle_difference_degrees', 180.0)) +
+            100.0 * float(comparison.get(
+                'vector_scale_difference_fraction', 10.0)) +
+            100.0 * float(comparison.get(
+                'maximum_backlash_difference_degrees', 10.0)))
+
+    def _resolve_axis_check(self, name, saved, measured, fine_tune=False):
+        """Keep Verify non-destructive and make Fine Tune self-rolling-back."""
+        saved = dict(saved or {})
+        if fine_tune:
+            prior_check = saved.get('last_verification') or {}
+            proposed = prior_check.get('candidate_measurement')
+            if not proposed:
+                raise ValueError('Fine Tune has no verified candidate measurement')
+            old_comparison = self._verification_comparison(saved, measured)
+            proposed_comparison = self._verification_comparison(proposed, measured)
+            old_score = self._verification_score(old_comparison)
+            proposed_score = self._verification_score(proposed_comparison)
+            improved = (math.isfinite(proposed_score) and
+                        proposed_score + 1e-6 < old_score)
+            resolved = dict(proposed if improved else saved)
+            resolved['last_fine_tune'] = {
+                'accepted': improved,
+                'rolled_back': not improved,
+                'checked_utc_epoch_s': time.time(),
+                'old_closeout_score': old_score,
+                'candidate_closeout_score': proposed_score,
+                'closeout_measurement': measured,
+                'message': (
+                    'Candidate improved the close-out check and replaced the old values.'
+                    if improved else
+                    'Candidate did not improve the close-out check; old values restored.')}
+            return resolved, None
+        comparison = self._verification_comparison(saved, measured)
+        saved['last_verification'] = {
+            **comparison,
+            'passed': comparison['classification'] in ('good', 'close'),
+            'verified_utc_epoch_s': time.time(),
+            'measured_vector_px': measured['vector_px'],
+            'measured_backlash': measured.get('backlash_characterization'),
+            'candidate_measurement': measured}
+        rejection = None
+        if comparison['classification'] in ('major', 'nonsensical'):
+            rejection = (
+                f'{name.title()} verification found a '
+                f'{comparison["classification"]} difference. '
+                f'{comparison["recommendation"]}')
+        return saved, rejection
+
+    def _learn_orientation_worker(self, step, slew_rate, freeze_exposure=True,
+                                  requested_axes=None,
+                                  verify=False, previous_calibration=None,
+                                  fine_tune=False):
         baseline = None
         exposure_state = None
         axis_measurements = {
             key: dict(value) for key, value in
             (self.orientation_calibration.get('axis_measurements') or {}).items()
             if (value or {}).get('valid')}
+        if requested_axes is None:
+            missing = [name for name in ('azimuth', 'elevation')
+                       if name not in axis_measurements]
+            requested_axes = set(missing or ('azimuth', 'elevation'))
+        else:
+            requested_axes = set(requested_axes)
+        previous_calibration = dict(previous_calibration or {})
         # Starting Learn from an already complete mapping means validate both
         # axes again.  A partial profile instead resumes its missing axis.
         if self.orientation_calibration.get('valid'):
@@ -3420,8 +3972,17 @@ class VisionDashboardEngine:
                 raise RuntimeError('Both encoder positions must be fresh for soft start')
 
             before_time = max(time.monotonic(), exposure_settled_at)
-            baseline_px = self._stable_feature_sample(before_time)
-            if 'azimuth' in axis_measurements:
+            baseline_px = self._stable_feature_sample(
+                before_time, timeout=3, minimum_samples=4)
+            if ('azimuth' not in requested_axes and
+                    'azimuth' not in axis_measurements):
+                az_measurement = None
+                az_vector = az_counts = az_step = None
+                az_attempts, az_backlash = [], {}
+                self.orientation_calibration.update(
+                    status='running', message='Azimuth not selected; skipping it.',
+                    phase='azimuth skipped')
+            elif 'azimuth' not in requested_axes and 'azimuth' in axis_measurements:
                 az_measurement = axis_measurements['azimuth']
                 az_vector = az_measurement['vector_px']
                 az_counts = az_measurement['encoder_delta_counts']
@@ -3437,27 +3998,48 @@ class VisionDashboardEngine:
                     status='running', message='Measuring azimuth pixel direction…',
                     phase='azimuth probe')
                 self.orientation_calibration.update(
-                    message='Characterizing azimuth backlash from repeated reversals…',
-                    phase='azimuth backlash characterization')
-                az_backlash = self._characterize_axis_backlash(
-                    0, baseline, baseline_px, slew_rate,
-                    prior_backlash=(self.orientation_calibration.get(
-                        'backlash_seed') or {}).get('azimuth'))
+                    message=('Using separate positive/negative azimuth backlash '
+                             'priors with the restored adaptive mapping probe…'),
+                    phase='azimuth directional take-up')
+                az_backlash = self._directional_backlash_prior(0)
                 _az_status, az_vector, az_counts, az_step, az_attempts = (
                     self._adaptive_axis_probe(0, baseline, baseline_counts,
                                               baseline_px, step, slew_rate,
                                               az_backlash))
                 az_measurement = self._save_axis_measurement(
-                    0, az_vector, az_counts, az_step, az_attempts, az_backlash)
-                axis_measurements['azimuth'] = az_measurement
+                    0, az_vector, az_counts, az_step, az_attempts, az_backlash,
+                    persist=not verify)
+                if verify or fine_tune:
+                    saved = dict((previous_calibration.get(
+                        'axis_measurements') or {}).get('azimuth') or {})
+                    resolved, rejection = self._resolve_axis_check(
+                        'azimuth', saved, az_measurement,
+                        fine_tune=fine_tune)
+                    axis_measurements['azimuth'] = resolved
+                    self.orientation_calibration.setdefault(
+                        'axis_measurements', {})['azimuth'] = resolved
+                    self._save_orientation_profile(self.orientation_calibration)
+                    if rejection:
+                        raise RuntimeError(rejection)
+                else:
+                    axis_measurements['azimuth'] = az_measurement
                 strategy = self._axis_return_strategy(az_backlash, az_attempts)
                 if strategy:
                     return_strategies[0] = strategy
                 self._return_to_probe_start_rate(
                     baseline, baseline_px, slew_rate, return_strategies)
 
-            baseline_px = self._stable_feature_sample(time.monotonic())
-            if 'elevation' in axis_measurements:
+            baseline_px = self._stable_feature_sample(
+                time.monotonic(), timeout=3, minimum_samples=4)
+            if ('elevation' not in requested_axes and
+                    'elevation' not in axis_measurements):
+                el_measurement = None
+                el_vector = el_counts = el_step = None
+                el_attempts, el_backlash = [], {}
+                self.orientation_calibration.update(
+                    status='running', message='Elevation not selected; skipping it.',
+                    phase='elevation skipped')
+            elif 'elevation' not in requested_axes and 'elevation' in axis_measurements:
                 el_measurement = axis_measurements['elevation']
                 el_vector = el_measurement['vector_px']
                 el_counts = el_measurement['encoder_delta_counts']
@@ -3466,12 +4048,10 @@ class VisionDashboardEngine:
                 el_backlash = el_measurement.get('backlash_characterization', {})
             else:
                 self.orientation_calibration.update(
-                    message='Characterizing elevation backlash from repeated reversals…',
-                    phase='elevation backlash characterization')
-                el_backlash = self._characterize_axis_backlash(
-                    1, baseline, baseline_px, slew_rate,
-                    prior_backlash=(self.orientation_calibration.get(
-                        'backlash_seed') or {}).get('elevation'))
+                    message=('Using separate positive/negative elevation backlash '
+                             'priors with the restored adaptive mapping probe…'),
+                    phase='elevation directional take-up')
+                el_backlash = self._directional_backlash_prior(1)
                 self.orientation_calibration.update(
                     message='Measuring elevation pixel direction…', phase='elevation probe')
                 _el_status, el_vector, el_counts, el_step, el_attempts = (
@@ -3479,18 +4059,78 @@ class VisionDashboardEngine:
                                               baseline_px, step, slew_rate,
                                               el_backlash))
                 el_measurement = self._save_axis_measurement(
-                    1, el_vector, el_counts, el_step, el_attempts, el_backlash)
-                axis_measurements['elevation'] = el_measurement
+                    1, el_vector, el_counts, el_step, el_attempts, el_backlash,
+                    persist=not verify)
+                if verify or fine_tune:
+                    saved = dict((previous_calibration.get(
+                        'axis_measurements') or {}).get('elevation') or {})
+                    resolved, rejection = self._resolve_axis_check(
+                        'elevation', saved, el_measurement,
+                        fine_tune=fine_tune)
+                    axis_measurements['elevation'] = resolved
+                    self.orientation_calibration.setdefault(
+                        'axis_measurements', {})['elevation'] = resolved
+                    self._save_orientation_profile(self.orientation_calibration)
+                    if rejection:
+                        raise RuntimeError(rejection)
+                else:
+                    axis_measurements['elevation'] = el_measurement
                 strategy = self._axis_return_strategy(el_backlash, el_attempts)
                 if strategy:
                     return_strategies[1] = strategy
                 self._return_to_probe_start_rate(
                     baseline, baseline_px, slew_rate, return_strategies)
 
+            if not all(name in axis_measurements for name in
+                       ('azimuth', 'elevation')):
+                completed = ', '.join(name.title() for name in axis_measurements)
+                partial_message = (f'{completed} saved. Run the other axis later to '
+                                   'complete the 2×2 camera-to-mount transform.')
+                if fine_tune:
+                    tuned_name = next(iter(requested_axes))
+                    fine_result = (axis_measurements.get(tuned_name) or {}).get(
+                        'last_fine_tune') or {}
+                    partial_message = (
+                        f'{tuned_name.title()} Fine Tune: '
+                        f'{fine_result.get("message", "close-out check completed")} '
+                        'The other axis is still not learned.')
+                elif verify:
+                    verified_name = next(iter(requested_axes))
+                    verification = (axis_measurements.get(verified_name) or {}).get(
+                        'last_verification') or {}
+                    partial_message = (
+                        f'{verified_name.title()} verification '
+                        f'{verification.get("classification", "completed")}: '
+                        f'{verification.get("recommendation", "review the differences")}. '
+                        'The other axis is still not learned.')
+                self.orientation_calibration.update(
+                    status='partial', valid=False,
+                    axis_measurements=axis_measurements,
+                    message=partial_message)
+                self._save_orientation_profile(self.orientation_calibration)
+                self.hil_enabled = False
+                controller.pause()
+                return
+
+            az_measurement = axis_measurements['azimuth']
+            el_measurement = axis_measurements['elevation']
+            az_vector = az_measurement['vector_px']
+            el_vector = el_measurement['vector_px']
+            az_counts = az_measurement['encoder_delta_counts']
+            el_counts = el_measurement['encoder_delta_counts']
+            az_step = az_measurement['step_degrees']
+            el_step = el_measurement['step_degrees']
+            az_attempts = az_measurement.get('adaptive_probe_attempts', [])
+            el_attempts = el_measurement.get('adaptive_probe_attempts', [])
+            az_backlash = az_measurement.get('backlash_characterization', {})
+            el_backlash = el_measurement.get('backlash_characterization', {})
             learned = learn_pixel_mount_transform(az_vector, el_vector,
                                                   (az_step, el_step))
             learned.update(encoder_delta_counts=[az_counts, el_counts],
                            axis_measurements=axis_measurements,
+                           training_diagnostics=dict(
+                               self.orientation_calibration.get(
+                                   'training_diagnostics') or {}),
                            adaptive_probe_attempts={
                                'azimuth': az_attempts, 'elevation': el_attempts},
                            backlash_characterization={
@@ -3499,13 +4139,30 @@ class VisionDashboardEngine:
                            pixels_per_encoder_count=[
                                math.hypot(*az_vector) / abs(az_counts),
                                math.hypot(*el_vector) / abs(el_counts)])
-            learned.update(
-                status='learned', valid=True,
-                message=(('Artificial transfer function learned and saved; '
-                          if self.ui_mode == 'transfer' else
-                          'Camera orientation learned and saved; ') +
-                         'telescope returned to its starting position. '
-                         'Press Motor Output ON to track.'))
+            if fine_tune:
+                tuned_name = next(iter(requested_axes))
+                fine_result = (axis_measurements.get(tuned_name) or {}).get(
+                    'last_fine_tune') or {}
+                result_message = (
+                    f'{tuned_name.title()} Fine Tune complete. '
+                    f'{fine_result.get("message", "Close-out check completed.")}')
+            elif verify:
+                summaries = []
+                for name in requested_axes:
+                    result = (axis_measurements.get(name) or {}).get(
+                        'last_verification') or {}
+                    summaries.append(
+                        f'{name.title()} {result.get("classification", "unknown")}: '
+                        f'{result.get("recommendation", "review the measured differences")}' )
+                result_message = 'Verification complete. ' + ' '.join(summaries)
+            else:
+                result_message = (
+                    ('Artificial transfer function learned and saved; '
+                     if self.ui_mode == 'transfer' else
+                     'Camera orientation learned and saved; ') +
+                    'telescope returned to its starting position. '
+                    'Press Motor Output ON to track.')
+            learned.update(status='learned', valid=True, message=result_message)
             with self.lock:
                 self.orientation_calibration = learned
                 self._save_orientation_profile(learned)
@@ -3515,6 +4172,8 @@ class VisionDashboardEngine:
                 controller.pause()
         except (ConnectionError, KeyError, RuntimeError, ValueError) as error:
             canceled = self.orientation_cancel.is_set()
+            training_diagnostics = dict(
+                self.orientation_calibration.get('training_diagnostics') or {})
             if self.hil_controller:
                 self.hil_controller.pause()
             with self.lock:
@@ -3522,6 +4181,8 @@ class VisionDashboardEngine:
                 self.hil_error = str(error)
                 if canceled:
                     self._load_orientation_profile()
+                    self.orientation_calibration[
+                        'training_diagnostics'] = training_diagnostics
                     if self.orientation_calibration.get('valid'):
                         self.orientation_calibration.update(
                             status='loaded',
@@ -3552,7 +4213,8 @@ class VisionDashboardEngine:
                             'status': 'aborted', 'valid': False,
                             'message': 'Learning aborted; no saved mapping is available.',
                             'freeze_exposure': bool(freeze_exposure),
-                            'backlash_seed': backlash_seed}
+                            'backlash_seed': backlash_seed,
+                            'training_diagnostics': training_diagnostics}
                 else:
                     backlash_seed = dict(
                         self.orientation_calibration.get('backlash_seed') or {})
@@ -3565,7 +4227,8 @@ class VisionDashboardEngine:
                         'status': 'failed', 'valid': False, 'message': str(error),
                         'freeze_exposure': bool(freeze_exposure),
                         'axis_measurements': retained,
-                        'backlash_seed': backlash_seed}
+                        'backlash_seed': backlash_seed,
+                        'training_diagnostics': training_diagnostics}
                     for name, measurement in retained.items():
                         self.orientation_calibration[
                             f'{name}_vector_px'] = measurement.get('vector_px')
@@ -3613,11 +4276,29 @@ class VisionDashboardEngine:
             if self.hil_controller:
                 self.hil_controller.freeze()
             exposure_restore_error = None
+            exposure_restore_deferred = False
             if exposure_state is not None:
-                try:
-                    self._restore_orientation_exposure(exposure_state)
-                except (RuntimeError, ValueError) as error:
-                    exposure_restore_error = str(error)
+                # Do not hand a still-credible calibration target directly
+                # back to automatic exposure: that can white out one or more
+                # frames, shift the centroid and destroy the lock just used by
+                # learning. Reuse/extend the target-lock freeze and restore the
+                # original mode only when that lock ends or its timer expires.
+                if (self.target_lock_exposure_enabled and
+                        self.last_selected is not None):
+                    if self.target_lock_exposure_state is None:
+                        self.target_lock_exposure_state = exposure_state
+                    self.target_lock_exposure_started = time.monotonic()
+                    self.target_lock_exposure_was_active = True
+                    self.target_lock_exposure_expired = False
+                    self.target_lock_exposure_status = (
+                        'Training ended with the target still locked; exposure '
+                        'remains frozen until the lock ends or its timer expires.')
+                    exposure_restore_deferred = True
+                else:
+                    try:
+                        self._restore_orientation_exposure(exposure_state)
+                    except (RuntimeError, ValueError) as error:
+                        exposure_restore_error = str(error)
             self.orientation_exposure_expected = None
             with self.lock:
                 self.orientation_calibration.update(
@@ -3625,7 +4306,9 @@ class VisionDashboardEngine:
                     exposure_locked=False,
                     exposure_restored=(
                         exposure_state is not None and
-                        exposure_restore_error is None),
+                        exposure_restore_error is None and
+                        not exposure_restore_deferred),
+                    exposure_restore_deferred=exposure_restore_deferred,
                     exposure_restore_error=exposure_restore_error,
                     return_to_start_attempted=baseline is not None,
                     return_to_start_succeeded=return_succeeded,
@@ -3649,7 +4332,8 @@ class VisionDashboardEngine:
             self.orientation_cancel.clear()
 
     def start_orientation_learning(self, step=None, rate=None,
-                                   freeze_exposure=True, force_full=False):
+                                   freeze_exposure=True, force_full=False,
+                                   axes=None, verify=False, fine_tune=False):
         if not self.hil_controller or self.ui_mode not in ('live', 'transfer'):
             raise ValueError('Learning requires Live or Transfer-Function Test mode and a motor link')
         if self.hil_enabled:
@@ -3661,15 +4345,43 @@ class VisionDashboardEngine:
         if self.orientation_calibration_thread and self.orientation_calibration_thread.is_alive():
             raise ValueError('Soft start is already running')
         previous_calibration = dict(self.orientation_calibration)
+        explicit_axes = axes is not None
+        requested_axes = tuple(dict.fromkeys(
+            str(name).lower() for name in
+            (axes or ('azimuth', 'elevation'))))
+        if (not requested_axes or any(name not in ('azimuth', 'elevation')
+                                      for name in requested_axes)):
+            raise ValueError('Learning axes must be azimuth, elevation, or both')
         if (previous_calibration.get('valid') and
-                not previous_calibration.get('provisional') and not force_full):
+                not previous_calibration.get('provisional') and not force_full and
+                not explicit_axes):
             raise ValueError(
-                'A complete mapping is already saved. Select Fully relearn both axes '
-                'to replace it.')
+                'A complete mapping is already saved. Use Learn Azimuth, Learn '
+                'Elevation, or Learn Both Axes to replace the requested measurement.')
         retained_axes = {} if force_full else {
             key: dict(value) for key, value in
             (previous_calibration.get('axis_measurements') or {}).items()
             if (value or {}).get('valid')}
+        if verify or fine_tune:
+            missing = [name for name in requested_axes if name not in retained_axes]
+            if missing:
+                raise ValueError(
+                    'Learn {} before verifying it.'.format(
+                        ', '.join(name.title() for name in missing)))
+        if fine_tune:
+            if len(requested_axes) != 1:
+                raise ValueError('Fine Tune operates on one axis at a time')
+            verification = (retained_axes[requested_axes[0]].get(
+                'last_verification') or {})
+            if (verification.get('classification') != 'close' or
+                    not verification.get('candidate_measurement')):
+                raise ValueError(
+                    'Fine Tune requires a recent close/decent Verify result for this axis')
+        elif explicit_axes and not verify:
+            # Explicit Learn Axis means replace only that axis after its new
+            # measurement succeeds. The other saved axis is never discarded.
+            for name in requested_axes:
+                retained_axes.pop(name, None)
         step = self.soft_start_step_degrees if step is None else float(step)
         if step not in (.005, .01, .02, .05, .1, .5, 1.0):
             raise ValueError(
@@ -3691,13 +4403,19 @@ class VisionDashboardEngine:
             'status': 'running', 'valid': False,
             'message': (
                 'Full relearn queued; both axes will be measured.' if force_full else
+                 (f'{"Fine Tune" if fine_tune else "Verify" if verify else "Learn"} queued for ' +
+                 ', '.join(name.title() for name in requested_axes) + ' only.'
+                 if explicit_axes else
                 ('Resume queued; saved {} mapping will be kept and only the missing '
                  'axis measured.'.format(', '.join(retained_axes).title())
                  if retained_axes else
-                 'Learning queued; no saved axis mapping exists, so both axes will be measured.')),
+                 'Learning queued; no saved axis mapping exists, so both axes will be measured.'))),
             'phase': 'starting', 'step_degrees': step, 'slew_rate': rate,
             'freeze_exposure': bool(freeze_exposure),
             'learning_scope': ('full' if force_full else 'resume'),
+            'requested_axes': list(requested_axes),
+            'operation': ('fine-tune' if fine_tune else
+                          'verify' if verify else 'learn'),
             'axis_measurements': retained_axes,
             'backlash_seed': backlash_seed}
         for name, measurement in retained_axes.items():
@@ -3705,7 +4423,8 @@ class VisionDashboardEngine:
                 '{}_vector_px'.format(name)] = measurement.get('vector_px')
         self.orientation_calibration_thread = threading.Thread(
             target=self._learn_orientation_worker,
-            args=(step, rate, bool(freeze_exposure)),
+            args=(step, rate, bool(freeze_exposure), requested_axes,
+                  bool(verify), previous_calibration, bool(fine_tune)),
             name='camera-orientation-learning', daemon=True)
         self.orientation_calibration_thread.start()
 
@@ -3803,6 +4522,7 @@ class VisionDashboardEngine:
         self.request_hil_enable()
 
     def clear_target(self):
+        self._manual_target_changed('Target lock cleared')
         self._update_target_lock_exposure(False)
         self.tracker.clear_selection()
         self.feature_tracker = None
@@ -3815,6 +4535,19 @@ class VisionDashboardEngine:
         self.hil_last_visible_target = None
         self.hil_current_target = None
         self.hil_commanded_target = None
+
+    def _manual_target_changed(self, reason):
+        """Invalidate an in-flight measurement after operator reselection."""
+        self.target_selection_generation += 1
+        thread = self.orientation_calibration_thread
+        if thread and thread.is_alive():
+            self.orientation_cancel.set()
+            self.hil_enabled = False
+            if self.hil_controller:
+                self.hil_controller.pause()
+            self.hil_error = (
+                f'{reason} during learning; Stop sent and the current trial was '
+                'discarded. Completed axis measurements remain retained.')
 
     def reset_live_view(self):
         if self.hil_enabled:
@@ -3969,9 +4702,17 @@ class VisionDashboardEngine:
         self.camera_exposure_value = exposure_value
         self.camera_manual_exposure_us = exposure_time_us
         self.camera_manual_gain = analogue_gain
+        audit_values = {
+            'automatic': automatic, 'exposure_value': exposure_value,
+            'exposure_time_us': exposure_time_us,
+            'analogue_gain': analogue_gain,
+            'strategy': self.camera_exposure_strategy,
+            'force': bool(force), 'camera_device': self.device}
         if self.source not in ('picamera2', 'picamera', 'zwoasi') or not self.capture:
             if str(self.device).startswith(('picamera2:', 'picamera:', 'zwoasi:')):
                 self.camera_reopen_requested = True
+            self._audit('camera_exposure_state_changed', **audit_values,
+                        hardware_applied=False)
             return
         if self.source == 'zwoasi':
             self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
@@ -3986,12 +4727,16 @@ class VisionDashboardEngine:
             self.capture.set_exposure(
                 camera_automatic, exposure_time_us, analogue_gain)
             self.camera_software_ae_last = 0.0
+            self._audit('camera_exposure_state_changed', **audit_values,
+                        hardware_applied=True)
             return
         if self.source == 'picamera':
             self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
                 self.camera_exposure_strategy)
             self.capture.set_exposure(
                 automatic, exposure_time_us, analogue_gain, exposure_value)
+            self._audit('camera_exposure_state_changed', **audit_values,
+                        hardware_applied=True)
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else
@@ -4008,6 +4753,8 @@ class VisionDashboardEngine:
             controls['FrameDurationLimits'] = (
                 frame_us, self.camera_exposure_limit_us)
         self.capture.set_controls(controls)
+        self._audit('camera_exposure_state_changed', **audit_values,
+                    hardware_applied=True)
 
     def set_camera_agc_lock(self, locked):
         """Freeze the current auto-exposure result or return to automatic control."""
@@ -4141,6 +4888,98 @@ class VisionDashboardEngine:
         if self.image_vertical_reversed:
             return cv2.flip(gray, 0)
         return gray
+
+    def _filter_camera_transient(self, gray):
+        """Hold the last credible frame through camera-control whiteouts.
+
+        Bright changes with structure are accepted after three frames. A fully
+        saturated frame has no trackable structure and is never passed to
+        preview/tracking; the last credible frame remains until detail returns.
+        """
+        statistics = self._image_statistics(gray)
+        mean = statistics['mean']
+        saturated_fraction = statistics['saturated_percent'] / 100.0
+        previous = self.camera_last_credible_gray
+        previous_mean = self.camera_last_credible_mean
+        bright_jump = (
+            previous is not None and previous_mean is not None and
+            mean >= max(previous_mean + 55.0, previous_mean * 1.65) and
+            saturated_fraction >= .25)
+        full_whiteout = (
+            previous is not None and mean >= 250.0 and
+            saturated_fraction >= .95)
+        if full_whiteout:
+            self.camera_transient_candidate_count += 1
+            self.camera_transient_rejected_count += 1
+            self.camera_transient_last = {
+                'reason': ('full-frame saturation held; camera exposure '
+                           'transition is not a credible tracking image'),
+                'observed_mean': mean,
+                'previous_mean': previous_mean,
+                'saturated_fraction': saturated_fraction,
+                'rejected_count': self.camera_transient_rejected_count,
+                'monotonic': time.monotonic(),
+                'image_statistics': statistics,
+            }
+            # A genuinely all-white image contains no usable centroid. Keep
+            # the last credible frame until structure returns instead of
+            # accepting the third white frame as a scene change.
+            if self.camera_transient_candidate_count <= 3 or (
+                    self.camera_transient_candidate_count % 20 == 0):
+                self._audit(
+                    'camera_full_whiteout_rejected', observed=statistics,
+                    previous_mean=previous_mean,
+                    consecutive_candidate=self.camera_transient_candidate_count,
+                    camera_device=self.device,
+                    exposure_metadata=dict(self.camera_metadata))
+            return previous.copy(), True
+        if bright_jump:
+            # Full-white frames and structured-but-still-overbright frames are
+            # different phases of the same camera-control transition. Do not
+            # let the rejected white frames count toward the three-frame
+            # acceptance threshold for the first structured flash; begin that
+            # confirmation again and keep showing the last credible image.
+            if str((self.camera_transient_last or {}).get(
+                    'reason', '')).startswith('full-frame saturation'):
+                self.camera_transient_candidate_count = 0
+            self.camera_transient_candidate_count += 1
+            if self.camera_transient_candidate_count <= 2:
+                self.camera_transient_rejected_count += 1
+                self.camera_transient_last = {
+                    'reason': 'isolated bright/white frame held',
+                    'observed_mean': mean,
+                    'previous_mean': previous_mean,
+                    'saturated_fraction': saturated_fraction,
+                    'rejected_count': self.camera_transient_rejected_count,
+                    'monotonic': time.monotonic(),
+                    'image_statistics': statistics,
+                }
+                self._audit(
+                    'camera_brightness_transient_rejected',
+                    observed=statistics, previous_mean=previous_mean,
+                    consecutive_candidate=self.camera_transient_candidate_count,
+                    camera_device=self.device,
+                    exposure_metadata=dict(self.camera_metadata))
+                return previous.copy(), True
+        else:
+            self.camera_transient_candidate_count = 0
+        self.camera_last_credible_gray = gray.copy()
+        self.camera_last_credible_mean = mean
+        if self.camera_transient_candidate_count >= 3:
+            self.camera_transient_candidate_count = 0
+            self.camera_transient_last = {
+                'reason': 'sustained brightness change accepted',
+                'observed_mean': mean,
+                'saturated_fraction': saturated_fraction,
+                'rejected_count': self.camera_transient_rejected_count,
+                'monotonic': time.monotonic(),
+                'image_statistics': statistics,
+            }
+            self._audit(
+                'camera_sustained_brightness_change_accepted',
+                observed=statistics, camera_device=self.device,
+                exposure_metadata=dict(self.camera_metadata))
+        return gray, False
 
     def set_hil_control_strategy(self, preset, horizon=.05, proportional=.55,
                                  derivative=.10, deadband=.02):
@@ -4329,6 +5168,10 @@ class VisionDashboardEngine:
                 or values[2] < .01 or values[3] < .01
                 or values[0] + values[2] > 1 or values[1] + values[3] > 1):
             raise ValueError('Drag a valid feature box inside the video')
+        learning_was_active = bool(
+            self.orientation_calibration_thread and
+            self.orientation_calibration_thread.is_alive())
+        self._manual_target_changed('Target lock manually changed')
         self.feature_roi_pending = tuple(round(value) for value in
                                          (values[0] * frame_width,
                                           values[1] * frame_height,
@@ -4352,7 +5195,8 @@ class VisionDashboardEngine:
         self.hil_previous_target = None
         self.hil_control_error_state = None
         self.hil_filtered_error_rate = (0.0, 0.0)
-        self.hil_error = 'New optical target selected; initializing feature lock.'
+        if not learning_was_active:
+            self.hil_error = 'New optical target selected; initializing feature lock.'
 
     @staticmethod
     def _feature_detection(bbox, confidence=1.0):
@@ -4413,6 +5257,26 @@ class VisionDashboardEngine:
             .95 * self.feature_similarity_baseline + .05 * similarity)
         self.feature_last_confirmed = (center[0], center[1], now)
         return True
+
+    def _update_training_diagnostics(self, axis, **fields):
+        """Publish JSON-safe, live learning evidence for UI/API/MCP clients.
+
+        This is diagnostic state only: readers never own the telescope socket
+        and cannot gate the learning worker.  Per-axis history is retained so a
+        final generic failure does not erase the exact rejected trials.
+        """
+        axis_key = str(axis).lower()
+        with self.lock:
+            diagnostics = dict(
+                self.orientation_calibration.get('training_diagnostics') or {})
+            current = dict(diagnostics.get(axis_key) or {})
+            current.update(fields)
+            current['axis'] = str(axis)
+            current['updated_monotonic'] = time.monotonic()
+            diagnostics[axis_key] = current
+            self.orientation_calibration['training_diagnostics'] = diagnostics
+        self._audit('learning_diagnostics_updated', origin='learning-worker',
+                    axis=axis_key, diagnostics=current)
 
     def _feature_reacquisition_match(self, gray):
         """Find the original ROI in the full frame only when the match is unique."""
@@ -4964,6 +5828,16 @@ class VisionDashboardEngine:
                 self._adjust_frame_limited_auto(gray, cycle)
                 gray = self._apply_image_curve(gray)
                 gray = self._apply_image_orientation(gray)
+                gray, camera_transient_filtered = self._filter_camera_transient(gray)
+                image_statistics = self._image_statistics(gray)
+                if cycle - self.audit_last_camera_sample >= 1.0:
+                    self.audit_last_camera_sample = cycle
+                    self._audit(
+                        'camera_image_sample', origin='camera-worker',
+                        frame=frame_index, camera_device=self.device,
+                        image_statistics=image_statistics,
+                        exposure_metadata=dict(self.camera_metadata),
+                        transient_filtered=camera_transient_filtered)
                 height, width = gray.shape[:2]
                 with self.lock:
                     if self.tracking_mode == 'threshold':
@@ -5125,6 +5999,11 @@ class VisionDashboardEngine:
                     'transfer_function_test': (dict(self.transfer_state)
                                                if self.ui_mode == 'transfer' else None),
                     'camera_device': self.device,
+                    'camera_transient_filtered': camera_transient_filtered,
+                    'camera_transient_rejected_count': (
+                        self.camera_transient_rejected_count),
+                    'camera_transient_last': self.camera_transient_last,
+                    'camera_image_statistics': image_statistics,
                     'camera_role': self.camera_role,
                     'camera_settings': {'width': self.width, 'height': self.height,
                                         'fps': self.requested_fps},
@@ -5182,10 +6061,11 @@ class VisionDashboardEngine:
                 with self.frame_ready:
                     self.jpeg = data.tobytes()
                     self.telemetry = telemetry
-                    self.camera_recovery_status = (
-                        f'Camera live: {self.device} is delivering fresh '
-                        f'{width}x{height} frames.')
-                    self.camera_recovery_result = 'live'
+                    if not self.camera_recovery_in_progress:
+                        self.camera_recovery_status = (
+                            f'Camera live: {self.device} is delivering fresh '
+                            f'{width}x{height} frames.')
+                        self.camera_recovery_result = 'live'
                     self._record(telemetry, selected)
                     self.frame_ready.notify_all()
                 frame_index += 1
@@ -5204,6 +6084,71 @@ class VisionDashboardEngine:
             self._close_capture()
             self._close_recording()
 
+    def learning_status(self):
+        """Return compact, read-only learner telemetry for API/MCP observers."""
+        snapshot = self.snapshot()
+        calibration = snapshot.get('orientation_calibration') or {}
+        selected = next((item for item in snapshot.get('objects', [])
+                         if item.get('track_id') ==
+                         snapshot.get('selected_track_id')), None)
+        hardware = snapshot.get('hardware_loop') or {}
+        return {
+            'status': calibration.get('status', 'not learned'),
+            'message': calibration.get('message'),
+            'phase': calibration.get('phase'),
+            'running': calibration.get('status') == 'running',
+            'training_diagnostics': dict(
+                calibration.get('training_diagnostics') or {}),
+            'retained_axes': sorted(
+                name for name, value in
+                (calibration.get('axis_measurements') or {}).items()
+                if (value or {}).get('valid')),
+            'target': {
+                'track_id': snapshot.get('selected_track_id'),
+                'state': snapshot.get('state'),
+                'centroid': ([selected.get('x'), selected.get('y')]
+                             if selected else None),
+                'bbox': (selected.get('bbox') if selected else None),
+                'confidence': (selected.get('confidence') if selected else None),
+                'error_pixels': [snapshot.get('error_x_px'),
+                                 snapshot.get('error_y_px')],
+            },
+            'camera': {
+                'device': snapshot.get('camera_device'),
+                'capture_fps': snapshot.get('capture_fps'),
+                'frame': snapshot.get('frame'),
+                'error': snapshot.get('error'),
+                'exposure_time_us': (snapshot.get('camera_auto') or {}).get(
+                    'exposure_time_us'),
+                'analogue_gain': (snapshot.get('camera_auto') or {}).get(
+                    'analogue_gain'),
+                'automatic_exposure': (snapshot.get('camera_auto') or {}).get(
+                    'enabled'),
+                'transient_filtered': snapshot.get(
+                    'camera_transient_filtered', False),
+                'transient_rejected_count': snapshot.get(
+                    'camera_transient_rejected_count', 0),
+                'transient_last': snapshot.get('camera_transient_last'),
+            },
+            'motor_link': {
+                'connection': hardware.get('connection'),
+                'feedback_live': hardware.get('feedback_live'),
+                'positions': (hardware.get('encoder_positions') or
+                              hardware.get('positions')),
+                'message': (hardware.get('message') or
+                            hardware.get('error')),
+                'bridge_ready': (hardware.get('bridge') or {}).get('ready'),
+                'telescope_upstream_state': (hardware.get('bridge') or {}).get(
+                    'telescope_upstream_state'),
+                'telescope_upstream_max_age_seconds': (
+                    hardware.get('bridge') or {}).get(
+                        'telescope_upstream_max_age_seconds'),
+                'telescope_upstream_error': (hardware.get('bridge') or {}).get(
+                    'dashboard_last_error'),
+            },
+            'observed_monotonic': time.monotonic(),
+        }
+
     def snapshot(self):
         with self.lock:
             snapshot = dict(self.telemetry)
@@ -5216,6 +6161,13 @@ class VisionDashboardEngine:
                 camera_role=self.camera_role,
                 cameras=self.cameras,
                 camera_inventory_status=self.camera_inventory_status,
+                audit_log={
+                    'verbose': self.audit_verbose,
+                    'path': str(self.audit_path) if self.audit_path else None,
+                    'camera_sample_interval_seconds': 1.0,
+                    'credentials_redacted': True,
+                },
+                orientation_calibration=dict(self.orientation_calibration),
                 image_curve={'black': self.curve_black,
                              'white': self.curve_white,
                              'gamma': self.curve_gamma},
@@ -5290,6 +6242,66 @@ class VisionDashboardEngine:
                                             else 'DISABLED')
             return snapshot
 
+    def frame_snapshot(self, annotated=False):
+        """Return one current JPEG, optionally with server-side diagnostics.
+
+        The raw variant is the processed tracking image (curve/orientation
+        applied) before browser overlays. The annotated variant recreates the
+        persistent diagnostic overlay from the same captured frame; it is not
+        the untouched sensor byte stream.
+        """
+        with self.lock:
+            jpeg = bytes(self.jpeg) if self.jpeg else None
+            state = self.snapshot()
+        if not jpeg:
+            raise RuntimeError('No current camera frame is available')
+        if not annotated:
+            return jpeg, state.get('frame', -1)
+        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8),
+                             cv2.IMREAD_GRAYSCALE)
+        if image is None:
+            raise RuntimeError('Current JPEG could not be decoded')
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        height, width = image.shape[:2]
+        aim = state.get('aim_point') or {'x': .5, 'y': .5}
+        center = (round(float(aim.get('x', .5)) * width),
+                  round(float(aim.get('y', .5)) * height))
+        cv2.drawMarker(image, center, (220, 220, 220),
+                       cv2.MARKER_CROSS, 36, 1)
+        selected_id = state.get('selected_track_id')
+        for item in state.get('objects', []):
+            bbox = item.get('bbox') or []
+            if len(bbox) < 4:
+                continue
+            x, y, box_width, box_height = [round(float(value)) for value in bbox]
+            selected = item.get('track_id') == selected_id
+            color = (138, 227, 78) if selected else (87, 200, 255)
+            cv2.rectangle(image, (x, y), (x + box_width, y + box_height),
+                          color, 3 if selected else 2)
+            centroid = (round(float(item.get('x', x + box_width / 2))),
+                        round(float(item.get('y', y + box_height / 2))))
+            cv2.drawMarker(image, centroid, (8, 16, 24),
+                           cv2.MARKER_CROSS, 18, 5)
+            cv2.drawMarker(image, centroid, color, cv2.MARKER_CROSS, 14,
+                           3 if selected else 2)
+            cv2.putText(image, f"ID {item.get('track_id', '?')}",
+                        (x, max(16, y - 4)), cv2.FONT_HERSHEY_SIMPLEX,
+                        .5, color, 1, cv2.LINE_AA)
+        marker = (state.get('hardware_loop') or {}).get('marker')
+        if marker:
+            marker_point = (round(float(marker.get('x', 0))),
+                            round(float(marker.get('y', 0))))
+            cv2.circle(image, marker_point, 14, (240, 201, 76), 3)
+            cv2.putText(image, 'Encoder Reported Location',
+                        (marker_point[0] + 18, marker_point[1] + 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, .45, (240, 201, 76),
+                        1, cv2.LINE_AA)
+        encoded, result = cv2.imencode(
+            '.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+        if not encoded:
+            raise RuntimeError('Annotated JPEG encoding failed')
+        return result.tobytes(), state.get('frame', -1)
+
     def mjpeg(self):
         last_frame = -1
         while not self.stop_event.is_set():
@@ -5305,12 +6317,30 @@ class VisionDashboardEngine:
                 yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' +
                        jpeg + b'\r\n')
 
-    def command(self, message):
+    def command(self, message, origin='unknown-client'):
+        """Audit and execute one user, API, or automation command."""
+        action = message.get('action') if isinstance(message, dict) else None
+        self._audit('command_requested', origin=origin, action=action,
+                    parameters=message)
+        try:
+            result = self._command_impl(message)
+        except Exception as error:
+            self._audit('command_rejected', origin=origin, action=action,
+                        parameters=message, error=str(error),
+                        error_type=type(error).__name__)
+            raise
+        self._audit('command_completed', origin=origin, action=action,
+                    parameters=message, settings=self._audit_settings_snapshot())
+        return result
+
+    def _command_impl(self, message):
         action = message.get('action')
         with self.lock:
             if action == 'select_track':
+                self._manual_target_changed('Target lock manually changed')
                 self.tracker.select(message['track_id'])
             elif action == 'select_at':
+                self._manual_target_changed('Target lock manually changed')
                 x = float(message['x']) * self.telemetry.get('width', self.width)
                 y = float(message['y']) * self.telemetry.get('height', self.height)
                 self.tracker.select_at(x, y)
@@ -5393,7 +6423,10 @@ class VisionDashboardEngine:
                 self.request_orientation_learning(
                     message.get('step'), message.get('rate'),
                     message.get('freeze_exposure', True),
-                    message.get('scope') == 'full')
+                    message.get('scope') == 'full',
+                    axes=message.get('axes'),
+                    verify=message.get('verify', False),
+                    fine_tune=message.get('fine_tune', False))
             elif action == 'set_backlash_seed':
                 self.set_backlash_seed(
                     message['azimuth_positive'], message['azimuth_negative'],
@@ -5454,8 +6487,9 @@ class VisionDashboardEngine:
 
 def create_app(engine, static_directory=None):
     try:
-        from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-        from fastapi.responses import FileResponse, StreamingResponse
+        from fastapi import (FastAPI, HTTPException, Request, WebSocket,
+                             WebSocketDisconnect)
+        from fastapi.responses import FileResponse, Response, StreamingResponse
     except ImportError as error:
         raise RuntimeError('Install the vision-dashboard optional dependencies') from error
 
@@ -5479,9 +6513,33 @@ def create_app(engine, static_directory=None):
         return StreamingResponse(engine.mjpeg(),
                                  media_type='multipart/x-mixed-replace; boundary=frame')
 
+    def frame_response(annotated):
+        try:
+            jpeg, frame_number = engine.frame_snapshot(annotated=annotated)
+        except RuntimeError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        return Response(
+            content=jpeg, media_type='image/jpeg',
+            headers={'Cache-Control': 'no-store',
+                     'X-Telescope-Frame': str(frame_number),
+                     'X-Telescope-Annotations': ('server' if annotated else 'none')})
+
+    @app.get('/api/frame/raw.jpg')
+    async def raw_frame():
+        return frame_response(False)
+
+    @app.get('/api/frame/annotated.jpg')
+    async def annotated_frame():
+        return frame_response(True)
+
     @app.get('/api/status')
     async def status():
         return engine.snapshot()
+
+    @app.get('/api/learning-status')
+    async def learning_status():
+        """Compact live learner evidence for humans, automation and MCP."""
+        return engine.learning_status()
 
     @app.get('/api/camera-controls')
     async def camera_controls():
@@ -5489,7 +6547,7 @@ def create_app(engine, static_directory=None):
                 'controls': dict(engine.camera_control_ranges)}
 
     @app.post('/api/command')
-    async def command_api(message: dict):
+    async def command_api(message: dict, request: Request):
         """Reliable request/response command path for local automation.
 
         The browser keeps using the bidirectional WebSocket. Test runners and
@@ -5497,7 +6555,8 @@ def create_app(engine, static_directory=None):
         a short-lived WebSocket closes before its receive task consumes JSON.
         """
         try:
-            engine.command(message)
+            host = request.client.host if request.client else 'unknown'
+            engine.command(message, origin=f'http-api:{host}')
         except (KeyError, RuntimeError, TypeError, ValueError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         return {'accepted_action': message.get('action'),
@@ -5519,7 +6578,8 @@ def create_app(engine, static_directory=None):
                 try:
                     message = await asyncio.wait_for(websocket.receive_json(), timeout=.05)
                     try:
-                        engine.command(message)
+                        host = websocket.client.host if websocket.client else 'unknown'
+                        engine.command(message, origin=f'browser-websocket:{host}')
                     except (KeyError, RuntimeError, TypeError, ValueError) as error:
                         await websocket.send_json({'event': 'command_error',
                                                    'message': str(error)})

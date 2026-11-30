@@ -18,9 +18,16 @@ test suite has passed locally.
 
 This is **not yet a released unattended optical tracker**. A real optical target
 has not completed a sustained, non-zenith, two-axis closed-loop acceptance run.
-The latest physical mapping attempt retained useful azimuth information but
-stopped when encoder replies became stale while the TCP connection remained
-open. Elevation mapping and repeatable return-to-start therefore remain open.
+Earlier physical mapping retained useful azimuth information, but later learner
+revisions rejected otherwise visible azimuth motion or stopped on stale encoder
+replies. The default learner is now split into independent Azimuth, Elevation,
+Both, and Verify operations and has returned to the older bounded adaptive
+mapping probe, seeded with separate directional backlash priors. The fast
+optical-onset and exhaustive breakpoint variants remain disabled experimental
+code. The restored path then saved both physical axis vectors: Azimuth `Left
+29.85 / Down 3.20 px` and Elevation `Right 1.54 / Down 11.74 px`. Its final
+elevation return stalled with `0.200°` remaining, so the combined profile
+correctly stayed unarmed. Repeatable return-to-start and Verify remain open.
 The dashboard still owns a separate client connection to the Bridge data port;
 the planned single-owner Bridge management/control API is not complete.
 
@@ -32,13 +39,23 @@ requests without motor replies. The dashboard therefore remained Connecting
 with feedback not live. This is an unresolved Bridge/WiFly upstream-session
 failure, not evidence that azimuth optics or mapping stopped working.
 
-The optical dashboard itself already exposes HTTP/WebSocket integration points:
-`GET /api/status`, `GET /api/camera-controls`, `POST /api/command`, `/ws`, and
-`/video_feed`. It does **not** yet provide its own MCP server. The companion
-Celestron MCP can control telescope hardware, but it is not an MCP interface to
-the dashboard's camera, target-selection, learning, recording, and visual
-tracking functions. A future dashboard MCP facade is cataloged in `TODO.md` and
-must call the existing API rather than open another telescope connection.
+The optical dashboard exposes HTTP/WebSocket integration points: `GET
+/api/status`, compact `GET /api/learning-status`, `GET /api/camera-controls`,
+`POST /api/command`, `/ws`, `/video_feed`, and one-shot raw/annotated JPEGs.
+`vision_dashboard_mcp.py` is a read-only MCP observer over those APIs. It reports
+the learning phase, reference/current centroid, dx/dy, pixel magnitude, encoder
+travel, command direction/slew, accepted count, and retained rejection history;
+it can also return a current raw or server-annotated still. It never opens
+another telescope connection. The companion Celestron MCP remains the separate
+hardware-control interface.
+
+Verbose JSONL audit logging is enabled by default. It records every UI/API
+command, setting payload, completion/rejection, automatic learning/recovery/
+Bridge transition, and camera brightness transient. It also samples image
+mean, median, standard deviation, min/max, dark/saturated fractions, a 16-bin
+luminance histogram, and exposure metadata once per second. `/api/status`
+reports the active audit path. Credential-like fields are redacted. Optional
+CSV target telemetry remains a separate operator-controlled recorder.
 
 ## Repository scope and companion project
 
@@ -140,7 +157,7 @@ camera participated. A blank cell is intentionally not a claim.
 | Directional backlash/hysteresis | yes | yes | partial | Az +0.161/-0.197 degrees measured; elevation +/-0.200 degrees are provisional priors |
 | Return to starting encoders | yes | yes | partial | Attempts on success/failure/abort; not always confirmed during stale feedback |
 | Dashboard HTTP/WebSocket API | yes | yes | yes | Status, camera controls, commands, WebSocket and MJPEG are available; schema/auth hardening remains |
-| Dashboard-local MCP facade | no |  |  | Future thin facade over existing API; must not own another telescope socket |
+| Dashboard-local MCP observer | yes | Local tests; Pi API live | `vision_dashboard_mcp.py` | Read-only facade over existing API; never owns another telescope socket |
 | Exposure freeze during mapping/lock | yes | yes | yes | Restores prior state; camera-reported values are used |
 | Bridge and dashboard boot services | yes |  | yes | Returned ports/video/feedback within about one minute in one reboot test; pre-login startup is not verified |
 | Sustained real optical closed loop | yes | partial | partial | **Not accepted**; needs a below-zenith terrestrial/celestial run |
@@ -168,15 +185,14 @@ those settings automatically.
 
 Learning behavior now includes:
 
-- independent per-axis persistence and explicit partial resume/full relearn;
+- independent per-axis persistence and explicit Azimuth, Elevation and Both
+  operations;
 - Stop on Abort while retaining every completed axis;
 - exposure freeze, fresh-frame wait, vibration settling, robust centroid
   averaging, outlier rejection, and drift invalidation;
-- continuous same-direction gear loading until coherent optical motion rather
-  than a fixed preload guess, limited to prior + 0.08 degrees when a directional
-  prior exists and slowed before expected engagement;
-- coarse motion followed by slower refinement, with the selected rate as a
-  ceiling;
+- a restored bounded adaptive mapping probe seeded with the editable backlash
+  prior for the commanded direction; centroid settling and encoder polling are
+  observational rather than per-command gates;
 - edge-aware initial direction and virtual fixed-size boxes when one or both
   geometric edges leave the frame;
 - common threshold-target edge reconstruction: preserve selection-time width
@@ -191,6 +207,10 @@ Learning behavior now includes:
   completed axes, and do not issue unverified cleanup movement.
 - persistent Emergency Stop plus a reconnect interlock: every new motor socket
   sends redundant both-axis Stops before any identity/poll/control request.
+
+The fast coherent-onset and repeated-breakpoint implementations remain in the
+source as disabled experiments. They must not be described as the deployed
+learner without an explicit future code change and new physical validation.
 
 November 30 live evidence exposed the reason for the reconnect interlock. A
 learning run lost encoder replies while a rate command remained latched. The UI
@@ -281,8 +301,9 @@ See [`TEST-CATALOG.md`](TEST-CATALOG.md) for commands, scripts and limits.
     prevent the interval. A Bridge-owned dead-man lease or truly finite learning
     command path is required before unattended learning is acceptable.
 12. **Operator-entered 2x2 profile verification is not implemented.** The UI
-    exposes directional backlash priors but not the four transform coefficients
-    or a distinct bounded Verify workflow.
+    exposes directional backlash priors and measured-axis Verify/Fine Tune, but
+    not the four editable transform coefficients or imported-profile numerical
+    comparison tolerances.
 
 ## Resume procedure
 

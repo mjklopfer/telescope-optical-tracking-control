@@ -7,6 +7,7 @@ build/
 dist/
 *.egg-info/
 logs/
+vision-dashboard-logs/
 runtime-data/
 outputs/
 artifacts/

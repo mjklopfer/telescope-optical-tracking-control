@@ -280,20 +280,25 @@ Normal/Reversed selectors.
 
 Each accepted axis measurement is written to the camera/orientation profile as
 soon as that axis completes and returns. A later-axis failure therefore leaves
-the completed axis visible as a partial saved mapping. Select **Resume saved
-partial mapping / measure missing axis** to preserve it and measure only the
-missing axis. Select **Fully relearn both axes** to deliberately replace both
-axis measurements; **Clear saved mapping** erases the stored profile without
-starting a run. A partial mapping is diagnostic and cannot arm closed-loop
-tracking until both axes form a valid 2x2 transform. The menu reports each
-axis's measured positive-command and negative-command backlash, median, and
-spread as soon as that axis is saved.
+the completed axis visible as a partial saved mapping. Use **Learn Azimuth** or
+**Learn Elevation** to replace only that axis, or **Learn Both Axes** to run the
+same two operations in sequence. **Clear saved mapping** is the only action that
+erases the stored complete or partial profile and it requires confirmation. A
+partial mapping is diagnostic and cannot arm closed-loop tracking until both
+axes form a valid 2x2 transform. The menu reports each axis's measured
+positive-command and negative-command backlash as soon as that axis is saved.
 
 **Abort learning** sends Stop immediately but does not erase work already
 completed. Any independently saved azimuth or elevation measurement remains a
-partial mapping, and the next Resume run measures only the missing axis.
+partial mapping; run the explicit button for the missing axis.
 **Clear saved mapping** is the destructive action: its confirmation explicitly
 states that it removes complete and single-axis/partial measurements.
+
+The Mapping source line is evidence provenance, not just a completeness label.
+For each retained axis it reports the learner method, save timestamp, whether
+backlash was directly measured or prior-assisted, and the latest Verify/Fine
+Tune outcome. If both vectors exist but return-to-start failed, it explicitly
+labels the measured pair retained and unarmed.
 
 ### Initial directional backlash values
 
@@ -318,8 +323,8 @@ correspond to, or automatically update, the Celestron controller's integer
 The four 2x2 transform coefficients are not yet operator-editable in Live Mode.
 Future profile import must expose azimuth degrees from image X/Y and elevation
 degrees from image X/Y beside the backlash priors, reject non-finite or singular
-matrices, and provide a distinct **Verify existing profile** run. Resume, Verify
-and Full relearn must not be presented as equivalent operations.
+matrices, and compare imported values through explicit numerical Verify
+tolerances. Learn, Verify and Fine Tune must not be presented as equivalent.
 
 The mapping movement selector is a **maximum**, not the first movement. Each
 axis now starts at no more than 0.05 degrees and increases only when the measured
@@ -380,25 +385,16 @@ exceeding the selected maximum. That promoted level remains the floor for the
 current approach so the next poll does not immediately reduce it again. This
 handles mount orientations where level 1 cannot overcome the static load.
 
-Backlash characterization uses the same ceiling model in both directions. It
-loads the gears until coherent optical movement proves that the opposite side
-is actually engaged; this replaces the former fixed 0.08-degree preload that
-could stop inside the elevation dead travel. Loading sends one continuous
-same-direction slew command while encoder and centroid observations run
-asynchronously; it does not pulse Stop at each intermediate encoder increment.
-When a directional prior is available, loading is capped at that prior plus
-0.08 degrees and changes to native slew level 1 before the expected engagement
-point. With the current COSMOS priors this limits initial loading to roughly
-0.24–0.28 degrees. The absolute 0.50-degree ceiling is retained only when no
-usable prior exists. One Stop is sent when coherent engagement is proven or the
-applicable bound is reached. The reversal then crosses confirmed
-encoder-only travel in 0.02-degree bounded increments at the selected maximum
-rate. On the first unknown trial it changes
-to level 1 as soon as optical displacement reaches one pixel. Later trials use
-the breakpoint estimated by earlier accepted trials to slow approximately 0.04
-degrees before expected optical motion. Each accepted sample records the actual
-slew level so positive- and negative-going breakpoints and their repeatability
-can be audited.
+The normal learner uses the restored bounded adaptive mapping probe. Before a
+probe it selects the editable backlash prior matching the commanded direction,
+measures a stable centroid cluster, allows post-move settling, and then measures
+a bounded displacement while encoder polling runs asynchronously. It does not
+gate the next motion command on every encoder poll. Completed axes are saved
+independently. The newer fast optical-onset loader and the older repeated
+0.02-degree breakpoint fitter are preserved in source as disabled experimental
+implementations: live runs showed excessive duration, target-loss sensitivity,
+and false no-motion results even when the image visibly moved. They are not the
+documented production path.
 
 Learning never treats one centroid read as a motor measurement. Each stationary
 or intermediate step uses up to 12 recent centroid reads, rejects isolated
@@ -471,12 +467,9 @@ without changing camera exposure. Identity persistence and largest-area-first
 sorting remain automatic so temporary flicker does not immediately renumber a
 selected object.
 
-The sweep distance is adaptive rather than fixed at 0.20 degrees. It begins
-with that nominal bound, but if the encoder has traversed it without a coherent
-optical response, the learner continues in 0.02-degree increments until several
-consistent optical samples appear, capped at 0.50 degrees. Each trial—accepted
-or rejected—uses its measured or provisional take-up distance to overshoot the
-starting encoder reference and approach it again from a loaded direction.
+The disabled experimental learners retain richer sweep and breakpoint logic for
+future comparison. They are not invoked by the normal Learn buttons. Do not use
+their source-level limits to describe the currently deployed mapper.
 
 Learning requires fresh encoder feedback even though ordinary tracking retains
 its warm TCP link through brief feedback interruptions. If either learning

@@ -1,3 +1,6 @@
+import json
+import os
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -88,13 +91,19 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('emergency stop', dashboard)
         self.assertIn("send({action:'manual_stop'})", dashboard)
         self.assertIn('countdown is an estimate', dashboard)
+        self.assertIn('live learning telemetry — api/mcp observable', dashboard)
+        self.assertIn('pixel difference', dashboard)
+        self.assertIn('/api/learning-status', dashboard)
         self.assertIn('stale-feedback auto-recoveries', dashboard)
         self.assertIn("hil.feedback_live===true", dashboard)
         self.assertIn('telescope upstream feedback', dashboard)
         self.assertIn('confirmed — both motor replies fresh', dashboard)
-        self.assertIn('no measured axis is saved', dashboard)
-        self.assertIn('full two-axis learning sequence', dashboard)
-        self.assertIn('importing and verifying an operator-entered 2×2 profile is planned', dashboard)
+        self.assertIn('learn azimuth', dashboard)
+        self.assertIn('learn elevation', dashboard)
+        self.assertIn('learn both axes', dashboard)
+        self.assertIn('verify saved azimuth', dashboard)
+        self.assertIn('learn both axes', dashboard)
+        self.assertIn('each successful axis is saved immediately', dashboard)
 
     def test_edge_aware_direction_uses_known_image_vector_to_move_inward(self):
         self.assertEqual(
@@ -136,8 +145,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(traveled, 3728 * 360 / (1 << 24), places=6)
         controller.arm.assert_called_once_with()
         self.assertEqual(controller.slew_rate.call_args_list,
-                         [unittest.mock.call(0x11, -1, 5),
-                          unittest.mock.call(0x11, -1, 1)])
+                         [unittest.mock.call(0x11, -1, 5)])
         self.assertGreaterEqual(controller.freeze.call_count, 1)
 
     def test_learning_visibility_requires_real_pixels_inside_frame(self):
@@ -1137,10 +1145,11 @@ class VisionDashboardTests(unittest.TestCase):
     def test_backlash_refinement_creeps_near_expected_takeup(self):
         chooser = VisionDashboardEngine._backlash_refinement_rate
         self.assertEqual(chooser(7, .02, .16), 7)
-        self.assertEqual(chooser(7, .12, .16), 1)
+        self.assertEqual(chooser(7, .12, .16), 3)
         self.assertEqual(chooser(5, .03, None), 5)
         self.assertEqual(chooser(5, .30, None, .2), 5)
-        self.assertEqual(chooser(5, .30, None, 1.2), 1)
+        self.assertEqual(chooser(5, .30, None, 1.2), 5)
+        self.assertEqual(chooser(5, .30, None, 3.2), 3)
 
     def test_backlash_sweep_extends_until_optical_motion_is_coherent(self):
         complete = VisionDashboardEngine._backlash_sweep_has_motion
@@ -1197,11 +1206,11 @@ class VisionDashboardTests(unittest.TestCase):
                     .0515, [{'result': 'accepted'}])
         with patch.object(engine, '_stable_feature_sample',
                           return_value=(160.0, 120.0)), \
-                patch.object(engine, '_characterize_axis_backlash',
-                             side_effect=[az_backlash,
-                                          RuntimeError('elevation test failure')]), \
+                patch.object(engine, '_directional_backlash_prior',
+                             side_effect=[az_backlash, {'degrees': .03}]), \
                 patch.object(engine, '_adaptive_axis_probe',
-                             return_value=az_probe), \
+                             side_effect=[az_probe,
+                                          RuntimeError('elevation test failure')]), \
                 patch.object(engine, '_return_to_probe_start_rate'), \
                 patch.object(engine, '_save_orientation_profile') as save_profile:
             engine._learn_orientation_worker(.05, 5, False)
@@ -1235,7 +1244,7 @@ class VisionDashboardTests(unittest.TestCase):
                     .0536, [{'result': 'accepted'}])
         with patch.object(engine, '_stable_feature_sample',
                           return_value=(160.0, 120.0)), \
-                patch.object(engine, '_characterize_axis_backlash',
+                patch.object(engine, '_directional_backlash_prior',
                              return_value={'degrees': .03, 'trials': []}) as backlash, \
                 patch.object(engine, '_adaptive_axis_probe',
                              return_value=el_probe) as probe, \
@@ -1271,6 +1280,102 @@ class VisionDashboardTests(unittest.TestCase):
             saved_azimuth)
         self.assertEqual(engine.orientation_calibration['learning_scope'], 'resume')
         thread.return_value.start.assert_called_once_with()
+
+    def test_explicit_azimuth_learn_preserves_saved_elevation(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
+                                       width=320, height=240)
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.return_value = {'connection': 'live'}
+        engine.last_selected = {'x': 160, 'y': 120, 'bbox': [140, 100, 40, 40]}
+        saved_azimuth = {'valid': True, 'vector_px': [12.0, -3.0]}
+        saved_elevation = {'valid': True, 'vector_px': [2.0, 15.0]}
+        engine.orientation_calibration = {
+            'status': 'learned', 'valid': True,
+            'axis_measurements': {'azimuth': saved_azimuth,
+                                  'elevation': saved_elevation}}
+        with patch('tools.vision_dashboard.threading.Thread') as thread:
+            engine.start_orientation_learning(
+                .05, 5, True, axes=['azimuth'])
+        self.assertNotIn('azimuth', engine.orientation_calibration['axis_measurements'])
+        self.assertEqual(engine.orientation_calibration[
+            'axis_measurements']['elevation'], saved_elevation)
+        self.assertEqual(engine.orientation_calibration['requested_axes'], ['azimuth'])
+        worker_args = thread.call_args.kwargs['args']
+        self.assertEqual(worker_args[3], ('azimuth',))
+
+    def test_simple_directional_backlash_measures_both_directions(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_controller = MagicMock()
+        samples = iter([(100.0, 100.0)] * 4)
+        motions = [
+            ((95.0, 101.0), .205), ((95.0, 101.0), .197),
+            ((106.0, 98.0), .170), ((106.0, 98.0), .161),
+        ]
+        with patch.object(engine, '_stable_feature_sample',
+                          side_effect=lambda *args, **kwargs: next(samples)), \
+                patch.object(engine, '_load_axis_until_optically_engaged',
+                             side_effect=motions) as load, \
+                patch.object(engine, '_return_to_probe_start_rate') as returned:
+            result = engine._simple_directional_backlash(
+                0, (180.0, 0.0), (100.0, 100.0), 5)
+        self.assertAlmostEqual(result['positive_degrees'], .161)
+        self.assertAlmostEqual(result['negative_degrees'], .197)
+        self.assertEqual(result['method'], 'simple-two-direction-optical-onset')
+        self.assertEqual(load.call_count, 4)
+        self.assertEqual(returned.call_count, 4)
+        self.assertEqual(result['passes']['positive_degrees']['used'], 'refined')
+
+    def test_restored_mapper_uses_distinct_directional_backlash_priors(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.orientation_calibration['backlash_seed']['azimuth'].update(
+            positive_degrees=.161, negative_degrees=.197,
+            source='measured early run')
+        prior = engine._directional_backlash_prior(0)
+        self.assertEqual(prior['positive_degrees'], .161)
+        self.assertEqual(prior['negative_degrees'], .197)
+        self.assertFalse(prior['measured'])
+        self.assertEqual(
+            prior['method'], 'directional-prior-assisted-adaptive-probe')
+
+    def test_axis_verification_classifies_good_close_and_major(self):
+        base = {'vector_px': [100.0, 0.0],
+                'backlash_characterization': {
+                    'positive_degrees': .16, 'negative_degrees': .20}}
+        good = VisionDashboardEngine._verification_comparison(
+            base, {'vector_px': [102.0, 2.0],
+                   'backlash_characterization': {
+                       'positive_degrees': .165, 'negative_degrees': .195}})
+        close = VisionDashboardEngine._verification_comparison(
+            base, {'vector_px': [115.0, 12.0],
+                   'backlash_characterization': {
+                       'positive_degrees': .20, 'negative_degrees': .23}})
+        major = VisionDashboardEngine._verification_comparison(
+            base, {'vector_px': [-100.0, 0.0],
+                   'backlash_characterization': {
+                       'positive_degrees': .16, 'negative_degrees': .20}})
+        self.assertEqual(good['classification'], 'good')
+        self.assertEqual(close['classification'], 'close')
+        self.assertEqual(major['classification'], 'major')
+
+    def test_fine_tune_rolls_back_when_candidate_does_not_improve_closeout(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        candidate = {'valid': True, 'vector_px': [115.0, 12.0],
+                     'backlash_characterization': {
+                         'positive_degrees': .20, 'negative_degrees': .23}}
+        saved = {'valid': True, 'vector_px': [100.0, 0.0],
+                 'backlash_characterization': {
+                     'positive_degrees': .16, 'negative_degrees': .20},
+                 'last_verification': {
+                     'classification': 'close',
+                     'candidate_measurement': candidate}}
+        closeout = {'valid': True, 'vector_px': [101.0, 1.0],
+                    'backlash_characterization': {
+                        'positive_degrees': .16, 'negative_degrees': .20}}
+        resolved, rejection = engine._resolve_axis_check(
+            'azimuth', saved, closeout, fine_tune=True)
+        self.assertIsNone(rejection)
+        self.assertEqual(resolved['vector_px'], [100.0, 0.0])
+        self.assertTrue(resolved['last_fine_tune']['rolled_back'])
 
     def test_public_learning_resume_replaces_provisional_mapping_without_clear(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
@@ -1602,6 +1707,132 @@ class VisionDashboardTests(unittest.TestCase):
         second = engine.capture.set_exposure.call_args.args
         self.assertEqual(second[1], 33000)
         self.assertGreater(second[2], 10)
+
+    def test_training_diagnostics_retain_trials_and_are_json_safe(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.orientation_calibration = {
+            'status': 'running',
+            'training_diagnostics': {
+                'azimuth': {'trials': [{'accepted': False,
+                                        'error': 'feature jump'}]}}}
+        engine._update_training_diagnostics(
+            'Azimuth', phase='reversal sweep', state='sampling',
+            attempt=2, reference_pixel=[10.0, 20.0],
+            current_pixel=[13.5, 18.0], delta_pixels=[3.5, -2.0],
+            pixel_distance=4.031, encoder_travel_degrees=.04,
+            slew_level=5)
+        diagnostic = engine.orientation_calibration[
+            'training_diagnostics']['azimuth']
+        self.assertEqual(diagnostic['trials'][0]['error'], 'feature jump')
+        self.assertEqual(diagnostic['delta_pixels'], [3.5, -2.0])
+        json.dumps(engine.orientation_calibration)
+
+    def test_learning_status_is_compact_and_reports_live_pixel_delta(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.orientation_calibration = {
+            'status': 'running', 'phase': 'azimuth backlash',
+            'training_diagnostics': {'azimuth': {
+                'delta_pixels': [2.0, -1.0], 'updated_monotonic': 12.0}}}
+        engine.telemetry = {
+            'state': 'LOCKED', 'frame': 7, 'objects': [],
+            'selected_track_id': None, 'error_x_px': 2.0,
+            'error_y_px': -1.0}
+        status = engine.learning_status()
+        self.assertTrue(status['running'])
+        self.assertEqual(status['training_diagnostics']['azimuth'][
+            'delta_pixels'], [2.0, -1.0])
+        self.assertIn('motor_link', status)
+
+    def test_one_shot_raw_and_annotated_frames_are_jpegs(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        image = np.zeros((48, 64), dtype=np.uint8)
+        encoded, jpeg = cv2.imencode('.jpg', image)
+        self.assertTrue(encoded)
+        engine.jpeg = jpeg.tobytes()
+        engine.telemetry = {
+            'frame': 4, 'width': 64, 'height': 48, 'objects': [{
+                'track_id': 1, 'x': 24.0, 'y': 20.0,
+                'bbox': [18, 14, 12, 12], 'confidence': .9}],
+            'selected_track_id': 1, 'aim_point': {'x': .5, 'y': .5}}
+        raw, raw_frame = engine.frame_snapshot(False)
+        annotated, annotated_frame = engine.frame_snapshot(True)
+        self.assertEqual((raw_frame, annotated_frame), (4, 4))
+        self.assertTrue(raw.startswith(b'\xff\xd8'))
+        self.assertTrue(annotated.startswith(b'\xff\xd8'))
+        self.assertNotEqual(raw, annotated)
+
+    def test_isolated_white_frames_are_held_before_tracking(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = VisionDashboardEngine(source='synthetic', log_directory=directory)
+            credible = np.full((24, 32), 80, dtype=np.uint8)
+            white = np.full((24, 32), 255, dtype=np.uint8)
+            first, filtered = engine._filter_camera_transient(credible)
+            self.assertFalse(filtered)
+            self.assertTrue(np.array_equal(first, credible))
+            held, filtered = engine._filter_camera_transient(white)
+            self.assertTrue(filtered)
+            self.assertTrue(np.array_equal(held, credible))
+            held, filtered = engine._filter_camera_transient(white)
+            self.assertTrue(filtered)
+            held, filtered = engine._filter_camera_transient(white)
+            self.assertTrue(filtered)
+            self.assertTrue(np.array_equal(held, credible))
+            # The first structured but still overbright recovery frame is also
+            # held. Rejected full-white frames must not make it look sustained.
+            structured_flash = np.full((24, 32), 200, dtype=np.uint8)
+            structured_flash[:, :8] = 255
+            held, filtered = engine._filter_camera_transient(structured_flash)
+            self.assertTrue(filtered)
+            self.assertTrue(np.array_equal(held, credible))
+            changed = np.full((24, 32), 150, dtype=np.uint8)
+            accepted, filtered = engine._filter_camera_transient(changed)
+            self.assertFalse(filtered)
+            self.assertTrue(np.array_equal(accepted, changed))
+            self.assertEqual(engine.camera_transient_rejected_count, 4)
+            entries = [json.loads(line) for line in
+                       Path(engine.audit_path).read_text(encoding='utf-8').splitlines()]
+            rejected = [entry for entry in entries if entry['event'] ==
+                        'camera_full_whiteout_rejected']
+            self.assertEqual(len(rejected), 3)
+            self.assertEqual(rejected[0]['observed']['mean'], 255.0)
+            self.assertEqual(len(rejected[0]['observed']['histogram_16_bins']), 16)
+
+    def test_verbose_audit_records_commands_settings_and_redacts_secrets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = VisionDashboardEngine(source='synthetic', log_directory=directory)
+            engine.command({'action': 'set_threshold', 'value': 123,
+                            'password': 'never-log-this'}, origin='test-client')
+            entries = [json.loads(line) for line in
+                       Path(engine.audit_path).read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([entry['event'] for entry in entries],
+                             ['command_requested', 'command_completed'])
+            self.assertEqual(entries[0]['origin'], 'test-client')
+            self.assertEqual(entries[0]['parameters']['value'], 123)
+            self.assertEqual(entries[0]['parameters']['password'], '[REDACTED]')
+            self.assertEqual(entries[1]['settings']['threshold'], 123)
+
+    def test_latest_bridge_report_identifies_missing_aux_replies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / 'logs' / 'run-1' / 'report.json'
+            report.parent.mkdir(parents=True)
+            report.write_text(json.dumps({
+                'errors': [
+                    'Bridge not ready: encoder replies missing; disconnect other telescope clients']
+            }), encoding='utf-8')
+            with patch.dict(os.environ, {'COSMOS90GT_DATA_DIR': directory}):
+                failure = VisionDashboardEngine._latest_bridge_startup_failure()
+            self.assertEqual(failure['kind'], 'aux_replies_missing')
+            self.assertIn('encoder replies missing', failure['errors'][0])
+
+    def test_manual_target_change_cancels_active_learning(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.orientation_calibration_thread = MagicMock()
+        engine.orientation_calibration_thread.is_alive.return_value = True
+        engine.hil_controller = MagicMock()
+        engine.set_feature_roi(.2, .2, .1, .1)
+        self.assertTrue(engine.orientation_cancel.is_set())
+        engine.hil_controller.pause.assert_called_once()
+        self.assertIn('manually changed during learning', engine.hil_error)
 
 
 if __name__ == '__main__':

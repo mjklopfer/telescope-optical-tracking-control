@@ -7,6 +7,46 @@ experiments remain in the investigation log, not in this queue.
 
 ## Next release gates
 
+- [ ] Physically validate the new default **Learn Azimuth only** operation. It
+  must save the azimuth X/Y image vector plus positive/negative backlash,
+  return to its starting encoder position, and stop without running elevation.
+  Then run Verify Azimuth and confirm failure cannot erase the saved result.
+- [ ] Fix and retest final elevation return-to-start. The restored mapper saved
+  both valid axis vectors on November 30, but cleanup made no progress with
+  `0.200°` elevation remaining at maximum slew level 5. The combined profile
+  correctly stayed unarmed. Add a backlash-aware loaded approach and prove the
+  final encoder tolerance without discarding either axis measurement.
+- [ ] Revisit the disabled fast optical-onset and exhaustive multi-trial
+  backlash fitters only after the restored bounded adaptive mapper is physically
+  stable. Preserve both implementations as experimental reference code, but do
+  not put either on the normal path without a time-bounded comparison that
+  retains a critical mass of good observations when a later lock jumps and
+  demonstrates a material accuracy improvement.
+- [ ] Expose the preserved six-trial fitter only as **Advanced Fine Tune
+  (experimental)** after a valid or provisional 2x2 profile exists. Seed it
+  from the saved transform and four directional priors, use short local probes,
+  compare a closeout score, and atomically retain the old profile when the fit
+  jumps, times out, becomes singular, or fails to improve. Never make this the
+  default Learn action.
+- [ ] Add a distinct finite **Mapped Pixel GoTo** mode. The operator places a
+  box at an image coordinate; the app applies the saved 2x2 transform once to
+  center that coordinate, without requiring ongoing feature recognition. Keep
+  this separate from the existing purple hold/drag workflow, which freezes
+  correction, reseeds the optical feature tracker, and then tracks the selected
+  feature to center. Require a nonsingular mapping, bounded move and Stop.
+- [ ] Physically validate the new full-frame saturation filter during idle,
+  target lock and Learn. Audit evidence identified the observed ZWO white flash
+  as an automatic-exposure/control transition: consecutive frames were 100%
+  saturated immediately after exposure mode changed. The filter now withholds
+  every >=95%-saturated, mean>=250 frame until structured imagery returns; it
+  must still be checked against genuine abrupt illumination changes.
+- [ ] Make ZWO stale-frame recovery durable. A November 30 run stopped at frame
+  839 while the process, Bridge and cached "Camera live" message remained up.
+  In-process Recover Camera advanced only one frame and stalled again; restarting
+  only `telescope-vision-dashboard.service` restored sustained ~7 FPS without
+  restarting the Bridge. Add a backend frame-age watchdog, truthful recovery
+  state, bounded in-process retries, and an automatic dashboard-only restart
+  fallback. Never restart the Bridge for a camera-only fault.
 - [ ] Eliminate unleased native rate commands from learning and tracking. A
   Celestron AUX rate command remains latched in the motor controller until an
   explicit Stop/rate-zero command arrives; process death, browser loss or a dead
@@ -80,24 +120,39 @@ experiments remain in the investigation log, not in this queue.
 
 ## Control architecture and tracking work
 
-- [ ] Formalize external automation access for the optical-tracking application.
-  The dashboard already provides `GET /api/status`, `GET /api/camera-controls`,
-  `POST /api/command`, `/ws`, and the MJPEG `/video_feed`; there is not yet a
-  repository-local MCP server for camera selection, target lock, learning,
-  tracking, telemetry, recording, or recovery. Build a thin, schema-versioned
-  MCP facade over these existing dashboard APIs rather than creating another
-  telescope socket owner. Include read-only status/camera tools, explicit
-  motion arm/Stop tools, start/abort learning, target selection, Bridge recovery,
-  log export, authentication/network-scope guidance, and deterministic error
-  responses. Keep Emergency Stop callable even when another operation fails.
+- [ ] Add optional multi-point references for **learning only**. Let the user
+  select one primary feature plus 2–4 secondary anchors; track them
+  independently, estimate common 2D frame translation with a robust
+  median/RANSAC fit, reject jumping/low-confidence anchors, and require a
+  majority to agree before accepting motor-induced motion. Preserve ordinary
+  single-target live tracking unless the user separately enables multi-point
+  operation. Provide clear per-anchor overlays and retained rejection evidence.
+- [ ] Design optional **Stellar/Planetary**, **Lunar**, **Solar**, and
+  **Fast/unknown object** motion priors. These should constrain implausible
+  acceleration or reversals and provide bounded feed-forward during a brief
+  optical loss while optical measurements remain authoritative. Define the
+  required time/location/object inputs and acceptance tests before coding; do
+  not silently infer a celestial profile from an unidentified target.
+
+- [x] Add a read-only dashboard MCP observer for live troubleshooting. The
+  implemented facade calls the existing dashboard API and exposes complete
+  status, compact learning updates, wait-for-update, and raw/annotated stills;
+  it never creates another telescope socket owner.
+- [ ] Decide whether to extend the dashboard MCP observer with command tools.
+  If added, include schema versioning, explicit motion arm/Stop, start/abort
+  learning, target selection, Bridge recovery, log export,
+  authentication/network-scope guidance, and deterministic errors. Keep
+  Emergency Stop callable even when another operation fails.
 - [ ] Add an editable 2x2 camera-to-mount profile beside the four backlash
   priors. Expose azimuth degrees from image X/Y and elevation degrees from image
   X/Y, validate finite values and determinant, import/export them with the
   directional backlash values, and provide **Verify existing profile** as a
   distinct bounded workflow. Verification must compare measured signs,
   cross-axis coupling, scale and backlash without silently replacing the entered
-  profile. The UI must clearly distinguish Verify, Resume missing measured axis,
-  and Full relearn, with confirmation whenever both axes will move.
+  profile. Bounded Learn/Verify operations now exist independently for Azimuth,
+  Elevation and Both, but Verify still needs numerical pass/fail tolerances and
+  imported 2x2 coefficient comparison rather than only retaining the saved
+  profile after a successful remeasurement.
 - [ ] Make the Control Bridge the authoritative persistent telescope-session
   owner and expose motion/status through its local management API. Avoid a
   second independent telescope TCP owner in the dashboard.
@@ -132,6 +187,19 @@ experiments remain in the investigation log, not in this queue.
   function without motor movement and stores a separate test profile.
 - [x] Preserve successful per-axis learning when the other axis fails, and stop
   later trials when encoder feedback becomes stale.
+- [x] Split mapping into Learn/Verify Azimuth, Elevation, or Both and restore the
+  previously reliable bounded adaptive mapping probe as the normal Learn path.
+  It uses the editable prior for each commanded direction, settles/averages the
+  centroid, and saves completed axes independently. The fast optical-onset and
+  slower multi-trial fitters remain in code but are disabled as experimental.
+- [x] Decode a recent failed Bridge startup report when management port 3000
+  never appears. The UI distinguishes never-active, lost-after-active, and live
+  Bridge states and gives the specific no-AUX-replies remedy instead of only
+  "Unavailable". A telescope reset restored the verified Bridge and fresh
+  encoder pair during the November 30 validation.
+- [x] Add always-on verbose JSONL auditing for all commands/settings and system
+  transitions, including one-second image statistics/histograms, brightness
+  transient events and credential redaction.
 - [x] Make stale-feedback behavior actionable in the UI: Learn and jog report
   the Bridge recovery requirement; OFF and RESUME / ON no longer wrap into a
   broken mobile label.
@@ -149,9 +217,9 @@ experiments remain in the investigation log, not in this queue.
   replies remain stale after the feedback watchdog. Recovery now requires fresh
   replies from both axes—not merely `connection=live`—and reports separate
   Bridge, dashboard-socket and upstream-feedback state.
-- [x] Make provisional mapping resumable without clearing priors, warn when
-  Resume will actually run a full two-axis sequence, and require confirmation
-  for explicit Full relearn. Imported 2x2 profile verification remains open.
+- [x] Make provisional/partial mapping replaceable one axis at a time without
+  clearing backlash priors; require confirmation whenever both axes will move.
+  Imported editable 2x2 profile verification remains open.
 
 - [x] Verified the ASI120MM Mini and cable at approximately 97 FPS at 320x240,
   54 FPS at 640x480 and 13.5 FPS at 1280x960 in the isolated Configuration B benchmark.

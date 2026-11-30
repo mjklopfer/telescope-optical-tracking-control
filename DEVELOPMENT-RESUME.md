@@ -12,6 +12,40 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
+- Replaced the brittle default combined learner with isolated axis operations:
+  Learn Azimuth, Learn Elevation, Learn Both, and matching Verify choices.
+  Azimuth is the UI default and each completed axis persists independently.
+  After the fast optical-onset revision repeatedly traversed about 0.284–0.290
+  degrees without accepting visible motion, the normal workflow was restored to
+  the older bounded adaptive mapping probe. It now receives separate
+  positive/negative backlash priors. Both the fast onset and six-attempt
+  breakpoint implementations remain preserved but disabled as experimental.
+- Added always-on verbose JSONL audit logging. Every UI/API command and submitted
+  setting is logged with origin, result and timestamps; system learning, Bridge,
+  recovery and camera-transient events are included. Credential-like keys are
+  redacted. Camera evidence is sampled once per second with mean/median/stddev,
+  min/max, dark/saturated percentages, 16-bin luminance histogram and exposure
+  metadata. This is independent of the optional CSV tracking recorder.
+- Added an isolated-bright-frame filter before preview and tracking. A
+  structureless frame with mean >=250 and >=95% saturated pixels is never
+  promoted into tracking, regardless of repetition; the last credible frame is
+  retained until structured imagery returns. Physical verification against the
+  observed ZWO white flashes remains pending.
+- Added phase-by-phase learning observability. The learner now retains every
+  accepted/rejected backlash trial and publishes axis, phase, attempt,
+  direction, slew level, reference/current centroid, dx/dy, pixel magnitude,
+  encoder travel and exact rejection through the UI, `/api/learning-status`,
+  WebSocket state and a read-only MCP observer. One-shot raw and server-annotated
+  JPEG endpoints support visual correlation. This fixes the prior loss of trial
+  evidence behind the generic "accepted 0 of 6" message.
+- During the first intended monitored physical run, the camera and high-contrast
+  streetlight-corner lock were live, but the RN-171 accepted TCP connections and
+  returned its 2.40-CEL identity while neither motor controller answered AUX
+  firmware/position requests. Bridge startup therefore exited before its
+  management endpoint could remain available. No learning motion started. A
+  telescope power-cycle restored motor replies. The dashboard now decodes that
+  no-AUX-replies startup report and distinguishes Bridge unavailable from a
+  reachable Bridge whose telescope upstream is not responding.
 - Added editable directional backlash priors: azimuth +0.161/-0.197 degrees
   from early direct measurements and elevation +0.200/-0.200 degrees as
   provisional estimates. Priors guide search; they are not accepted axis
@@ -29,6 +63,13 @@ the current handoff.
 - The existing full Bridge recovery restored fresh replies on both axes. The
   web UI now disables Learn/jog on stale replies with an explicit recovery
   message instead of allowing a button press that the backend rejects.
+- After deploying the restored bounded adaptive mapper on November 30, live
+  Azimuth and Elevation runs saved both axis vectors independently. Azimuth was
+  `Left 29.85 / Down 3.20 px`; Elevation was `Right 1.54 / Down 11.74 px`.
+  Camera capture stayed near 5.8 FPS and Bridge/encoder feedback remained live.
+  The final elevation return made no progress with `0.200°` remaining at slew
+  level 5, so the combined profile correctly remained unarmed even though both
+  measurements were retained. A backlash-aware return and Verify run remain.
 - Persistent staleness now starts full Bridge/motor-link recovery automatically
   after another two-second monitor pass. A 60-second cooldown prevents restart
   loops. Recovery is accepted only after a live data socket and fresh replies
@@ -61,15 +102,18 @@ the current handoff.
   handling and a backend Center action now commit/clear a stranded hold before
   requesting output. Provisional mappings can enter ordinary Resume without a
   destructive clear; the page warns when that means a full two-axis run.
-- A subsequent November 30 retry failed before accepting either axis. The ZWO
+- A subsequent November 30 combined-workflow retry failed before accepting
+  either axis. The ZWO
   camera continued advancing at roughly 12 FPS, but the Bridge entered a
   restart/reconnect cycle. Its own five-second heartbeat briefly received both
   motor positions; after the dashboard data client connected and began polling,
   requests continued to be logged but the telescope stopped returning position
   replies. The dashboard correctly rejected recovery because both fresh
   encoders were absent. The exact upstream WiFly/Bridge contention or recovery
-  fault remains unresolved; do not describe this as an azimuth-learning
-  regression or start another physical learning run until the link is stable.
+  transport fault remains unresolved. Separately, the combined adaptive
+  learner introduced a practical azimuth regression by rejecting usable motion
+  through its shared centroid-quality/failure boundary. The isolated simple
+  Azimuth Learn path is the replacement to test next.
 
 ## Historical checkpoint — 2026-11-29
 
@@ -216,11 +260,11 @@ presets remain available for later controlled evaluation.
   the Bridge rather than intentionally tearing it down. Abort also preserves
   every completed axis; Clear saved mapping separately warns that it deletes
   both complete and partial/single-axis mappings.
-- Mapping results are durable per axis. The UI distinguishes **Resume saved
-  partial mapping** from **Fully relearn both axes**; **Clear saved mapping**
-  only erases the profile. The earlier public start path discarded the partial
-  in-memory record before worker resume; that defect is fixed and covered by a
-  regression test.
+- Mapping results are durable per axis. The UI exposes explicit **Learn
+  Azimuth**, **Learn Elevation**, and **Learn Both Axes** buttons; Clear saved
+  mapping is the only action that erases complete and partial measurements and
+  requires confirmation. Abort stops only the active operation and preserves
+  completed axes.
 - Directional backlash values, median, and spread are visible in the mapping
   menu. A one-sided clipped extended-object box retains its full recorded size
   and uses the visible opposite edge to reconstruct its virtual off-frame
