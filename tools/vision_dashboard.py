@@ -1100,8 +1100,7 @@ class VisionDashboardEngine:
                           self.camera_manual_exposure_us,
                           self.camera_manual_gain,
                           self.camera_exposure_strategy)
-            self.camera_exposure_limit_us = (
-                capture.set_auto_exposure_strategy(self.camera_exposure_strategy))
+            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
             return capture
         self.camera_control_ranges = {}
         self.camera_capabilities = {
@@ -2496,9 +2495,9 @@ class VisionDashboardEngine:
                 self.camera_reopen_requested = True
             return
         if self.source == 'zwoasi':
-            self.capture.set_exposure(automatic, exposure_time_us, analogue_gain)
             self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
                 self.camera_exposure_strategy)
+            self.capture.set_exposure(automatic, exposure_time_us, analogue_gain)
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else

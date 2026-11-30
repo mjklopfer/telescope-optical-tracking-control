@@ -212,6 +212,7 @@ class ZwoCapture:
         self.allsky_signature = None
         self.exposure_us = 10000
         self.gain = 0
+        self.auto_exposure_limit_us = None
 
     def control_ranges(self):
         exposure = self.controls.get('Exposure', {})
@@ -265,7 +266,8 @@ class ZwoCapture:
         if strategy == 'frame-rate' and auto_gain:
             self.camera.set_control_value(
                 auto_gain['ControlType'], int(auto_gain.get('MaxValue', 100)), auto=False)
-        return value_ms * 1000
+        self.auto_exposure_limit_us = value_ms * 1000
+        return self.auto_exposure_limit_us
 
     def set_exposure(self, automatic, exposure_us, gain):
         self.camera.set_control_value(
@@ -311,8 +313,11 @@ class ZwoCapture:
             # General error when redundantly writing the default zero value on
             # the tested Pi/SDK.  Only write it for an explicit opt-in.
             self.camera.set_control_value(high_speed['ControlType'], 1)
-        self.set_exposure(automatic, exposure_us, gain)
+        # The ASI firmware samples its automatic ceilings when automatic
+        # exposure is enabled. Apply the ceiling first, then enable/re-enable
+        # automatic exposure so a changed strategy takes effect immediately.
         self.set_auto_exposure_strategy(exposure_strategy)
+        self.set_exposure(automatic, exposure_us, gain)
         self.camera.set_roi(
             width=self.width, height=self.height, bins=self.binning,
             image_type=self.asi.ASI_IMG_RAW8)
