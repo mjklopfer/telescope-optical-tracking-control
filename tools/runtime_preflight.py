@@ -93,7 +93,7 @@ def build_report():
     if not vision_ready:
         issues.append('Required NumPy/OpenCV vision functions are missing.')
     if not feature_ready:
-        issues.append('OpenCV-contrib KCF/MOSSE/CSRT trackers are unavailable; threshold fallback will be used.')
+        issues.append('OpenCV-contrib KCF/MOSSE/CSRT trackers are unavailable; built-in Template or automatic threshold fallback remains available.')
     supported_python = sys.version_info >= (3, 10)
     if not supported_python:
         issues.append('Python is below the supported 3.10 minimum; this is a legacy compatibility deployment.')

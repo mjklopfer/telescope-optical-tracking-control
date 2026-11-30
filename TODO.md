@@ -1,11 +1,42 @@
 # Development priorities
 
-Status date: **November 29, 2026**
+Status date: **November 30, 2026**
 
 This is the authoritative list of unfinished work. Completed ZWO transport
 experiments remain in the investigation log, not in this queue.
 
 ## Next release gates
+
+- [ ] Eliminate unleased native rate commands from learning and tracking. A
+  Celestron AUX rate command remains latched in the motor controller until an
+  explicit Stop/rate-zero command arrives; process death, browser loss or a dead
+  TCP path does not stop it. Implement the dead-man lease in the authoritative
+  Control Bridge (or replace learning motion with truly finite mount commands):
+  every continuing rate must be renewed, lease expiry must issue both-axis Stop,
+  and bounded feed-forward may renew only through its configured coast window.
+  Test client death, dashboard restart, dropped Bridge client, stale encoder
+  replies and telescope reconnect. First-traffic Stop is recovery cleanup, not
+  prevention, and does not close this gate.
+- [ ] Resolve the repeated condition where the Bridge/dashboard TCP connection
+  remains open but both encoder replies stop advancing. Reproduce it with
+  timestamped Bridge and dashboard logs, identify which owner/scheduler stops
+  polling, and verify automatic recovery without discarding a valid partial
+  camera-to-mount mapping.
+- [x] Reproduce the November 30 runaway/Stop incident with stale live encoder
+  encoders and live optical targets. Verify that watchdog staleness freezes
+  motion without dropping the warm link, red Stop/OFF clears every queued
+  manual/rate/finite target, and no later frame can renew motion until the user
+  explicitly turns output ON again. The incident was a motor-rate command
+  latched while the TCP path was stale. Every initial/recovered motor socket now
+  sends redundant both-axis Stops before identity or encoder traffic; the Pi
+  deployment was restarted and both fresh encoder counts remained stationary.
+- [ ] Complete elevation mapping below the zenith keyhole. Retain the measured
+  azimuth axis, use the editable +/-0.200-degree elevation priors, and require
+  coherent positive/negative image response plus a confirmed return to the
+  starting encoder position before calling the mapping complete.
+- [ ] Run the deterministic textured-Moon and simulated visual-lock training
+  tests after every mapping/control change. Keep them separate from the
+  physical acceptance result; neither is proof of real optical tracking.
 
 - [ ] Run a 30-minute ASI120MM Mini camera-only soak on Configuration B at 640x480.
   Record achieved processing FPS, SDK dropped frames, stale-frame events and
@@ -49,6 +80,24 @@ experiments remain in the investigation log, not in this queue.
 
 ## Control architecture and tracking work
 
+- [ ] Formalize external automation access for the optical-tracking application.
+  The dashboard already provides `GET /api/status`, `GET /api/camera-controls`,
+  `POST /api/command`, `/ws`, and the MJPEG `/video_feed`; there is not yet a
+  repository-local MCP server for camera selection, target lock, learning,
+  tracking, telemetry, recording, or recovery. Build a thin, schema-versioned
+  MCP facade over these existing dashboard APIs rather than creating another
+  telescope socket owner. Include read-only status/camera tools, explicit
+  motion arm/Stop tools, start/abort learning, target selection, Bridge recovery,
+  log export, authentication/network-scope guidance, and deterministic error
+  responses. Keep Emergency Stop callable even when another operation fails.
+- [ ] Add an editable 2x2 camera-to-mount profile beside the four backlash
+  priors. Expose azimuth degrees from image X/Y and elevation degrees from image
+  X/Y, validate finite values and determinant, import/export them with the
+  directional backlash values, and provide **Verify existing profile** as a
+  distinct bounded workflow. Verification must compare measured signs,
+  cross-axis coupling, scale and backlash without silently replacing the entered
+  profile. The UI must clearly distinguish Verify, Resume missing measured axis,
+  and Full relearn, with confirmation whenever both axes will move.
 - [ ] Make the Control Bridge the authoritative persistent telescope-session
   owner and expose motion/status through its local management API. Avoid a
   second independent telescope TCP owner in the dashboard.
@@ -57,10 +106,52 @@ experiments remain in the investigation log, not in this queue.
   broken telescope socket.
 - [ ] Validate bounded encoder-loss coasting and reconciliation away from the
   zenith keyhole. Explicit Stop/OFF must remain immediate.
-- [ ] Characterize minimum effective slew rate and backlash before recommending
-  or writing telescope backlash values.
+- [ ] Correlate the four measured directional hysteresis values (azimuth
+  positive/negative and elevation positive/negative, in degrees) with the four
+  Celestron controller backlash settings (integer 0-99 controller units). Read
+  the current values through the Bridge scheduler, test small reversible value
+  changes, fit the observed unit-to-angle response separately by axis and
+  direction, then restore the original settings. Do not assume controller units
+  are degrees or automatically write a recommendation.
+- [ ] Add an explicit backlash recommendation workflow: show current controller
+  values, repeated measured hysteresis with confidence/spread, proposed values,
+  and expected effect; require Apply confirmation, readback, optical retest and
+  one-click rollback. Relearn the software hysteresis model after any controller
+  value change so controller compensation and vision compensation are not
+  applied twice.
 
 ## Completed in the current checkpoint
+
+- [x] Added an authoritative AI handoff and reusable test/tool catalog. They
+  separate current facts, historical evidence, assumptions and release gates.
+- [x] Added editable, persistent directional backlash priors and clearly
+  distinguished direct azimuth measurements from provisional elevation values.
+- [x] Added a deterministic textured-Moon scene with known feature coordinates
+  and a portable built-in template tracker. This works without OpenCV-contrib.
+- [x] Added simulated visual-lock mapping that recovers the configured transfer
+  function without motor movement and stores a separate test profile.
+- [x] Preserve successful per-axis learning when the other axis fails, and stop
+  later trials when encoder feedback becomes stale.
+- [x] Make stale-feedback behavior actionable in the UI: Learn and jog report
+  the Bridge recovery requirement; OFF and RESUME / ON no longer wrap into a
+  broken mobile label.
+- [x] Preserve selected threshold-object geometry at all four frame edges by
+  anchoring the hidden side from the opposite visible edge. Overlay, centroid,
+  motor error, telemetry and learning now share that reconstructed geometry.
+- [x] Add a persistent Emergency Stop and first-traffic Stop interlock for every
+  new/recovered motor connection.
+- [x] Bound initial gear loading from each directional prior, slow before the
+  expected engagement point, and stop a learning trial when the selected target
+  fully leaves the frame or its one-direction optical response becomes
+  nonlinear, reverses or collapses. Focused software tests and Pi deployment
+  passed; the physical mapping acceptance run remains an open release gate.
+- [x] Add automatic recovery for a live dashboard socket whose telescope motor
+  replies remain stale after the feedback watchdog. Recovery now requires fresh
+  replies from both axes—not merely `connection=live`—and reports separate
+  Bridge, dashboard-socket and upstream-feedback state.
+- [x] Make provisional mapping resumable without clearing priors, warn when
+  Resume will actually run a full two-axis sequence, and require confirmation
+  for explicit Full relearn. Imported 2x2 profile verification remains open.
 
 - [x] Verified the ASI120MM Mini and cable at approximately 97 FPS at 320x240,
   54 FPS at 640x480 and 13.5 FPS at 1280x960 in the isolated Configuration B benchmark.

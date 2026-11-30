@@ -1,0 +1,198 @@
+# Test and reusable-tool catalog
+
+Status date: **November 30, 2026**
+
+This catalog identifies the test code that must remain reusable. Generated logs,
+captures and local credentials are intentionally excluded from Git.
+
+## Automated suite
+
+Run all tests from the repository root:
+
+```console
+python -m unittest -v
+```
+
+The tests use fakes/synthetic frames unless a test explicitly says otherwise;
+they do not authorize or move physical hardware.
+
+| File | Coverage |
+| --- | --- |
+| `test_motor_control.py` | direct motor lifecycle, polling, idle release, keep-alive, jog/Stop, post-Stop feedback, failure cleanup |
+| `test_position_control.py` | Celestron packets, adjustable dispatch rate, non-gating encoder confirmation, per-axis scheduling, manual jogs, Stop burst, stale/over-rate input |
+| `test_camera_sources.py` | ZWO inventory/capture/controls, auto-exposure strategy, legacy MMAL inventory/capture |
+| `test_camera_capture_lab.py` | producer/consumer decoupling, frame draining, recording, rate limiting |
+| `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
+| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects and control presets |
+
+Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
+the optional contrib trackers. A skip is not a pass for that optional tracker;
+the built-in template and threshold paths remain covered.
+
+## Runtime preflight
+
+```console
+python tools/runtime_preflight.py --json
+python tools/runtime_preflight.py --json --output logs/runtime-preflight.json
+```
+
+Use `--require-feature-tracker` only when a KCF/MOSSE/CSRT deployment is a hard
+requirement. Missing contrib trackers are otherwise degraded, not fatal.
+
+## Dashboard test modes
+
+These modes are part of `tools/vision_dashboard.py` and the browser UI.
+
+| Mode | Camera | Encoders/motors | Purpose |
+| --- | --- | --- | --- |
+| Live | real | optional/real | actual optical acquisition and tracking |
+| Test: moving objects | synthetic | off unless separately armed | object IDs, blinking/coast, reacquisition, graphs |
+| Test: textured Moon | synthetic | off unless separately armed | real template tracker against a known moving crater-like feature |
+| Hybrid Camera Test | real feed plus synthetic target | real | isolate motor/Bridge behavior from optical detector behavior |
+| Transfer Function | real camera kept open but ignored for target | real or simulated | map encoder motion through a known 2x2 pixel transform; long-run command/feedback testing |
+| Simulated visual-lock training | synthetic math | no movement | recover the configured transfer matrix and save a separate test profile |
+
+The textured-Moon scene is deterministic code, not a copyrighted or downloaded
+image asset. It reports the known selected feature and tracker error.
+
+## Long transfer-function soak
+
+`tools/run_transfer_function_soak.py` drives the dashboard API, samples status,
+and writes a reusable JSON/CSV evidence set:
+
+```console
+python tools/run_transfer_function_soak.py \
+  --duration 1800 --interval 0.5 --progress-interval 60 \
+  --status-url http://127.0.0.1:8000/api/status \
+  --command-url http://127.0.0.1:8000/api/command
+```
+
+Default output is `logs/transfer-function-soak/`. This is the preferred 30-minute
+synthetic motion/encoder dropout test. It is not a real optical acceptance test.
+
+## Camera Capture Lab
+
+`tools/camera_capture_lab.py` is the isolated producer/preview/recording utility.
+It normally serves port 8010 and must not own a ZWO camera while the port-8000
+dashboard owns that camera.
+
+Synthetic producer:
+
+```console
+python tools/camera_capture_lab.py --source synthetic --port 8010
+```
+
+Direct ZWO producer:
+
+```console
+python tools/camera_capture_lab.py --source zwo --width 640 --height 480 \
+  --fps 30 --bandwidth 40 --disable-recording --port 8010
+```
+
+The lab is retained because it separates camera/USB/SDK faults from tracking,
+Bridge and browser-state faults.
+
+## ZWO diagnostics and benchmarks
+
+| Tool | Use |
+| --- | --- |
+| `tools/probe_zwo_capture.py` | a small direct SDK still/video probe with explicit timeout and ROI |
+| `tools/zwo_video_benchmark.py` | timed Python continuous-video benchmark with minimum-FPS and JSON reporting |
+| `tools/zwo_video_benchmark.cpp` | minimal C++ SDK benchmark to remove Python as a suspected cause |
+| `tools/zwo_backend_benchmark.py` | exercises the repository's production ZWO backend rather than a raw SDK loop |
+| `tools/pi3_zwo_usb_compat_test.sh` | captures Pi USB/kernel/power evidence and runs bounded compatibility probes |
+| `tools/install_zwo_asi_support.sh` | installs the optional binding/library/rule; it is setup code, not a benchmark |
+
+Example bounded raw benchmark:
+
+```console
+python tools/zwo_video_benchmark.py --width 640 --height 480 \
+  --exposure-us 10000 --bandwidth 40 --high-speed 0 \
+  --seconds 15 --minimum-fps 8
+```
+
+Do not flash original full-size ASI120 compatibility firmware onto an
+ASI120MM Mini. Do not infer failure merely because a native ASI camera is absent
+from `/dev/video*`.
+
+## Generic vision probe
+
+`tools/vision_tracker_probe.py` records centroid/threshold behavior without the
+dashboard:
+
+```console
+python tools/vision_tracker_probe.py --source synthetic --seconds 10 \
+  --csv vision-tracker-probe.csv
+```
+
+It also accepts `v4l2` and `file` sources. Use it to compare threshold settings
+or produce a compact CSV before involving motor output.
+
+## Service and boot checks
+
+Install/restart the dashboard user service:
+
+```console
+tools/install_pi_dashboard_service.sh
+systemctl --user --no-pager --full status telescope-vision-dashboard.service
+journalctl --user -u telescope-vision-dashboard.service -n 200 --no-pager
+```
+
+Also inspect the companion `celestron-bridge.service`. Confirm ports and API
+content rather than treating a running process as a functional system:
+
+```console
+ss -ltnp | grep -E ':(2000|3000|8000|8010)\b'
+curl -fsS http://127.0.0.1:8000/api/status
+curl -fsS http://127.0.0.1:3000/status
+```
+
+Port 8010 should normally be absent when the dashboard is using ZWO.
+
+## Physical test evidence already obtained
+
+- Four bounded rate-5 jogs moved the expected axes in both directions and
+  returned within 32 azimuth counts and 99 elevation counts of start.
+- One Stop retest stopped and held, with approximately 1.6 seconds of reported
+  encoder change afterward; the mechanical/feedback split is unresolved.
+- The direct ZWO benchmark on Configuration B reached approximately 97 FPS at
+  320x240, 54 FPS at 640x480 and 13.5 FPS at 1280x960.
+- The full ZWO dashboard previously processed approximately 24-25 FPS at
+  640x480; a throttled later run fell to approximately 9.4 FPS.
+- A 60-second Hybrid run held both axes and about 4 Hz without reconnects.
+- The latest real mapping attempt retained azimuth but stopped after stale
+  encoder replies before elevation/return could be accepted.
+- A November 30 repeat failed earlier: ZWO frames stayed live near 12 FPS, the
+  Bridge heartbeat briefly received both encoders, and replies then stopped
+  after the dashboard data client connected. Outbound polls continued. This
+  isolates the immediate failure to the Bridge/WiFly/telescope reply path, but
+  does not yet identify which layer owns the fault.
+- A later supervised learning attempt exposed excessive initial azimuth loading
+  and complete target loss. The corrected Pi build limits known-prior loading,
+  slows before engagement, and stops on real-pixel loss/nonlinear response.
+  Focused tests passed; this correction has not completed a physical mapping
+  acceptance run.
+- A native rate remained latched when the TCP path could not deliver Stop. The
+  recovered first-traffic Stop held both encoders, but this proves cleanup only.
+  Client-death and lease-expiry tests remain required after the Bridge-owned
+  dead-man lease is implemented.
+
+These numbers are observations from particular sessions, not guaranteed device
+specifications.
+
+## Required evidence for the next physical run
+
+Save together:
+
+- camera backend/device/mode, sequence number, capture and processing FPS;
+- target ID, box, centroid, confidence, loss/reacquisition state;
+- desired error, command per axis, requested/achieved dispatch rate, overruns;
+- encoder counts/angles/age for both axes without gating command dispatch;
+- mapping matrix, directional priors and accepted measurements;
+- Bridge state, reconnect count, socket errors, Stop requests and replies;
+- exact start/end time, geometry, selected slew ceiling and probe limit.
+
+Do not commit raw captures, runtime logs, local IP inventories, credentials or
+personal paths. Summarize verified results in the handoff and preserve only
+small, reusable, non-personal fixtures when a regression test needs them.
+

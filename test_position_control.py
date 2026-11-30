@@ -138,6 +138,29 @@ class PositionTests(unittest.TestCase):
         self.assertEqual(controller.history[-1]['event'], 'stops_sent')
         self.assertEqual(controller.history[-1]['passes'], 3)
 
+    def test_new_connection_stops_latched_motor_rates_before_other_aux_queries(self):
+        adapter = Adapter()
+        controller = PositionController('192.0.2.230')
+        with patch('position_control.socket.create_connection', return_value=adapter), \
+             patch('position_control.Recorder', FakeRecorder), \
+             patch('position_control.check_direct_route'):
+            controller.start()
+            try:
+                deadline = time.monotonic() + 3
+                while controller.connection != 'live' and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertEqual(controller.connection, 'live')
+                motor_frames = [frame for _, frame in adapter.sent
+                                if frame[4] in (0x24, 0xfe, 0x01)]
+                self.assertGreaterEqual(len(motor_frames), 2)
+                self.assertEqual([frame[3] for frame in motor_frames[:2]],
+                                 [0x10, 0x11])
+                self.assertTrue(all(frame[4:6] == b'\x24\x00'
+                                    for frame in motor_frames[:2]))
+            finally:
+                controller.stop()
+                controller.thread.join(3)
+
     def test_target_confirmation_is_observational_and_never_gates(self):
         controller = PositionController('192.0.2.230')
         target = {0x10: 10000, 0x11: 20000}
@@ -276,6 +299,39 @@ class PositionTests(unittest.TestCase):
                 controller.stop()
                 controller.thread.join(3)
         self.assertFalse(controller.thread.is_alive())
+
+    def test_manual_jog_single_press_cannot_be_renewed_beyond_limit(self):
+        controller = PositionController('192.0.2.230')
+        controller.connection = 'live'
+        controller.positions = {0x10: 1, 0x11: 2}
+        controller.position_times = {0x10: 100, 0x11: 100}
+        with patch('position_control.time.monotonic', side_effect=[
+                100, 100.5, 105.1, 105.1, 105.2]):
+            controller.manual_jog(
+                0x10, 1, 5, .75, gesture_id='held-press',
+                maximum_session_seconds=5)
+            controller.manual_jog(
+                0x10, 1, 5, .75, gesture_id='held-press',
+                maximum_session_seconds=5)
+            with self.assertRaisesRegex(RuntimeError, 'release and press again'):
+                controller.manual_jog(
+                    0x10, 1, 5, .75, gesture_id='held-press',
+                    maximum_session_seconds=5)
+        self.assertIsNone(controller.manual_request)
+        self.assertTrue(controller.pause_event.is_set())
+        with self.assertRaisesRegex(RuntimeError, 'press has ended'):
+            with patch('position_control.time.monotonic', return_value=105.2):
+                controller.manual_jog(
+                    0x10, 1, 5, .75, gesture_id='held-press',
+                    maximum_session_seconds=5)
+
+        controller.pause_event.clear()
+        controller.position_times = {0x10: 106, 0x11: 106}
+        with patch('position_control.time.monotonic', return_value=106):
+            controller.manual_jog(
+                0x10, 1, 5, .75, gesture_id='new-press',
+                maximum_session_seconds=5)
+        self.assertEqual(controller.manual_request['gesture_id'], 'new-press')
 
     def test_subthreshold_target_changes_are_coalesced_per_axis(self):
         adapter = Adapter()

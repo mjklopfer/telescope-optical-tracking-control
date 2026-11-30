@@ -1,5 +1,11 @@
 # Raspberry Pi vision-tracking evaluation stack
 
+Status note (November 30, 2026): this document contains detailed engineering
+notes and historical test evidence. The concise authoritative state, unresolved
+issues and resume procedure are in
+[`PROJECT-STATUS-AND-HANDOFF.md`](PROJECT-STATUS-AND-HANDOFF.md); reusable test
+entry points are cataloged in [`TEST-CATALOG.md`](TEST-CATALOG.md).
+
 This is an evaluation environment, not a validated autonomous telescope tracker.
 It can start with the user service manager when the supplied service is installed.
 Display-only mode never owns the telescope endpoint.
@@ -272,15 +278,211 @@ Camera rotation, mirroring and axis direction are measured by the bounded
 **Learn / validate motor mapping** routine rather than guessed with manual
 Normal/Reversed selectors.
 
+Each accepted axis measurement is written to the camera/orientation profile as
+soon as that axis completes and returns. A later-axis failure therefore leaves
+the completed axis visible as a partial saved mapping. Select **Resume saved
+partial mapping / measure missing axis** to preserve it and measure only the
+missing axis. Select **Fully relearn both axes** to deliberately replace both
+axis measurements; **Clear saved mapping** erases the stored profile without
+starting a run. A partial mapping is diagnostic and cannot arm closed-loop
+tracking until both axes form a valid 2x2 transform. The menu reports each
+axis's measured positive-command and negative-command backlash, median, and
+spread as soon as that axis is saved.
+
+**Abort learning** sends Stop immediately but does not erase work already
+completed. Any independently saved azimuth or elevation measurement remains a
+partial mapping, and the next Resume run measures only the missing axis.
+**Clear saved mapping** is the destructive action: its confirmation explicitly
+states that it removes complete and single-axis/partial measurements.
+
+### Initial directional backlash values
+
+The mapping panel exposes four adjustable initial values in degrees. They are
+search priors, not completed axis calibration:
+
+| Axis and direction | Initial value | Evidence |
+| --- | ---: | --- |
+| Azimuth positive command | 0.161° | Direct early real-world optical/encoder measurement |
+| Azimuth negative command | 0.197° | Direct early real-world optical/encoder measurement |
+| Elevation positive command | 0.200° | Preliminary estimate from incomplete real-world trials |
+| Elevation negative command | 0.200° | Preliminary estimate from incomplete real-world trials |
+
+Press **Apply backlash training values** after editing. The learner uses each value to
+refine its search near the expected gear take-up transition. A valid live
+characterization replaces the corresponding prior. Transfer Function mode
+carries the same values through simulated training but does not turn an
+estimate into a physical measurement. These degree values do not directly
+correspond to, or automatically update, the Celestron controller's integer
+0-99 backlash fields.
+
+The four 2x2 transform coefficients are not yet operator-editable in Live Mode.
+Future profile import must expose azimuth degrees from image X/Y and elevation
+degrees from image X/Y beside the backlash priors, reject non-finite or singular
+matrices, and provide a distinct **Verify existing profile** run. Resume, Verify
+and Full relearn must not be presented as equivalent operations.
+
 The mapping movement selector is a **maximum**, not the first movement. Each
 axis now starts at no more than 0.05 degrees and increases only when the measured
 feature displacement is under 3 pixels, never beyond the selected maximum. An
+axis stores positive-going and negative-going backlash separately because the
+gear-train hysteresis can be asymmetric. Every preload selects the measured
+take-up distance for its commanded direction instead of averaging the two. An
 edge feature is probed toward frame center. A detected overshoot returns to the
 starting encoder position and retries with a smaller movement. Normal optical
 corrections also ramp from roughly 0.024 degrees per command during initial
 acquisition and remain capped at 0.15 degrees per command. These software limits
 address the large initial jump seen in early tests, but physical repeatability
 still requires another supervised telescope session.
+
+The backlash reversals also derive the image-space vector produced by positive
+motor motion. When a feature is near a frame edge, the subsequent full mapping
+probe uses that vector to choose the motor sign projected toward frame center,
+including cameras mounted at an arbitrary angle. If the observed displacement
+is nevertheless outward, the learner returns to the recorded encoder start and
+retries in reverse. The first still-unknown reversal remains bounded and
+reversible because no software can know its image direction before observing it.
+
+An extended object may legitimately cross one camera-frame edge during ordinary
+threshold-object tracking or a learning probe. The common selected-target path
+records the box's full width and height at selection, then uses the still-visible
+opposite edge to carry the hidden edge virtually beyond the frame. The exact
+rule is: left hidden anchors the right edge; right hidden anchors the left edge;
+top hidden anchors the bottom edge; bottom hidden anchors the top edge. The
+virtual box therefore keeps a constant size and its center keeps translating
+instead of collapsing toward the visible portion. The virtual box can have a
+negative origin or extend beyond the sensor dimensions; that is intentional and
+is used consistently by the overlay, motor error, telemetry and learning logic.
+If an extended object spans both opposing edges, learning no longer aborts. It retains the
+original virtual dimensions and uses the selected feature centroid's temporal
+displacement for that clipped dimension. This permits a crater or texture lock
+inside a Moon-sized box. A non-credible or stationary centroid can still fail
+later as no coherent optical motion; box size alone is not a fatal condition.
+
+Virtual continuation requires visible evidence. The learner checks the
+selected target's real, frame-intersecting pixels independently from its virtual
+box. If no real fragment remains for 0.15 seconds, the active axis command is
+stopped and the trial is rejected. A response that becomes nonlinear for the
+same interval, exceeds the jump bound, reverses, or collapses during a
+one-direction move is rejected the same way. Cleanup then attempts the recorded
+encoder start only while feedback is fresh. This prevents a shrinking or
+invented off-screen box from authorizing continued motion.
+
+The selected calibration slew level is a maximum, including during
+return-to-start cleanup. Return motion automatically steps down through slower
+native levels as the encoder approaches its reference; a residual at or below
+0.05 degrees uses level 1. Cleanup retains the 0.01-degree final encoder
+tolerance and leaves an axis alone when it is already within that tolerance,
+instead of introducing a new backlash preload.
+
+If a slow return level produces no measurable encoder progress for four
+seconds, the learner raises the native level one step and continues, never
+exceeding the selected maximum. That promoted level remains the floor for the
+current approach so the next poll does not immediately reduce it again. This
+handles mount orientations where level 1 cannot overcome the static load.
+
+Backlash characterization uses the same ceiling model in both directions. It
+loads the gears until coherent optical movement proves that the opposite side
+is actually engaged; this replaces the former fixed 0.08-degree preload that
+could stop inside the elevation dead travel. Loading sends one continuous
+same-direction slew command while encoder and centroid observations run
+asynchronously; it does not pulse Stop at each intermediate encoder increment.
+When a directional prior is available, loading is capped at that prior plus
+0.08 degrees and changes to native slew level 1 before the expected engagement
+point. With the current COSMOS priors this limits initial loading to roughly
+0.24–0.28 degrees. The absolute 0.50-degree ceiling is retained only when no
+usable prior exists. One Stop is sent when coherent engagement is proven or the
+applicable bound is reached. The reversal then crosses confirmed
+encoder-only travel in 0.02-degree bounded increments at the selected maximum
+rate. On the first unknown trial it changes
+to level 1 as soon as optical displacement reaches one pixel. Later trials use
+the breakpoint estimated by earlier accepted trials to slow approximately 0.04
+degrees before expected optical motion. Each accepted sample records the actual
+slew level so positive- and negative-going breakpoints and their repeatability
+can be audited.
+
+Learning never treats one centroid read as a motor measurement. Each stationary
+or intermediate step uses up to 12 recent centroid reads, rejects isolated
+tracker jumps around the median, and averages the stable inlier cluster. It
+waits up to six seconds for post-move ringing to decay. The measured inlier
+count and maximum jitter are shown in the learning status. Live tracking uses a
+separate default-ON vibration filter: short oscillatory excursions are held or
+smoothed, while a consistent displacement is accepted.
+
+### Emergency Stop and reconnect interlock
+
+**EMERGENCY STOP** is always visible in the page header. It disables optical
+output, cancels learning and manual jogging, clears finite/rate targets, and
+requests a redundant Stop burst for both axes. If the telescope TCP path is
+stale, the request cannot be assumed delivered. Therefore every initial motor
+connection and every automatic or manual reconnect sends the redundant Stop
+burst as its first AUX motor traffic, before firmware identity or encoder
+queries. Only then can the link report fresh feedback or accept new motion.
+
+This rule was added after a November 30 supervised learning failure left an
+azimuth rate command latched in the mount while encoder feedback was stale. The
+dashboard correctly showed output OFF but could not deliver its first Stop over
+the dead socket; after link recovery the motor continued until a fresh Stop was
+sent. The corrected startup/recovery ordering was then live-verified: the
+recovered link sent Stop first and both fresh encoder counts remained constant.
+
+This reconnect interlock is cleanup, not a dead-man lease. Celestron native rate
+commands remain latched until Stop/rate-zero reaches the motor controller. If
+the dashboard or TCP path dies after a rate command, command silence alone does
+not stop the axis. Continuous learning-rate motion therefore remains a release
+blocker until the authoritative Bridge requires periodic command renewal and
+issues Stop on lease expiry, or learning is converted to truly finite mount
+commands. Bounded feed-forward is different: it may renew that lease only for
+its configured coast interval; it must not inherit an indefinitely latched
+native rate.
+
+An open dashboard socket with stale encoder ages is not considered healthy.
+After the configured feedback watchdog expires and staleness survives another
+monitor pass, the dashboard automatically starts the existing full Bridge and
+motor-link recovery. The UI disables Jog, Learn and optical output, shows the
+current recovery stage and an estimated remaining-time countdown, and reports
+the number of automatic recoveries. A 60-second attempt cooldown prevents an
+unpowered or broken telescope from causing an uncontrolled restart loop.
+The status panel deliberately reports three separate layers: verified Bridge
+process, dashboard-to-Bridge data socket, and **Telescope upstream feedback**.
+Only a fresh pair of azimuth/elevation replies is labeled upstream Confirmed;
+aged replies are labeled Stale even when the first two layers remain Ready/live.
+The current Bridge API supplies cached reply ages rather than a native upstream
+boolean, so the dashboard derives and acts on this state. A future Bridge API
+revision should publish the same upstream state directly.
+
+Automatic recovery is not a transparent continuation of the old request. It
+calls Stop/disarm, cancels learning and optical output, restarts the Bridge,
+sends the first-traffic Stop interlock, and waits for `connection=live`,
+`feedback_live=true`, and fresh encoder values from both axes. A live socket
+with stale feedback is not accepted. The operator must deliberately restart the
+interrupted learning or tracking action afterward.
+
+With **Freeze exposure during training** enabled (the default), the learner
+freezes automatic exposure, exposure time, and gain at their current reported
+values, discards centroid history captured before that change, and requires six
+fresh frames at the locked values before establishing its baseline. A later
+exposure/gain mismatch invalidates the sample window so a brightness-driven
+centroid shift cannot be learned as motor motion. Cleanup restores the exact
+pre-learning camera mode after success, failure, or abort.
+
+Live Mode exposes candidate polarity, pixel threshold, minimum contour area,
+and maximum displayed candidates. These tune the selectable candidate overlay
+without changing camera exposure. Identity persistence and largest-area-first
+sorting remain automatic so temporary flicker does not immediately renumber a
+selected object.
+
+The sweep distance is adaptive rather than fixed at 0.20 degrees. It begins
+with that nominal bound, but if the encoder has traversed it without a coherent
+optical response, the learner continues in 0.02-degree increments until several
+consistent optical samples appear, capped at 0.50 degrees. Each trial—accepted
+or rejected—uses its measured or provisional take-up distance to overshoot the
+starting encoder reference and approach it again from a loaded direction.
+
+Learning requires fresh encoder feedback even though ordinary tracking retains
+its warm TCP link through brief feedback interruptions. If either learning
+encoder becomes stale, the current movement receives Stop, the learning run
+ends immediately, and no further reversal trial or unverified return movement
+is started. The Bridge link remains available for its normal recovery action.
 
 Feature ROI tracking retains the original clicked image patch. Three consecutive
 non-credible tracker results release the drifting tracker and change the state to
@@ -350,6 +552,22 @@ or replace IDs. This first dashboard is for measuring and selecting candidate
 tracks; it is not evidence of safe closed-loop telescope control.
 
 ## Saved synthetic hardware-loop mode
+
+### Textured-Moon feature-tracker test
+
+Under **Test Mode > Synthetic Demo**, select **Moving textured Moon** and apply
+the scene. The dashboard selects the built-in Template Feature ROI tracker,
+which works even when optional OpenCV-contrib KCF/CSRT modules are absent. Click a crater-like
+feature to create the normal green lock box. The entire generated lunar disc
+moves along a deterministic path, while the backend retains the selected
+feature's exact offset from the disc center. The page reports tracker error in
+pixels against that known ground-truth point. Motor output may remain OFF for a
+pure optical-tracker test or be enabled deliberately for the existing bounded
+hardware-loop test. This mode exercises actual image-feature tracking; it does
+not substitute known coordinates for the tracker result.
+
+The built-in image is procedural and is not an astronomical photograph. A
+future file-input option can reuse the same ground-truth path with a user image.
 
 This supervised mode maps a selected moving black object on a white synthetic
 frame into a local encoder target. The synthetic target is not optical feedback.
@@ -429,3 +647,12 @@ Automatic backlash writing is not implemented. Future estimation should use
 multiple controlled low-speed reversals, separate transport/image latency from
 mechanical deadband, report confidence, retain prior values, and require explicit
 apply, readback, retest and rollback approval.
+
+The Celestron motor controllers also expose separate positive- and
+negative-direction backlash settings for each axis. They are integer 0-99
+controller units, not degrees. The vision learner's four directional angular
+measurements can be used to characterize and recommend those settings only after
+a reversible stepped experiment establishes the unit-to-angle response for this
+mount. Any accepted controller change invalidates the corresponding software
+hysteresis measurement and requires relearning; otherwise the mount and vision
+loop could compensate the same dead travel twice.

@@ -1,4 +1,77 @@
-# Development resume checkpoint — 2026-11-29
+# Development resume and evidence history
+
+Current checkpoint: **November 30, 2026**
+
+For a new human or AI session, start with
+[`docs/PROJECT-STATUS-AND-HANDOFF.md`](docs/PROJECT-STATUS-AND-HANDOFF.md), then
+[`TODO.md`](TODO.md) and [`docs/TEST-CATALOG.md`](docs/TEST-CATALOG.md). Those
+files are authoritative for current architecture, status and remaining work.
+The dated sections below preserve evidence and decision history. Their IP
+addresses, paths and incomplete conclusions are historical unless repeated in
+the current handoff.
+
+## Current handoff — 2026-11-30
+
+- Added editable directional backlash priors: azimuth +0.161/-0.197 degrees
+  from early direct measurements and elevation +0.200/-0.200 degrees as
+  provisional estimates. Priors guide search; they are not accepted axis
+  measurements or Celestron 0-99 controller settings.
+- Added a deterministic textured-Moon scene and portable template tracker. A
+  clicked crater-like feature was followed on the Pi at about 15 FPS with
+  explicit tracker-versus-ground-truth error.
+- Added simulated visual-lock learning for Transfer Function mode. It recovers
+  the configured 2x2 matrix without motor movement and writes a separate test
+  profile.
+- The latest physical learner retained a successful azimuth axis, then stopped
+  when both encoder streams became stale while the socket remained open.
+  Elevation and the final return were not accepted. This is a Bridge/polling
+  failure to resolve, not evidence that the elevation axis completed.
+- The existing full Bridge recovery restored fresh replies on both axes. The
+  web UI now disables Learn/jog on stale replies with an explicit recovery
+  message instead of allowing a button press that the backend rejects.
+- Persistent staleness now starts full Bridge/motor-link recovery automatically
+  after another two-second monitor pass. A 60-second cooldown prevents restart
+  loops. Recovery is accepted only after a live data socket and fresh replies
+  from both axes; an open socket with stale encoder ages is not success.
+- The mobile OFF / RESUME / ON control is no longer a wrapping label; it is a
+  non-wrapping two-button rocker.
+- Live Mode now chooses KCF at startup only when the running OpenCV exposes it;
+  otherwise it selects the built-in Template tracker. This prevents a restart
+  on the legacy Pi from turning the first arbitrary feature click into a
+  threshold-object list merely because KCF is absent.
+- A live November 30 incident showed why stale feedback and Stop authority must
+  be separate. Optical output continued generating finite targets from a stale
+  encoder marker, and the operator could not reliably stop it from the page.
+  The revised rule is: individual late replies never gate the scheduler, but
+  watchdog-level staleness freezes motion while retaining the warm link; red
+  Stop/OFF disarms, clears every pending target/rate/jog, and sends Stop so no
+  optical frame can restart motion without another explicit ON.
+- Generated logs/captures remain local. All reusable test implementations are
+  cataloged in `docs/TEST-CATALOG.md` and retained in the repository.
+- A later live learning attempt exposed excessive initial azimuth loading: the
+  target fully left the frame while the prior implementation could continue
+  toward its 0.50-degree fallback. Known-prior loading is now capped at the
+  directional prior plus 0.08 degrees (about 0.24–0.28 degrees with current
+  defaults), slows to native level 1 before expected engagement, and stops if
+  real selected-target pixels disappear for 0.15 seconds or the optical path
+  becomes nonlinear, reverses, or collapses. The Pi was redeployed and focused
+  tests passed; physical relearning is not yet accepted.
+- Mobile Safari could leave the purple manual hold latched when pointer-up was
+  lost, freezing correction while Center appeared ineffective. Global release
+  handling and a backend Center action now commit/clear a stranded hold before
+  requesting output. Provisional mappings can enter ordinary Resume without a
+  destructive clear; the page warns when that means a full two-axis run.
+- A subsequent November 30 retry failed before accepting either axis. The ZWO
+  camera continued advancing at roughly 12 FPS, but the Bridge entered a
+  restart/reconnect cycle. Its own five-second heartbeat briefly received both
+  motor positions; after the dashboard data client connected and began polling,
+  requests continued to be logged but the telescope stopped returning position
+  replies. The dashboard correctly rejected recovery because both fresh
+  encoders were absent. The exact upstream WiFly/Bridge contention or recovery
+  fault remains unresolved; do not describe this as an azimuth-learning
+  regression or start another physical learning run until the link is stable.
+
+## Historical checkpoint — 2026-11-29
 
 ## Current handoff — 2026-11-29
 
@@ -140,7 +213,96 @@ presets remain available for later controlled evaluation.
   corrected. True loss now clears the stale optical cross instead of leaving a
   frozen cross while the encoder marker continues moving.
 - Learning has an Abort action. A failed/aborted learner sends Stop and retains
-  the Bridge rather than intentionally tearing it down.
+  the Bridge rather than intentionally tearing it down. Abort also preserves
+  every completed axis; Clear saved mapping separately warns that it deletes
+  both complete and partial/single-axis mappings.
+- Mapping results are durable per axis. The UI distinguishes **Resume saved
+  partial mapping** from **Fully relearn both axes**; **Clear saved mapping**
+  only erases the profile. The earlier public start path discarded the partial
+  in-memory record before worker resume; that defect is fixed and covered by a
+  regression test.
+- Directional backlash values, median, and spread are visible in the mapping
+  menu. A one-sided clipped extended-object box retains its full recorded size
+  and uses the visible opposite edge to reconstruct its virtual off-frame
+  center. A box spanning both opposing edges now retains its virtual dimensions
+  and follows the selected centroid's temporal displacement instead of aborting.
+
+### November 30 latched-rate incident and edge-compression correction
+
+- During a supervised learning failure, encoder feedback went stale while an
+  azimuth rate command remained active in the mount. Dashboard state was OFF,
+  unarmed and target-free, but the dead TCP path could not deliver Stop. Fresh
+  encoder samples after Bridge recovery proved continued azimuth motion; a new
+  Stop then held the count constant. A second reproduction confirmed the same
+  failure mechanism.
+- `PositionController` now sends redundant both-axis Stops as the first AUX
+  motor traffic on every initial connection and reconnect, before GET_VER or
+  encoder queries. Dashboard reconnect/service-recovery paths also queue manual
+  Stop, and the header exposes a persistent **EMERGENCY STOP** action.
+- Threshold contours previously compressed to their visible pixels at a frame
+  edge, shifting the centroid. The selected threshold target now retains its
+  selection-time width/height and reconstructs a hidden left/right/top/bottom
+  edge from the opposite visible edge. The virtual box and center are shared by
+  display, control, telemetry and learning.
+- The corrected Pi build was restarted with output OFF. Fresh azimuth and
+  elevation counts remained fixed across repeated samples after recovery.
+- Editable initial backlash priors default to azimuth +0.161° / -0.197°
+  (direct early measurements) and elevation +0.200° / -0.200° (preliminary
+  estimates from incomplete live trials). They persist per camera/orientation
+  profile, seed the next search, and are replaced by accepted measurements.
+  They do not write the Celestron controller's backlash fields.
+- The selected calibration slew level is a ceiling. Return cleanup reduces the
+  native level as the encoder approaches its reference (level 1 at or below
+  0.05 degrees), retains the 0.01-degree tolerance, and skips backlash preload
+  for an axis already home. This addresses the 0.030-degree elevation failure
+  without weakening the measurement target and prevents cleanup from moving an
+  already-returned azimuth axis away from its start.
+- Fine return begins at the rate selected from remaining error, but promotes
+  one native level after four seconds without measurable encoder progress. The
+  promoted level becomes the floor for that approach and never exceeds the
+  operator-selected ceiling. This addresses the observed 0.020-degree
+  elevation residual that remained stationary at level 1.
+- Backlash sweeps use the selected level only for coarse take-up and switch to
+  level 1 at the first one-pixel optical response. The first unknown trial does
+  not crawl through an arbitrary presumed gap; later trials use prior accepted
+  breakpoints to slow about 0.04 degrees before expected response. Every
+  accepted sample records its actual slew level for audit.
+- Backlash distance is no longer assumed to fit inside 0.20 degrees. A reversal sweep
+  extends in 0.02-degree increments until coherent optical movement is measured,
+  with a 0.50-degree bound. Its measured or provisional take-up is then used to
+  overshoot and reload the gears during return, including rejected trials.
+- The former fixed 0.08-degree opposite preload could leave the elevation gear
+  train inside its dead travel. Loading now accumulates same-direction encoder
+  movement with one continuous rate command until coherent optical response
+  proves engagement. A later correction limits a known-prior load to the
+  directional prior plus 0.08 degrees and slows before expected engagement;
+  0.50 degrees remains only the no-prior fallback ceiling. The earlier stepped
+  implementation stopped and restarted every 0.04 degrees, which looked weak
+  and could chatter inside static backlash.
+- Virtual edge geometry never licenses blind motion. It is maintained only
+  while a real fragment intersects the sensor. Complete disappearance or a
+  nonlinear/reversing/collapsing response stops the active rate command,
+  rejects the trial, and invokes the normal feedback-qualified return path.
+- Learning uses a robust multi-frame centroid at every intermediate point (up
+  to 12 reads, median outlier rejection, stable-cluster average, six-second
+  settling allowance). Exposure freeze now requires six fresh frames at the
+  locked exposure/gain and invalidates a sample window if those values drift.
+- Backlash sweeps retain a positive-motor image vector. For an edge target, the
+  full mapping probe projects that vector toward frame center—including rotated
+  cameras—and starts in the inward sign; outward motion returns and reverses.
+- Live Mode now exposes candidate polarity, threshold, minimum contour area,
+  and maximum displayed candidates. The prior 2-pixel/20-candidate defaults
+  were active but only threshold and polarity were reachable under Test Mode.
+- A November 29 live run exposed a learning-only feedback fault: the TCP socket
+  stayed connected after both encoders stopped replying, so six reversal trials
+  continued to issue commands. Learning now treats stale encoder feedback as a
+  fatal calibration condition, sends Stop, starts no later trial, and skips any
+  unverified return movement. Ordinary tracking's warm-link policy is unchanged.
+- Backlash is now modeled separately for positive- and negative-going movement
+  on each axis. Celestron's four stored backlash fields use integer 0-99
+  controller units, not degrees; conversion and automatic application remain
+  unverified. Use a reversible stepped calibration, explicit apply/readback,
+  optical retest and rollback before recommending controller changes.
 - Basic tracking no longer requires a completed Learn mapping; a provisional
   mapping can start motion. This remains experimental and needs a non-zenith
   validation.

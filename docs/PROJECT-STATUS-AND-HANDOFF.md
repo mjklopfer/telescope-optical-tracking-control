@@ -1,0 +1,317 @@
+# Project status and AI handoff
+
+Status date: **November 30, 2026**
+
+This is the authoritative technical handoff for the repository. Read this file,
+[`../TODO.md`](../TODO.md), and [`TEST-CATALOG.md`](TEST-CATALOG.md) before
+changing behavior. Older dated sections in `DEVELOPMENT-RESUME.md` and the
+camera-investigation document are evidence records, not descriptions of the
+current deployment.
+
+## Straight status
+
+The browser dashboard, camera abstraction, synthetic tracking modes, Celestron
+motion client, mapping learner, camera controls, recovery UI, and service files
+are implemented. The direct ZWO video path and all four bounded manual motor
+directions have worked together on the legacy Pi 3B+ deployment. The software
+test suite has passed locally.
+
+This is **not yet a released unattended optical tracker**. A real optical target
+has not completed a sustained, non-zenith, two-axis closed-loop acceptance run.
+The latest physical mapping attempt retained useful azimuth information but
+stopped when encoder replies became stale while the TCP connection remained
+open. Elevation mapping and repeatable return-to-start therefore remain open.
+The dashboard still owns a separate client connection to the Bridge data port;
+the planned single-owner Bridge management/control API is not complete.
+
+A November 30 follow-up made the transport problem more specific: the camera
+remained live near 12 FPS, the Bridge heartbeat briefly received both encoder
+positions, then the telescope stopped replying after the dashboard data client
+connected and began polling. Bridge logs continued to show outbound position
+requests without motor replies. The dashboard therefore remained Connecting
+with feedback not live. This is an unresolved Bridge/WiFly upstream-session
+failure, not evidence that azimuth optics or mapping stopped working.
+
+The optical dashboard itself already exposes HTTP/WebSocket integration points:
+`GET /api/status`, `GET /api/camera-controls`, `POST /api/command`, `/ws`, and
+`/video_feed`. It does **not** yet provide its own MCP server. The companion
+Celestron MCP can control telescope hardware, but it is not an MCP interface to
+the dashboard's camera, target-selection, learning, recording, and visual
+tracking functions. A future dashboard MCP facade is cataloged in `TODO.md` and
+must call the existing API rather than open another telescope connection.
+
+## Repository scope and companion project
+
+This repository owns optical acquisition and tracking:
+
+- camera discovery and capture for ZWO ASI, Picamera2/libcamera, legacy
+  picamera/MMAL, and USB/UVC;
+- browser live/test UI, target selection, feature and threshold tracking;
+- camera-to-mount mapping, directional hysteresis measurement, motion dispatch,
+  encoder visualization, telemetry, and recovery actions;
+- repeatable synthetic, null-optical-input, and physical-hardware test tools.
+
+The companion
+[`celestron-telescope-network-control`](https://github.com/mjklopfer/celestron-telescope-network-control)
+repository owns Celestron Wi-Fi discovery, the SkyQLink/WiFly Control Bridge,
+Wi-Fi provisioning, and its desktop UI. Do not duplicate its discovery scanner
+or WiFly configuration logic here.
+
+## Current architecture
+
+```text
+camera backend -> capture worker -> tracker/centroid -> control law
+      |                                                   |
+      +---------------- browser MJPEG/status ------------+
+                                                          |
+dashboard PositionController client -> Bridge :2000 -> SkyQLink/WiFly -> mount
+             |                         |
+             +---- read-only/recovery management :3000
+```
+
+Important limitation: the UI inventories several camera families and assigns
+roles, but one capture worker opens one selected camera at a time. The intended
+concurrent Primary/Preview/Imaging workers do not exist yet.
+
+The dashboard currently sends Celestron-compatible traffic to the Bridge data
+port and independently polls encoders. The desired final architecture makes
+the Bridge the sole persistent telescope-session owner and adds a local command
+and telemetry API for dashboard clients. Until that refactor is complete,
+encoder freshness and Bridge status must not be confused: management can be
+Ready while the dashboard motor client has stale or absent encoder replies.
+
+## Current deployment snapshot
+
+The last working full deployment was a Raspberry Pi 3B+ legacy/Buster system,
+referred to in the documents as **Configuration B**. At the time of the last
+test its LAN address was `192.168.1.209`; that address is DHCP-derived and must
+be rediscovered. The checkout was:
+
+```text
+~/telescope-optical-tracking-control
+```
+
+User services:
+
+```text
+telescope-vision-dashboard.service
+celestron-bridge.service
+```
+
+Default ports:
+
+| Port | Service | Meaning |
+| ---: | --- | --- |
+| 8000 | vision dashboard | Browser UI, API, MJPEG |
+| 2000 | Control Bridge data | Celestron-compatible application connection |
+| 3000 | Control Bridge management | Status and controlled recovery |
+
+The telescope Wi-Fi endpoint was `192.168.1.231:2000` during testing. Treat it
+as a historical example, not a hard-coded installation fact. The launcher
+derives the Pi source address from the current route and allows environment
+overrides.
+
+## Verification matrix
+
+`Implemented` means code exists. `Automated` means simulated/unit coverage.
+`Pi` means exercised on a Raspberry Pi. `Physical` means the real mount or
+camera participated. A blank cell is intentionally not a claim.
+
+| Capability | Implemented | Automated | Pi | Physical result / limitation |
+| --- | :---: | :---: | :---: | --- |
+| Browser UI/API loads without camera frames | yes | yes | yes | Recovery controls remain available |
+| ZWO ASI direct-SDK capture | yes | yes | yes | Configuration B: ~97 FPS 320x240, ~54 FPS 640x480, ~13.5 FPS 1280x960 isolated; ~24-25 processed FPS in dashboard before thermal throttling |
+| Picamera2/libcamera capture | yes | yes | yes | Configuration A worked but had an intermittent CSI timeout that was not root-caused |
+| Legacy picamera/MMAL capture | yes | yes | yes | Configuration B: live 640x480 and camera switching passed |
+| USB/UVC capture | yes | partial | yes | Live 640x480 was observed; no long soak |
+| Concurrent multi-camera roles | inventory only | partial |  | One active capture worker only |
+| Threshold-object selection/tracking | yes | yes | yes | Real-scene behavior observed; sustained motor tracking not accepted |
+| KCF/MOSSE/CSRT | yes when OpenCV contrib exists | two optional tests may skip | host-dependent | Configuration B OpenCV 3.2 lacks contrib trackers; Live defaults to Template there instead of falling into contour mode |
+| Built-in template feature tracker | yes | yes | yes | Textured-Moon scene held a crater-like point at ~15 FPS |
+| Synthetic moving objects and blinking/coast logic | yes | yes | yes | No physical motion required |
+| Textured-Moon ground-truth scene | yes | yes | yes | Real template tracker follows a known moving feature |
+| Null-optical-input transfer-function mode | yes | yes | yes | Keeps real camera active; can use real encoders/motors |
+| Simulated mapping learner | yes | yes | yes | Recovers transfer coefficients without moving mount |
+| Immediate four-direction jog/Stop | yes | yes | yes | Real bounded rate-5 jogs passed all four directions |
+| Async dispatch; encoder polls do not gate commands | yes | yes | yes | Required for higher command rates; physical rate limit not established |
+| Adjustable command loop 1-20 Hz | yes | yes | yes | 4 Hz conservative default; above 4 Hz remains experimental |
+| Camera-to-mount 2x2 mapping | yes | yes | partial | A prior pass completed; latest mapping retained azimuth but elevation failed after stale feedback |
+| Per-axis partial mapping/resume | yes | yes | partial | Azimuth can be retained while elevation is retried |
+| Directional backlash/hysteresis | yes | yes | partial | Az +0.161/-0.197 degrees measured; elevation +/-0.200 degrees are provisional priors |
+| Return to starting encoders | yes | yes | partial | Attempts on success/failure/abort; not always confirmed during stale feedback |
+| Dashboard HTTP/WebSocket API | yes | yes | yes | Status, camera controls, commands, WebSocket and MJPEG are available; schema/auth hardening remains |
+| Dashboard-local MCP facade | no |  |  | Future thin facade over existing API; must not own another telescope socket |
+| Exposure freeze during mapping/lock | yes | yes | yes | Restores prior state; camera-reported values are used |
+| Bridge and dashboard boot services | yes |  | yes | Returned ports/video/feedback within about one minute in one reboot test; pre-login startup is not verified |
+| Sustained real optical closed loop | yes | partial | partial | **Not accepted**; needs a below-zenith terrestrial/celestial run |
+
+## Mapping and backlash facts
+
+The learned camera-to-mount relationship is a full 2x2 matrix. This is
+necessary because a rotated camera can make either physical axis move the image
+in both X and Y. Manual Normal/Reversed switches were removed from the primary
+workflow; the learner measures the direction and cross-axis coupling.
+
+The four editable starting priors are:
+
+| Axis/direction | Default | Evidence |
+| --- | ---: | --- |
+| Azimuth positive-going | 0.161 degrees | early direct optical measurement |
+| Azimuth negative-going | 0.197 degrees | early direct optical measurement |
+| Elevation positive-going | 0.200 degrees | provisional estimate from incomplete runs |
+| Elevation negative-going | 0.200 degrees | provisional estimate from incomplete runs |
+
+These are search priors, not completed measurements and not controller values.
+Celestron's native backlash fields are integer 0-99 units. No verified
+degrees-to-controller-unit conversion exists and the dashboard does not write
+those settings automatically.
+
+Learning behavior now includes:
+
+- independent per-axis persistence and explicit partial resume/full relearn;
+- Stop on Abort while retaining every completed axis;
+- exposure freeze, fresh-frame wait, vibration settling, robust centroid
+  averaging, outlier rejection, and drift invalidation;
+- continuous same-direction gear loading until coherent optical motion rather
+  than a fixed preload guess, limited to prior + 0.08 degrees when a directional
+  prior exists and slowed before expected engagement;
+- coarse motion followed by slower refinement, with the selected rate as a
+  ceiling;
+- edge-aware initial direction and virtual fixed-size boxes when one or both
+  geometric edges leave the frame;
+- common threshold-target edge reconstruction: preserve selection-time width
+  and height, anchor each hidden side from its opposite visible side, and feed
+  the reconstructed box/centroid to overlay, control, telemetry and learning;
+- real-pixel and path-credibility guards: virtual edge geometry is usable only
+  while a target fragment intersects the frame; disappearance, nonlinear motion,
+  reversal or collapse stops and rejects the active trial;
+- bounded attempts to return both encoders to their initial positions without
+  rewriting encoder zero or claiming sky alignment;
+- fatal handling of stale encoder feedback during calibration: Stop, retain
+  completed axes, and do not issue unverified cleanup movement.
+- persistent Emergency Stop plus a reconnect interlock: every new motor socket
+  sends redundant both-axis Stops before any identity/poll/control request.
+
+November 30 live evidence exposed the reason for the reconnect interlock. A
+learning run lost encoder replies while a rate command remained latched. The UI
+was OFF and had no queued target, but its Stop could not traverse the stale TCP
+path. After Bridge recovery, fresh azimuth counts continued changing until Stop
+was resent. The corrected build was deployed and restarted; on the next link it
+sent Stop first and held both encoder counts constant with output OFF.
+
+## Test modes and what they prove
+
+- **Live Mode** uses a real camera and can command the real mount. It is the
+  only mode that can establish real optical performance. Its default selection
+  method is **Click any image feature**; **Pick from detected threshold
+  objects** remains an explicit alternative.
+- **Moving objects** tests threshold selection, identity, blinking/coasting,
+  reacquisition and UI plots without a camera or mount.
+- **Moving textured Moon** renders a repeatable lunar texture with known feature
+  coordinates. It exercises the real built-in template tracker and reports
+  tracker-to-ground-truth error, but it does not prove motor control.
+- **Hybrid Camera Test** keeps the real camera, Bridge and encoders active but
+  supplies a deterministic synthetic target. It separates optical detection
+  problems from telescope transport/control problems.
+- **Transfer Function** is a null-optical-input model: real encoder motion is
+  transformed into synthetic pixel motion while a known target path moves
+  across an artificial field. It tests signs, coupling, asynchronous command
+  flow, learning and long-run dropouts without relying on scene texture.
+- **Run simulated visual-lock training** uses only the configured transfer
+  matrix and creates a separate test mapping profile. It never moves the mount.
+
+See [`TEST-CATALOG.md`](TEST-CATALOG.md) for commands, scripts and limits.
+
+## Assumptions that must stay explicit
+
+1. Only one external client owns the legacy telescope endpoint at a time.
+2. Encoder counts are feedback, not an absolute sky alignment.
+3. An encoder reply does not prove optical tracking, and a Ready management
+   endpoint does not prove the dashboard motor client is live.
+4. The 4 Hz dispatch default is a conservative tested starting point, not a
+   measured hard Celestron limit. Higher values are experiments.
+5. The selected mapping probe angle and slew level are bounds/ceilings; the
+   learner may use slower/finer motion.
+6. Camera FPS selections can be requested caps rather than enumerated hardware
+   modes, especially for ZWO SDK cameras.
+7. Low-light integration is allowed to reduce actual FPS. Frame-rate-preserve
+   mode caps exposure but cannot eliminate USB, CPU, or processing bottlenecks.
+8. Alt-az geometry near zenith is ill-conditioned. Do not use a near-zenith
+   result to validate azimuth tracking.
+9. A passed simulated test never substitutes for a bounded physical run.
+10. Paths recorded in calibration JSON are provenance only. A missing source
+    path must not prevent loading portable calibration values or fallbacks.
+11. Virtual off-frame geometry is not a target prediction. It is valid only
+    while a real selected-target fragment remains visible.
+12. Native AUX rate commands do not expire when application commands stop.
+    Encoder-delay tolerance and bounded feed-forward are separate from the
+    required Bridge-side command-renewal lease.
+
+## Known current issues
+
+1. **Encoder feedback can become stale while the TCP socket remains open.** The
+   latest physical learning run stopped for this reason. Root cause may be in
+   Bridge scheduling/session ownership, not the optical learner. When the
+   configured watchdog declares feedback stale and it survives another monitor
+   pass, the dashboard disarms motion and automatically runs full Bridge and
+   motor-link recovery. Recovery is accepted only after fresh replies from both
+   axes and does not resume the old request. User OFF/Stop cannot auto-resume.
+2. **Elevation mapping is not accepted.** The current +/-0.200-degree values are
+   priors. A complete positive/negative optical characterization and confirmed
+   return are still required.
+3. **The Bridge is not yet the sole motion authority.** The dashboard has its
+   own data-port client and reconnect/freshness policy.
+4. **No sustained real-target acceptance run.** The required test is away from
+   zenith with ample clearance and combined video/encoder/command logs.
+5. **Only one camera capture worker.** Role selection does not yet mean cameras
+   operate simultaneously.
+6. **Thermal throttling affected Configuration B.** A later run reported
+   `get_throttled=0x80008` and ~9.4 processed FPS.
+7. **Post-Stop motion/feedback tail is not characterized.** One live retest
+   showed changing counts for ~1.6 seconds after the redundant Stop burst.
+8. **Recording is not production-ready on Configuration B.** Its OpenCV 3.2
+   writer must be replaced with a bounded FFmpeg path.
+9. **Pre-login service startup is not proven.** Graphical/user-session startup
+   is the verified path.
+10. **Optional OpenCV contrib trackers vary by host.** The built-in template
+    and threshold trackers are the portable fallbacks.
+11. **Native rate motion is not leased.** A single motor-rate command can remain
+    latched after the application stops issuing commands if Stop cannot cross a
+    failed TCP path. First-traffic Stop cleans up after reconnect but does not
+    prevent the interval. A Bridge-owned dead-man lease or truly finite learning
+    command path is required before unattended learning is acceptable.
+12. **Operator-entered 2x2 profile verification is not implemented.** The UI
+    exposes directional backlash priors but not the four transform coefficients
+    or a distinct bounded Verify workflow.
+
+## Resume procedure
+
+1. Check out the latest `main`; confirm `git status --short` is clean.
+2. Read this document and `TODO.md`; do not use historical IP addresses without
+   rediscovery.
+3. Run `python -m unittest -v` and the runtime preflight.
+4. On the Pi, check both user services, ports 8000/2000/3000, advancing camera
+   sequence number, Bridge identity, and fresh replies from both encoders.
+5. Run the simulated mapping and textured-Moon tests before physical motion.
+6. For physical learning, use a terrestrial feature or the Moon below about 70
+   degrees, provide mechanical clearance, and start with the measured priors.
+7. Retry only the missing elevation axis if the saved azimuth axis is valid.
+8. Record the full run. Treat stale encoder feedback as a transport failure,
+   not as proof that elevation backlash is larger.
+9. Do not tune feed-forward or native controller backlash until basic latest-
+   position tracking converges and the Bridge ownership issue is resolved.
+
+## Definition of the next credible milestone
+
+The next milestone is not another UI feature. It is one reproducible, bounded,
+below-zenith session that:
+
+- starts from boot with live camera and Bridge status;
+- learns or resumes both mapping axes and confirms return to start;
+- tracks a real feature for at least 60 seconds;
+- shows non-gating encoder telemetry, achieved dispatch rate and overruns;
+- survives a brief delayed encoder reply without dropping the user's tracking
+  request, while Stop/OFF remains immediate;
+- saves logs sufficient to distinguish optical loss, camera loss, Bridge loss,
+  encoder staleness and mechanical response.
+

@@ -12,15 +12,46 @@ The original repository remains the home of the Celestron Wi-Fi discovery,
 SkyQLink/WiFly provisioning and Control Bridge desktop application. Nothing was
 removed from it during this extraction.
 
+## Start here
+
+- [Current project status and AI handoff](docs/PROJECT-STATUS-AND-HANDOFF.md) —
+  authoritative architecture, assumptions, verification matrix, known issues,
+  deployment snapshot and exact resume procedure.
+- [Unfinished work](TODO.md) — authoritative prioritized release queue.
+- [Test and reusable-tool catalog](docs/TEST-CATALOG.md) — every automated,
+  synthetic, camera, Bridge and physical-test path that should be retained.
+- [Runtime requirements](docs/RUNTIME-REQUIREMENTS.md) — human and
+  machine-readable environment checks.
+- [Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) and
+  [ASI120MM investigation](docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md) —
+  detailed implementation and historical evidence.
+
+Straight status as of **November 30, 2026**: the dashboard and its synthetic
+tracking/mapping tools work, ZWO video and bounded four-direction mount motion
+have worked together on the Pi, and the automated suite passes. A sustained
+real-target, non-zenith, two-axis closed-loop run has **not** passed. The latest
+physical learning attempt retained azimuth information but stopped when both
+encoder reply streams became stale; elevation mapping remains incomplete.
+
 ## Current capabilities
 
 - Browser-based live video with click-to-lock feature tracking.
+- Both Live selection methods remain available: **Click any image feature** is
+  the default fixed-box feature lock, while **Pick from detected threshold
+  objects** selects one of the visible contour candidates under the click.
 - Threshold-object Demo Mode and synthetic hardware-loop testing.
-- KCF feature tracking by default, with MOSSE and higher-CPU CSRT alternatives,
-  correlation checks and jump-credibility checks.
-  If the installed OpenCV build provides none of these trackers, a click falls
-  back to the built-in thresholded-object tracker; tracker failure does not stop
-  camera capture or report the camera itself as offline.
+- A **Moving textured Moon** scene in Test Mode exercises the real built-in
+  template feature
+  tracker: click a crater-like feature, watch the green box follow the moving
+  image, and compare the reported centroid with the scene's known ground-truth
+  point. This is separate from Transfer Function mode, which tests simulated
+  image response to encoder motion.
+- KCF feature tracking is preferred when the installed OpenCV build provides
+  it, with MOSSE and higher-CPU CSRT alternatives, correlation checks and
+  jump-credibility checks. On hosts without OpenCV-contrib, Live Mode defaults
+  to the built-in Template tracker so an arbitrary click still creates a feature
+  lock after restart. A requested unavailable contrib tracker can fall back to
+  thresholded-object tracking without stopping camera capture.
 - Lost-target latch that freezes correction rather than hunting blindly.
 - A common object overlay across live feature, threshold, demo, hybrid and
   transfer-function modes: every credible target uses the same bounding box,
@@ -34,12 +65,52 @@ removed from it during this extraction.
   original selected image patch.
 - Adaptive camera-to-mount mapping that begins at no more than `0.05°` and treats
   the selected movement as a maximum.
+- Directional backlash characterization retains separate positive-going and
+  negative-going hysteresis distances for both azimuth and elevation; probe
+  preload uses the value for its actual direction rather than one averaged gap.
+  Initial gear loading uses one continuous same-direction slew until coherent
+  image motion confirms engagement instead of pulsing Start/Stop inside the dead
+  travel. A known directional prior limits that load to the prior plus `0.08°`
+  and reduces it to native rate 1 before the expected engagement point; only an
+  unknown prior can use the absolute `0.50°` fallback bound. Edge-aware probes
+  use the measured image vector to begin toward frame center and reverse after a
+  bounded outward move.
+- Four editable **directional backlash training values** provide initial search
+  priors. Early COSMOS 90GT WiFi Telescope measurements supply defaults of
+  **azimuth +0.161° / -0.197°** and **elevation +0.200° / -0.200°**. The
+  azimuth values are direct real-world measurements; the elevation values are
+  preliminary real-world estimates from incomplete trials. Press **Apply
+  training values** after changing them. Accepted learning measurements replace
+  these priors. They do not write the mount controller's native 0-99 backlash
+  settings.
 - Camera-to-mount learning provides a default-ON **Freeze exposure during
   training** option. It disables automatic exposure and freezes exposure time
   and analogue gain at their current camera-reported values before probing,
+  waits for six fresh frames at those values, and averages a stable multi-frame
+  centroid cluster after post-move vibration settles,
   restores the exact previous exposure state afterward, and always attempts a
   bounded return to the starting encoder positions after success, failure, or abort.
-  This return does not rewrite encoder zero or perform sky alignment.
+  Azimuth and elevation measurements are saved independently: if one axis
+  succeeds and the other fails, choose **Resume saved partial mapping** to keep
+  it and measure only the missing axis. Choose **Fully relearn both axes** to
+  deliberately replace both measurements; **Clear saved mapping** only erases
+  the stored profile after warning that partial axes are included. **Abort
+  learning** sends Stop but retains completed axes. Measured positive/negative
+  backlash and median/spread are
+  shown beside each axis. In both normal threshold-object tracking and learning,
+  a selected target keeps its selection-time box size when one side leaves the
+  image. The still-visible opposite side is the anchor: left hidden uses the
+  visible right edge, right hidden uses the visible left edge, top hidden uses
+  the visible bottom edge, and bottom hidden uses the visible top edge. The
+  hidden edge and centroid may therefore continue virtually outside the frame;
+  the box must not compress toward its visible fragment. Virtual geometry is
+  valid only while a real target fragment remains visible. If the object fully
+  leaves the sensor, the centroid response becomes nonlinear, reverses, or
+  collapses during a one-direction trial, learning sends Stop, rejects that
+  trial, and uses the normal return-to-start cleanup while encoder feedback is
+  healthy. A target spanning both opposing edges uses selected-centroid
+  continuity instead of aborting. This return does not rewrite encoder zero or
+  perform sky alignment.
 - Encoder feedback, tracking-error graphs and adjustable 1–20 Hz command loop;
   4 Hz remains the conservative default.
 - Runtime Picamera2 hardware-control enumeration and camera-specific exposure,
@@ -48,10 +119,30 @@ removed from it during this extraction.
   V4L2 cameras and native ZWO ASI SDK cameras. Each selected camera is assigned
   a Primary tracking, Preview/acquisition, or Imaging/recording role.
 - Camera-recovery and motor-link/bridge-recovery controls.
+- Automatic stale-feedback recovery distinguishes a running Bridge process, a
+  live dashboard data socket, and fresh telescope motor replies. If a live
+  socket remains stale for another monitor pass after the feedback watchdog,
+  the dashboard disarms motion and runs the full Bridge/motor-link recovery,
+  with a 60-second retry cooldown and visible stage/countdown reporting.
+- A persistent **EMERGENCY STOP** cancels learning, tracking and manual motion,
+  clears queued targets, and requests redundant Stops on both axes. Every new
+  or recovered motor connection also sends Stops as its first AUX motor traffic,
+  before identity or encoder queries, so a rate command latched during a broken
+  TCP session cannot silently resume.
+- Important current limit: a native Celestron rate command itself has no lease;
+  command silence does not stop it. If the TCP path fails before Stop is
+  delivered, motion can continue until recovery sends Stop. First-traffic Stop
+  is cleanup, not prevention. Bridge-owned lease expiry (or a truly finite
+  learning command path) is a release blocker and is distinct from tolerating
+  delayed encoder feedback or bounded feed-forward.
 - Manual press-and-hold target placement, point-centering, nine measured COSMOS
   tracking-rate caps, immediate jog controls and a relative encoder marker.
 - Non-blocking camera discovery and recovery: the page and Bridge controls remain
   usable while a camera is absent or retrying.
+- External automation can use `GET /api/status`, `GET /api/camera-controls`,
+  `POST /api/command`, `/ws`, and `/video_feed`. A repository-local MCP facade
+  for dashboard camera/tracking/learning operations is future work; the
+  companion Celestron MCP is not that dashboard interface.
 
 Physical optical closed-loop performance is still under supervised development.
 Passing software tests does not establish unattended tracking safety, mechanical
@@ -279,7 +370,49 @@ python -m unittest -v test_motor_control.py test_position_control.py \
 See [the complete Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) and
 [the captured OV5647 control manifest](hardware/camera-profiles/ov5647-libcamera-controls.json).
 
-## Current verification status — 2026-11-29
+## Current verification status — 2026-11-30
+
+Latest mapping/control checkpoint:
+
+- Test Mode now includes a deterministic textured-Moon scene. The built-in
+  template tracker followed a clicked crater-like feature at approximately
+  15 FPS on the Pi and reported its error against the scene's known point.
+- Transfer Function mode includes a simulated visual-lock learning action that
+  recovers the configured 2x2 relationship without motor movement and saves a
+  separate test-only profile.
+- Initial directional backlash priors are editable and persist by profile.
+  Azimuth +0.161/-0.197 degrees are based on direct early measurements;
+  elevation +0.200/-0.200 degrees remain provisional estimates.
+- A physical learning attempt retained its successful azimuth axis, then
+  stopped before elevation completed when encoder replies became stale despite
+  the dashboard TCP connection remaining open. Stop was sent and no later
+  trial or unverified return was started.
+- The existing Recover Bridge & Motor Link operation restored fresh replies
+  from both encoders without restarting camera capture. The UI now treats a
+  live socket with stale replies as unavailable for Learn/jog and tells the
+  operator that recovery is required. Persistent staleness now starts the same
+  full recovery automatically after a second monitor pass; recovery disarms
+  motion and does not silently resume the previous learning or tracking run.
+- A later live learning run showed that the pre-correction initial gear load
+  could carry the selected feature completely out of frame. The deployed build
+  now bounds known-prior loading to prior + `0.08°` (approximately `0.24–0.28°`
+  with the current COSMOS priors), slows before expected engagement, and stops
+  after 0.15 seconds without real selected-target pixels or on a nonlinear
+  response. Focused range/edge tests passed; another physical learning run is
+  still required.
+- A provisional mapping can now be replaced through ordinary **Resume / learn
+  missing axis** without clearing backlash priors. The page warns when Resume
+  has no measured axis and will therefore run a full two-axis sequence; explicit
+  **Fully relearn** continues to require confirmation.
+- The four 2x2 transform coefficients are not yet editable in Live Mode and
+  there is no distinct **Verify imported profile** sequence. That workflow is
+  cataloged in `TODO.md`; current Resume and Full relearn are measurement runs,
+  not validation of an operator-entered transform.
+- OFF and RESUME / ON now render as distinct non-wrapping rocker buttons on
+  narrow/mobile layouts.
+- The full local test result for this checkpoint is recorded in the release
+  commit and [test catalog](docs/TEST-CATALOG.md); optional contrib-tracker
+  cases can skip when those OpenCV symbols are absent.
 
 Configuration B full-stack run:
 

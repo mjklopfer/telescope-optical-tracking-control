@@ -25,10 +25,13 @@ under `cv2.legacy`. These symbols normally come from an OpenCV-contrib build.
 the runtime symbol check is authoritative. Current ARM32/Python 3.7 wheels may
 not exist. Installing a random desktop wheel on the verified Buster Pi is not a
 safe upgrade path; use the threshold fallback, build a compatible contrib
-OpenCV, or migrate that host to a supported OS/Python combination.
+OpenCV, select the built-in Template tracker, use threshold-object tracking, or
+migrate that host to a supported OS/Python combination.
 
-The dashboard no longer treats missing feature trackers as a camera failure.
-It keeps frames live and falls back to thresholded-object tracking.
+The dashboard no longer treats missing contrib trackers as a camera failure.
+It keeps frames live. The built-in Template tracker is portable and is used by
+the deterministic textured-Moon test; threshold-object tracking remains the
+automatic fallback when a requested contrib tracker is unavailable.
 
 ## Camera-specific requirements
 

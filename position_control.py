@@ -91,6 +91,9 @@ class PositionController:
         self.rate_sequence = 0
         self.manual_request = None
         self.manual_sequence = 0
+        self.manual_gesture_id = None
+        self.manual_gesture_started = None
+        self.manual_blocked_gestures = {}
         self.sequence = -1
         self.live_since = 0
         self.connection = 'disconnected'
@@ -278,7 +281,8 @@ class PositionController:
         self.event('rate_slew_requested', axis=axis, direction=direction, rate=rate,
                    sequence=self.rate_sequence)
 
-    def manual_jog(self, axis, direction, rate, maximum_seconds=2.0):
+    def manual_jog(self, axis, direction, rate, maximum_seconds=.75,
+                   gesture_id=None, maximum_session_seconds=5.0):
         """Immediately jog one axis while fresh encoder feedback is live.
 
         Manual operator motion is deliberately independent of optical target
@@ -287,16 +291,48 @@ class PositionController:
         release sends Stop. Network I/O remains owned by the worker thread.
         """
         maximum_seconds = float(maximum_seconds)
+        maximum_session_seconds = float(maximum_session_seconds)
         if axis not in AXES or direction not in (-1, 1) or rate not in range(1, 10):
             raise ValueError('Manual jog requires axis 0x10/0x11, direction -1/+1 and speed 1-9')
         if not math.isfinite(maximum_seconds) or not .25 <= maximum_seconds <= 3:
             raise ValueError('Manual jog renewal window must be 0.25–3 seconds')
+        if (not math.isfinite(maximum_session_seconds)
+                or not 1 <= maximum_session_seconds <= 30):
+            raise ValueError('Manual jog press limit must be 1–30 seconds')
+        if gesture_id is not None:
+            gesture_id = str(gesture_id)
+            if not gesture_id or len(gesture_id) > 128:
+                raise ValueError('Manual jog gesture identifier is invalid')
         with self.lock:
             now = time.monotonic()
+            # Legacy callers receive a one-shot gesture. The browser always
+            # supplies a stable token while one physical press is held.
+            if gesture_id is None:
+                gesture_id = 'legacy-{}'.format(self.manual_sequence + 1)
+            self.manual_blocked_gestures = {
+                token: blocked_at for token, blocked_at in self.manual_blocked_gestures.items()
+                if now - blocked_at < 60}
+            if gesture_id in self.manual_blocked_gestures:
+                raise RuntimeError('That manual-jog press has ended; release and press again')
             if (self.connection != 'live' or any(
                     now - self.position_times.get(axis_id, 0) > self.feedback_timeout
                     for axis_id in AXES)):
                 raise RuntimeError('Fresh azimuth and elevation encoder feedback is required')
+            if self.manual_gesture_id != gesture_id:
+                self.manual_gesture_id = gesture_id
+                self.manual_gesture_started = now
+            elif now - self.manual_gesture_started >= maximum_session_seconds:
+                self.manual_request = None
+                self.manual_blocked_gestures[gesture_id] = now
+                self.manual_gesture_id = None
+                self.manual_gesture_started = None
+                self.pause_event.set()
+                self.event('manual_jog_press_limit_reached',
+                           gesture_id=gesture_id,
+                           maximum_session_seconds=maximum_session_seconds)
+                raise RuntimeError(
+                    'Manual jog stopped after {:.0f} seconds; release and press again'.format(
+                        maximum_session_seconds))
             self.armed = False
             self.target = None
             self.rate_request = None
@@ -304,14 +340,21 @@ class PositionController:
             self.manual_request = {
                 'axis': axis, 'direction': direction, 'rate': rate,
                 'sequence': self.manual_sequence,
-                'deadline': now + maximum_seconds}
+                'deadline': now + maximum_seconds,
+                'gesture_id': gesture_id,
+                'gesture_started': self.manual_gesture_started}
         self.event('manual_jog_requested', axis=axis, direction=direction,
-                   rate=rate, sequence=self.manual_sequence)
+                   rate=rate, sequence=self.manual_sequence,
+                   gesture_id=gesture_id)
 
     def manual_stop(self):
         """Cancel manual motion immediately; the worker sends both axis Stops."""
         with self.lock:
+            if self.manual_gesture_id:
+                self.manual_blocked_gestures[self.manual_gesture_id] = time.monotonic()
             self.manual_request = None
+            self.manual_gesture_id = None
+            self.manual_gesture_started = None
             self.target = None
             self.rate_request = None
             self.armed = False
@@ -542,6 +585,12 @@ class PositionController:
                             self.event('startup_rx', hex=raw.hex())
                         except socket.timeout:
                             pass
+                    # A Celestron motor-rate command can remain latched in the
+                    # mount after the previous TCP owner disappears.  Stop is
+                    # therefore the first AUX motor command on every initial
+                    # connection and every reconnect.  Do not wait for identity
+                    # or encoder queries before neutralizing both axes.
+                    self.send_stops()
                     # Match the production controller bootstrap: wait for greeting,
                     # then verify each motor before issuing any control commands.
                     for axis in AXES:
@@ -554,8 +603,6 @@ class PositionController:
                             # encoder replies are the control-health signal.
                             self.event('firmware_reply_missed', axis=axis,
                                        message=str(error))
-                    if self.origin:
-                        self.send_stops()
                     sent_target = None
                     last_target_send = 0.0
                     sent_rate_sequence = None

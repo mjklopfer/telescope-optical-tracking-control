@@ -3,7 +3,7 @@
 
 The dashboard must already be in Transfer-Function Test mode with a valid
 learned mapping and a live motor link. The runner validates learned matrix
-signs against the configured artificial plant, turns tracking ON, samples the
+signs against the configured null-optical-input transfer model, turns tracking ON, samples the
 dashboard for the requested duration, and always requests OFF in ``finally``.
 It writes samples.jsonl, progress.json, and summary.json beneath a timestamped
 directory so transient camera or Bridge failures remain inspectable.

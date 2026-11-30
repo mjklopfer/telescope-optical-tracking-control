@@ -22,7 +22,7 @@
       "required_for": "KCF, MOSSE or CSRT image-feature locks",
       "recommended_package": "opencv-contrib-python>=4.8",
       "runtime_symbols": ["TrackerKCF_create", "TrackerMOSSE_create", "TrackerCSRT_create"],
-      "fallback": "Built-in thresholded-object tracking; camera capture must remain live",
+      "fallback": "Built-in Template tracker when selected, plus automatic thresholded-object tracking; camera capture must remain live",
       "notes": "Verify symbols at runtime. Package version alone does not prove tracker availability. ARM32/Python 3.7 may require a source build or OS upgrade because current wheels may not exist."
     },
     "zwo_camera": {
