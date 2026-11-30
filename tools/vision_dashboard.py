@@ -571,6 +571,14 @@ class VisionDashboardEngine:
         self.camera_exposure_value = 0.0
         self.camera_manual_exposure_us = 10000
         self.camera_manual_gain = 1.0
+        self.target_lock_exposure_enabled = True
+        self.target_lock_exposure_timeout_seconds = 30.0
+        self.target_lock_exposure_state = None
+        self.target_lock_exposure_started = None
+        self.target_lock_exposure_was_active = False
+        self.target_lock_exposure_expired = False
+        self.target_lock_exposure_status = (
+            'Ready — exposure will freeze when a credible target lock begins.')
         self.curve_black = 0
         self.curve_white = 255
         self.curve_gamma = 1.0
@@ -1496,7 +1504,8 @@ class VisionDashboardEngine:
         finally:
             self.hil_reference_rebasing = False
 
-    def _run_when_motor_link_live(self, action, step=None, rate=None):
+    def _run_when_motor_link_live(self, action, step=None, rate=None,
+                                  freeze_exposure=True):
         """Reconnect stale motor feedback, then perform the requested action."""
         if not self.hil_controller:
             raise ValueError('Motor control was not configured at launch')
@@ -1508,7 +1517,7 @@ class VisionDashboardEngine:
             if action == 'enable':
                 self.set_hil_enabled(True)
             else:
-                self.start_orientation_learning(step, rate)
+                self.start_orientation_learning(step, rate, freeze_exposure)
             return
         self.hil_link_action_cancel.clear()
         self.hil_link_action = action
@@ -1524,7 +1533,7 @@ class VisionDashboardEngine:
                         if action == 'enable':
                             self.set_hil_enabled(True)
                         else:
-                            self.start_orientation_learning(step, rate)
+                            self.start_orientation_learning(step, rate, freeze_exposure)
                         return
                     time.sleep(.1)
                 if not self.hil_link_action_cancel.is_set():
@@ -1544,8 +1553,10 @@ class VisionDashboardEngine:
     def request_hil_enable(self):
         self._run_when_motor_link_live('enable')
 
-    def request_orientation_learning(self, step=None, rate=None):
-        self._run_when_motor_link_live('learn', step, rate)
+    def request_orientation_learning(self, step=None, rate=None,
+                                     freeze_exposure=True):
+        self._run_when_motor_link_live(
+            'learn', step, rate, bool(freeze_exposure))
 
     def abort_orientation_learning(self):
         thread = self.orientation_calibration_thread
@@ -2209,7 +2220,7 @@ class VisionDashboardEngine:
         self.camera_gain_locked = False
         self.set_camera_exposure(
             False, self.camera_exposure_value, exposure, gain,
-            self.camera_exposure_strategy)
+            self.camera_exposure_strategy, force=True)
         previous['locked_exposure_us'] = exposure
         previous['locked_gain'] = gain
         return previous
@@ -2222,20 +2233,96 @@ class VisionDashboardEngine:
         self.set_camera_exposure(
             previous['automatic'], previous['exposure_value'],
             previous['manual_exposure_us'], previous['manual_gain'],
-            previous['strategy'])
+            previous['strategy'], force=True)
         self.camera_gain_locked = bool(previous['gain_locked'])
 
-    def _learn_orientation_worker(self, step, slew_rate):
+    def configure_target_lock_exposure(self, enabled, timeout_seconds=30):
+        """Configure a bounded exposure freeze for a credible optical lock."""
+        timeout_seconds = float(timeout_seconds)
+        if not 1 <= timeout_seconds <= 3600:
+            raise ValueError('Target-lock exposure expiration must be 1–3600 seconds')
+        enabled = bool(enabled)
+        if not enabled and self.target_lock_exposure_state is not None:
+            self._restore_orientation_exposure(self.target_lock_exposure_state)
+        self.target_lock_exposure_enabled = enabled
+        self.target_lock_exposure_timeout_seconds = timeout_seconds
+        self.target_lock_exposure_state = None
+        self.target_lock_exposure_started = None
+        self.target_lock_exposure_was_active = False
+        self.target_lock_exposure_expired = False
+        self.target_lock_exposure_status = (
+            'Ready — exposure will freeze when a credible target lock begins.'
+            if enabled else 'Disabled — camera exposure remains under its normal controls.')
+
+    def _update_target_lock_exposure(self, lock_active, now=None):
+        """Freeze exposure for one bounded target-lock interval."""
+        now = time.monotonic() if now is None else float(now)
+        lock_active = bool(lock_active)
+        if self.orientation_calibration.get('status') == 'running':
+            return
+        if not self.target_lock_exposure_enabled:
+            self.target_lock_exposure_was_active = lock_active
+            return
+        try:
+            if lock_active and not self.target_lock_exposure_was_active:
+                self.target_lock_exposure_state = self._lock_orientation_exposure()
+                self.target_lock_exposure_started = now
+                self.target_lock_exposure_expired = False
+                self.target_lock_exposure_status = (
+                    'Exposure frozen at the camera-reported exposure time and gain.')
+            if (lock_active and self.target_lock_exposure_state is not None
+                    and now - self.target_lock_exposure_started >=
+                    self.target_lock_exposure_timeout_seconds):
+                self._restore_orientation_exposure(self.target_lock_exposure_state)
+                self.target_lock_exposure_state = None
+                self.target_lock_exposure_expired = True
+                self.target_lock_exposure_status = (
+                    'Exposure freeze expired; the previous exposure mode was restored.')
+            elif not lock_active and self.target_lock_exposure_state is not None:
+                self._restore_orientation_exposure(self.target_lock_exposure_state)
+                self.target_lock_exposure_state = None
+                self.target_lock_exposure_started = None
+                self.target_lock_exposure_expired = False
+                self.target_lock_exposure_status = (
+                    'Target lock ended; the previous exposure mode was restored.')
+            elif not lock_active:
+                self.target_lock_exposure_started = None
+                self.target_lock_exposure_expired = False
+        except (RuntimeError, ValueError) as error:
+            self.target_lock_exposure_state = None
+            self.target_lock_exposure_status = f'Exposure freeze error: {error}'
+        self.target_lock_exposure_was_active = lock_active
+
+    def _target_lock_exposure_snapshot(self, now=None):
+        now = time.monotonic() if now is None else float(now)
+        active = self.target_lock_exposure_state is not None
+        remaining = None
+        if active and self.target_lock_exposure_started is not None:
+            remaining = max(0.0, self.target_lock_exposure_timeout_seconds -
+                            (now - self.target_lock_exposure_started))
+        return {
+            'enabled': self.target_lock_exposure_enabled,
+            'timeout_seconds': self.target_lock_exposure_timeout_seconds,
+            'active': active,
+            'expired': self.target_lock_exposure_expired,
+            'remaining_seconds': remaining,
+            'status': self.target_lock_exposure_status,
+        }
+
+    def _learn_orientation_worker(self, step, slew_rate, freeze_exposure=True):
         baseline = None
         exposure_state = None
         try:
-            exposure_state = self._lock_orientation_exposure()
+            exposure_state = (self._lock_orientation_exposure()
+                              if freeze_exposure else None)
             self.orientation_calibration.update(
-                exposure_locked=True,
+                freeze_exposure=bool(freeze_exposure),
+                exposure_locked=bool(freeze_exposure),
                 exposure_lock=(
                     {'exposure_time_us': exposure_state.get('locked_exposure_us'),
                      'analogue_gain': exposure_state.get('locked_gain')}
-                    if exposure_state.get('locked_exposure_us') is not None else None))
+                    if exposure_state and
+                    exposure_state.get('locked_exposure_us') is not None else None))
             controller = self.hil_controller
             status = controller.status()
             if status.get('connection') != 'live':
@@ -2323,10 +2410,12 @@ class VisionDashboardEngine:
                     else:
                         self.orientation_calibration = {
                             'status': 'aborted', 'valid': False,
-                            'message': 'Learning aborted; no saved mapping is available.'}
+                            'message': 'Learning aborted; no saved mapping is available.',
+                            'freeze_exposure': bool(freeze_exposure)}
                 else:
                     self.orientation_calibration = {
-                        'status': 'failed', 'valid': False, 'message': str(error)}
+                        'status': 'failed', 'valid': False, 'message': str(error),
+                        'freeze_exposure': bool(freeze_exposure)}
         finally:
             # A learning failure must never leave the last rate command active.
             # Freeze before attempting the optional return and freeze again
@@ -2351,14 +2440,18 @@ class VisionDashboardEngine:
             if self.hil_controller:
                 self.hil_controller.freeze()
             exposure_restore_error = None
-            try:
-                self._restore_orientation_exposure(exposure_state)
-            except (RuntimeError, ValueError) as error:
-                exposure_restore_error = str(error)
+            if exposure_state is not None:
+                try:
+                    self._restore_orientation_exposure(exposure_state)
+                except (RuntimeError, ValueError) as error:
+                    exposure_restore_error = str(error)
             with self.lock:
                 self.orientation_calibration.update(
+                    freeze_exposure=bool(freeze_exposure),
                     exposure_locked=False,
-                    exposure_restored=exposure_restore_error is None,
+                    exposure_restored=(
+                        exposure_state is not None and
+                        exposure_restore_error is None),
                     exposure_restore_error=exposure_restore_error,
                     return_to_start_attempted=baseline is not None,
                     return_to_start_succeeded=return_succeeded,
@@ -2381,7 +2474,8 @@ class VisionDashboardEngine:
                         f'{exposure_restore_error}').strip()
             self.orientation_cancel.clear()
 
-    def start_orientation_learning(self, step=None, rate=None):
+    def start_orientation_learning(self, step=None, rate=None,
+                                   freeze_exposure=True):
         if not self.hil_controller or self.ui_mode not in ('live', 'transfer'):
             raise ValueError('Learning requires Live or Transfer-Function Test mode and a motor link')
         if self.hil_enabled:
@@ -2406,9 +2500,11 @@ class VisionDashboardEngine:
         self.orientation_calibration = {
             'status': 'running', 'valid': False,
             'message': 'Soft start queued; telescope will make two bounded probe movements.',
-            'phase': 'starting', 'step_degrees': step, 'slew_rate': rate}
+            'phase': 'starting', 'step_degrees': step, 'slew_rate': rate,
+            'freeze_exposure': bool(freeze_exposure)}
         self.orientation_calibration_thread = threading.Thread(
-            target=self._learn_orientation_worker, args=(step, rate),
+            target=self._learn_orientation_worker,
+            args=(step, rate, bool(freeze_exposure)),
             name='camera-orientation-learning', daemon=True)
         self.orientation_calibration_thread.start()
 
@@ -2479,6 +2575,7 @@ class VisionDashboardEngine:
         timer.start()
 
     def clear_target(self):
+        self._update_target_lock_exposure(False)
         self.tracker.clear_selection()
         self.feature_tracker = None
         self.feature_roi_pending = None
@@ -2613,7 +2710,10 @@ class VisionDashboardEngine:
 
     def set_camera_exposure(self, automatic, exposure_value=0,
                             exposure_time_us=10000, analogue_gain=1.0,
-                            strategy=None):
+                            strategy=None, force=False):
+        if self.target_lock_exposure_state is not None and not force:
+            raise ValueError(
+                'Exposure controls are frozen while the target lock is active')
         automatic = bool(automatic)
         exposure_value = float(exposure_value)
         exposure_time_us = int(exposure_time_us)
@@ -3725,6 +3825,10 @@ class VisionDashboardEngine:
                         self.errors.append((time.monotonic(), error_x, error_y))
                     hil = self._hil_update(selected, width, height)
                     self._check_orientation_sanity(error_x, error_y, hil)
+                # Camera controls may call into a hardware SDK. Keep that work
+                # outside the main state lock while using the credible selected
+                # target—not merely a requested or reacquiring target—as the gate.
+                self._update_target_lock_exposure(state == 'LOCKED', cycle)
                 encoded, data = cv2.imencode(
                     '.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
                 if not encoded:
@@ -3757,6 +3861,7 @@ class VisionDashboardEngine:
                     'camera_role': self.camera_role,
                     'camera_settings': {'width': self.width, 'height': self.height,
                                         'fps': self.requested_fps},
+                    'target_lock_exposure': self._target_lock_exposure_snapshot(cycle),
                     'camera_auto': {
                         'available': self.source in ('picamera2', 'picamera', 'zwoasi'),
                         'enabled': self.camera_auto_exposure,
@@ -3996,7 +4101,9 @@ class VisionDashboardEngine:
             elif action == 'set_image_orientation':
                 self.set_image_orientation(message['horizontal'], message['vertical'])
             elif action == 'start_orientation_learning':
-                self.request_orientation_learning(message.get('step'), message.get('rate'))
+                self.request_orientation_learning(
+                    message.get('step'), message.get('rate'),
+                    message.get('freeze_exposure', True))
             elif action == 'abort_orientation_learning':
                 self.abort_orientation_learning()
             elif action == 'clear_orientation_profile':
@@ -4015,6 +4122,10 @@ class VisionDashboardEngine:
                     message.get('exposure_time_us', 10000),
                     message.get('analogue_gain', 1),
                     message.get('strategy'))
+            elif action == 'configure_target_lock_exposure':
+                self.configure_target_lock_exposure(
+                    message.get('enabled', True),
+                    message.get('timeout_seconds', 30))
             elif action == 'set_camera_agc_lock':
                 self.set_camera_agc_lock(message.get('locked', True))
             elif action == 'set_camera_gain_lock':

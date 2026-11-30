@@ -22,13 +22,19 @@ removed from it during this extraction.
   back to the built-in thresholded-object tracker; tracker failure does not stop
   camera capture or report the camera itself as offline.
 - Lost-target latch that freezes correction rather than hunting blindly.
+- A default-ON target-lock exposure hold freezes automatic exposure, exposure
+  time and analogue gain while a credible optical lock is active. Its adjustable
+  expiration restores the previous camera state even if the lock continues;
+  losing and later reacquiring the target begins a new bounded hold interval.
 - Automatic reacquisition only after two consistent, unique matches to the
   original selected image patch.
 - Adaptive camera-to-mount mapping that begins at no more than `0.05°` and treats
   the selected movement as a maximum.
-- Camera-to-mount learning freezes current exposure and gain before probing,
-  restores the previous exposure mode afterward, and always attempts a bounded
-  return to the starting encoder positions after success, failure, or abort.
+- Camera-to-mount learning provides a default-ON **Freeze exposure during
+  training** option. It disables automatic exposure and freezes exposure time
+  and analogue gain at their current camera-reported values before probing,
+  restores the exact previous exposure state afterward, and always attempts a
+  bounded return to the starting encoder positions after success, failure, or abort.
   This return does not rewrite encoder zero or perform sky alignment.
 - Encoder feedback, tracking-error graphs and adjustable 1–20 Hz command loop;
   4 Hz remains the conservative default.

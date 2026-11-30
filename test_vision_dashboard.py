@@ -651,6 +651,61 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(set_exposure.call_args_list[1].args,
                          (True, .5, 12000, 2.0, 'integrate'))
 
+    def test_orientation_learning_can_leave_exposure_unchanged(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
+                                       width=320, height=240)
+        controller = MagicMock()
+        controller.status.return_value = {
+            'connection': 'live', 'local_reference_set': True,
+            'positions': {
+                'Azimuth': {'reference_degrees': 123.0, 'encoder': 1000},
+                'Elevation': {'reference_degrees': 25.0, 'encoder': 2000}}}
+        engine.hil_controller = controller
+        with patch.object(engine, '_lock_orientation_exposure') as exposure_lock, \
+                patch.object(engine, '_restore_orientation_exposure') as exposure_restore, \
+                patch.object(engine, '_stable_feature_sample',
+                             side_effect=RuntimeError('test stop')), \
+                patch.object(engine, '_return_to_probe_start_rate'):
+            engine._learn_orientation_worker(.05, 5, False)
+        exposure_lock.assert_not_called()
+        exposure_restore.assert_not_called()
+        self.assertFalse(engine.orientation_calibration['freeze_exposure'])
+        self.assertFalse(engine.orientation_calibration['exposure_locked'])
+        self.assertFalse(engine.orientation_calibration['exposure_restored'])
+
+    def test_target_lock_exposure_freezes_expires_and_rearms(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        previous = {
+            'automatic': True, 'gain_locked': False, 'exposure_value': 0,
+            'manual_exposure_us': 10000, 'manual_gain': 1,
+            'strategy': 'integrate'}
+        with patch.object(engine, '_lock_orientation_exposure',
+                          return_value=previous) as exposure_lock, \
+                patch.object(engine, '_restore_orientation_exposure') as restore:
+            engine._update_target_lock_exposure(True, now=100)
+            self.assertTrue(engine._target_lock_exposure_snapshot(105)['active'])
+            self.assertAlmostEqual(
+                engine._target_lock_exposure_snapshot(105)['remaining_seconds'], 25)
+            engine._update_target_lock_exposure(True, now=131)
+            self.assertFalse(engine._target_lock_exposure_snapshot(131)['active'])
+            self.assertTrue(engine._target_lock_exposure_snapshot(131)['expired'])
+            restore.assert_called_once_with(previous)
+            engine._update_target_lock_exposure(False, now=132)
+            engine._update_target_lock_exposure(True, now=133)
+        self.assertEqual(exposure_lock.call_count, 2)
+        self.assertTrue(engine._target_lock_exposure_snapshot(134)['active'])
+
+    def test_target_lock_exposure_can_be_disabled_and_blocks_manual_changes(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.target_lock_exposure_state = {'automatic': True}
+        with self.assertRaisesRegex(ValueError, 'frozen'):
+            engine.set_camera_exposure(False, 0, 10000, 1)
+        with patch.object(engine, '_restore_orientation_exposure') as restore:
+            engine.configure_target_lock_exposure(False, 45)
+        restore.assert_called_once_with({'automatic': True})
+        self.assertFalse(engine.target_lock_exposure_enabled)
+        self.assertEqual(engine.target_lock_exposure_timeout_seconds, 45)
+
     def test_aborted_orientation_learning_attempts_final_encoder_return(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
                                        width=320, height=240)
