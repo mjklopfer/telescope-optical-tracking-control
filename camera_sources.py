@@ -116,10 +116,16 @@ def enumerate_legacy_picamera(module=None):
         if 'detected=1' not in result.stdout:
             return []
         maximum = getattr(module.PiCamera, 'MAX_RESOLUTION', (2592, 1944))
-        if hasattr(maximum, 'width') and hasattr(maximum, 'height'):
-            max_width, max_height = int(maximum.width), int(maximum.height)
-        else:
-            max_width, max_height = int(maximum[0]), int(maximum[1])
+        try:
+            if hasattr(maximum, 'width') and hasattr(maximum, 'height'):
+                max_width, max_height = int(maximum.width), int(maximum.height)
+            else:
+                max_width, max_height = int(maximum[0]), int(maximum[1])
+        except (AttributeError, TypeError, ValueError):
+            # picamera 1.13 on Buster exposes MAX_RESOLUTION as an opaque
+            # descriptor until a PiCamera instance exists. Avoid opening the
+            # CSI device during inventory and use the compatible legacy ceiling.
+            max_width, max_height = 2592, 1944
         return [{
             'device': 'picamera:0',
             'name': 'Raspberry Pi CSI camera (legacy picamera/MMAL)',
