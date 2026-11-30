@@ -135,21 +135,25 @@
           <p style="color:var(--muted)">The generated target makes one slow 30-minute pan across the artificial field. Real encoder displacement moves it by <b>path − M × encoder delta</b>. Learn / validate freezes the path, probes both motors, and must recover this mapping without optical input.</p>
           <p id="transferFunctionStatus" class="warning">Waiting for live encoders.</p>
         </fieldset>
-        <label>Camera
-          <div class="row"><select id="cameraSelect"><option value="">Searching for cameras…</option></select><button id="refreshCameras">Refresh camera list</button><button id="recoverCamera">Recover camera</button></div>
-        </label>
-        <label>Selected camera role
-          <select id="cameraRole"><option value="tracking">Primary tracking camera</option><option value="acquisition">Preview / acquisition camera</option><option value="recording">Imaging / recording camera</option></select>
-        </label>
-        <p id="cameraRoleHelp" style="color:var(--muted)">Primary tracking permits telescope correction. Preview/acquisition and imaging/recording keep motor output unavailable.</p>
-        <p id="cameraInventoryStatus" style="color:var(--muted)">Camera discovery runs in the background; the dashboard remains usable.</p>
-        <p style="color:var(--muted)">Recover camera reopens capture without restarting this web dashboard. Recovery is confirmed only after three advancing frames. If recovery fails, background retries continue while the Bridge and this page remain online.</p>
-        <p id="cameraRecoveryStatus" class="warning">Camera recovery has not been requested.</p>
-        <label>Camera resolution and frame rate
-          <div class="row"><select id="cameraSetting"><option value="">Select a camera</option></select><button id="applyCamera">Use selected camera</button></div>
-        </label>
-        <p id="cameraSettingsSource" style="color:var(--muted)">Select a camera to view where its resolution, frame-rate and control choices come from.</p>
-        <p id="cameraCapabilitySummary" style="color:var(--muted)">Select a camera to compare its available exposure, gain and frame-control features.</p>
+        <fieldset>
+          <legend>Select the live camera</legend>
+          <label>Available camera
+            <select id="cameraSelect"><option value="">Searching for cameras…</option></select>
+          </label>
+          <label>Camera role
+            <select id="cameraRole"><option value="tracking">Primary tracking camera</option><option value="acquisition">Preview / acquisition camera</option><option value="recording">Imaging / recording camera</option></select>
+          </label>
+          <p id="cameraRoleHelp" style="color:var(--muted)">Primary tracking permits telescope correction. Preview/acquisition and imaging/recording keep motor output unavailable.</p>
+          <label>Resolution and requested frame rate
+            <select id="cameraSetting"><option value="">Select a camera</option></select>
+          </label>
+          <p id="cameraSettingsSource" style="color:var(--muted)">Select a camera to view where its resolution, frame-rate and control choices come from.</p>
+          <p id="cameraCapabilitySummary" style="color:var(--muted)">Select a camera to compare its available exposure, gain and frame-control features.</p>
+          <div class="row"><button id="refreshCameras">Refresh camera list</button><button id="applyCamera" class="active-on">Use selected camera as live camera</button><button id="recoverCamera">Recover active camera</button></div>
+          <p style="color:var(--muted)"><b>To change the live video:</b> select the camera, role, resolution and requested frame rate above, then click <b>Use selected camera as live camera</b>. Changing a dropdown alone does not switch the feed. Click <b>Recover active camera</b> only when the camera already providing the live feed has failed or stopped advancing; recovery does not apply a different dropdown selection.</p>
+          <p id="cameraInventoryStatus" style="color:var(--muted)">Camera discovery runs in the background; the dashboard remains usable.</p>
+          <p id="cameraRecoveryStatus" class="warning">Camera recovery has not been requested.</p>
+        </fieldset>
         <fieldset>
           <legend>Camera exposure and gain</legend>
           <label><span><input id="autoExposure" type="checkbox" checked> Automatic exposure and gain</span></label>
@@ -535,13 +539,15 @@
 
     function updateCameras(cameras,currentDevice,currentSetting,currentRole){
       const camera=document.getElementById('cameraSelect'),signature=cameras.map(c=>`${c.device}:${c.settings.length}:${c.available!==false}`).join('|');
+      if(camera.dataset.applied===currentDevice){delete camera.dataset.pending;delete camera.dataset.applied;}
       if(camera.dataset.signature!==signature){camera.innerHTML=cameras.length?'':'<option value="">No CSI, USB/V4L2, or ZWO ASI cameras found</option>';cameras.forEach(c=>{const o=document.createElement('option');o.value=c.device;o.disabled=c.available===false;o.textContent=`${c.name} — ${c.transport||'camera'}${c.available===false?' — unavailable':''}`;o.title=c.error||c.settings_source||'';camera.appendChild(o);});camera.dataset.signature=signature;}
       if(cameras.some(c=>c.device===currentDevice)&&!camera.dataset.pending)camera.value=currentDevice;
       const selected=cameras.find(c=>c.device===camera.value),setting=document.getElementById('cameraSetting'),settingSignature=selected?`${selected.device}:${selected.settings.map(s=>`${s.width}x${s.height}@${s.fps}`).join(',')}`:'';
+      if(setting.dataset.applied&&currentSetting){const applied=JSON.parse(setting.dataset.applied);if(applied.width===currentSetting.width&&applied.height===currentSetting.height&&Math.abs(applied.fps-currentSetting.fps)<.01){delete setting.dataset.pending;delete setting.dataset.applied;}}
       document.getElementById('cameraSettingsSource').textContent=selected?.settings_source||'The selected camera did not report how these choices were determined.';
       if(setting.dataset.signature!==settingSignature){setting.innerHTML=selected?'':'<option value="">Select a camera</option>';if(selected)selected.settings.forEach(s=>{const o=document.createElement('option');o.value=JSON.stringify(s);o.textContent=`${s.width} × ${s.height} @ ${s.fps.toFixed(2)} FPS${s.mode_kind?' — '+s.mode_kind:''}`;setting.appendChild(o);});setting.dataset.signature=settingSignature;}
       if(selected&&currentSetting&&!setting.dataset.pending){const match=[...setting.options].find(o=>{const s=JSON.parse(o.value);return s.width===currentSetting.width&&s.height===currentSetting.height&&Math.abs(s.fps-currentSetting.fps)<.01;});if(match)setting.value=match.value;}
-      const role=document.getElementById('cameraRole'),roles=selected?.roles||[{value:'tracking',label:'Primary tracking camera'},{value:'acquisition',label:'Preview / acquisition camera'},{value:'recording',label:'Imaging / recording camera'}],roleSignature=roles.map(r=>r.value).join('|');if(role.dataset.signature!==roleSignature){role.innerHTML='';roles.forEach(r=>{const o=document.createElement('option');o.value=r.value;o.textContent=r.label;role.appendChild(o);});role.dataset.signature=roleSignature;}if(!role.dataset.pending&&roles.some(r=>r.value===currentRole))role.value=currentRole;document.getElementById('cameraRoleHelp').textContent=role.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';
+      const role=document.getElementById('cameraRole'),roles=selected?.roles||[{value:'tracking',label:'Primary tracking camera'},{value:'acquisition',label:'Preview / acquisition camera'},{value:'recording',label:'Imaging / recording camera'}],roleSignature=roles.map(r=>r.value).join('|');if(role.dataset.applied===currentRole){delete role.dataset.pending;delete role.dataset.applied;}if(role.dataset.signature!==roleSignature){role.innerHTML='';roles.forEach(r=>{const o=document.createElement('option');o.value=r.value;o.textContent=r.label;role.appendChild(o);});role.dataset.signature=roleSignature;}if(!role.dataset.pending&&roles.some(r=>r.value===currentRole))role.value=currentRole;document.getElementById('cameraRoleHelp').textContent=role.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';
       [camera,setting,role,document.getElementById('refreshCameras'),document.getElementById('applyCamera'),document.getElementById('liveBoxSize'),document.getElementById('liveTracker')].forEach(e=>e.disabled=Boolean(state?.hardware_loop?.enabled));
       document.getElementById('aimMode').disabled=false;
     }
@@ -691,10 +697,10 @@
     document.getElementById('liveRecord').onclick=()=>send({action:'set_recording',enabled:!Boolean(state?.recording)});
     document.getElementById('refreshCameras').onclick=()=>send({action:'refresh_cameras'});
     document.getElementById('recoverCamera').onclick=()=>{document.getElementById('cameraRecoveryStatus').textContent='Recovery request sent; waiting for the camera worker.';document.getElementById('recoverCamera').disabled=true;send({action:'recover_camera'});};
-    document.getElementById('cameraSelect').onchange=e=>{e.target.dataset.pending='1';e.target.dataset.pending='';updateCameras(state?.cameras||[],e.target.value,null,document.getElementById('cameraRole').value);};
+    document.getElementById('cameraSelect').onchange=e=>{e.target.dataset.pending='1';updateCameras(state?.cameras||[],e.target.value,null,document.getElementById('cameraRole').value);};
     document.getElementById('cameraRole').onchange=e=>{e.target.dataset.pending='1';document.getElementById('cameraRoleHelp').textContent=e.target.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';};
     document.getElementById('cameraSetting').onchange=e=>e.target.dataset.pending='1';
-    document.getElementById('applyCamera').onclick=()=>{const c=document.getElementById('cameraSelect'),s=document.getElementById('cameraSetting'),r=document.getElementById('cameraRole');if(!c.value||!s.value)return;const setting=JSON.parse(s.value);send({action:'set_camera',device:c.value,role:r.value,...setting});delete c.dataset.pending;delete s.dataset.pending;delete r.dataset.pending;};
+    document.getElementById('applyCamera').onclick=()=>{const c=document.getElementById('cameraSelect'),s=document.getElementById('cameraSetting'),r=document.getElementById('cameraRole');if(!c.value||!s.value)return;const setting=JSON.parse(s.value);c.dataset.pending='1';s.dataset.pending='1';r.dataset.pending='1';c.dataset.applied=c.value;s.dataset.applied=s.value;r.dataset.applied=r.value;send({action:'set_camera',device:c.value,role:r.value,...setting});};
     ['autoExposure','exposureValue','manualExposure','manualGain','exposureStrategy'].forEach(id=>document.getElementById(id).onchange=e=>{e.target.dataset.pending='1';if(id==='autoExposure'){document.getElementById('manualExposure').disabled=e.target.checked;document.getElementById('manualGain').disabled=e.target.checked;document.getElementById('exposureStrategy').disabled=!e.target.checked;}});
     ['manualExposure','manualGain'].forEach(id=>document.getElementById(id).oninput=e=>{e.target.dataset.pending='1';delete e.target.dataset.applied;});
     document.getElementById('exposureValue').oninput=e=>{e.target.dataset.pending='1';document.getElementById('exposureValueSelected').textContent=Number(e.target.value).toFixed(2);};

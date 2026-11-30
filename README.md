@@ -189,6 +189,12 @@ TELESCOPE_CAMERA_DEVICE=picamera:0
 
 Existing ZWO or Picamera2 environment selections remain unchanged.
 
+At runtime, choose the camera, role, resolution and requested frame rate, then
+click **Use selected camera as live camera**. Dropdown changes are staged and do
+not replace the live feed until that button is clicked. **Recover active camera**
+only reopens the camera already supplying the feed; it never applies a staged
+selection.
+
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
 
