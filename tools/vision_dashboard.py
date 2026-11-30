@@ -3047,8 +3047,15 @@ class VisionDashboardEngine:
             self.feature_reacquire_confirmations + 1 if consistent else 1)
         if self.feature_reacquire_confirmations < 2:
             return None
-        tracker = create_feature_tracker(self.feature_algorithm,
-                                         self.feature_lock_size)
+        try:
+            tracker = create_feature_tracker(self.feature_algorithm,
+                                             self.feature_lock_size)
+        except (cv2.error, RuntimeError, TypeError, ValueError) as error:
+            self.feature_error = (
+                f'{self.feature_algorithm} reacquisition is unavailable; camera capture '
+                f'continues: {error}')
+            self.feature_reacquire_confirmations = 0
+            return None
         # OpenCV's Python bindings require native integer coordinates here.
         # Template matching returns floats (and can return NumPy scalar types),
         # which KCF rejects as an unparseable boundingBox.
@@ -3521,21 +3528,37 @@ class VisionDashboardEngine:
                     else:
                         feature_frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
                         if self.feature_roi_pending:
-                            self.feature_tracker = create_feature_tracker(
-                                self.feature_algorithm, self.feature_lock_size)
                             roi = tuple(int(round(float(value)))
                                         for value in self.feature_roi_pending)
                             self.feature_roi_pending = None
                             try:
-                                initialized = self.feature_tracker.init(feature_frame, roi)
-                            except (cv2.error, TypeError, ValueError) as error:
+                                candidate_tracker = create_feature_tracker(
+                                    self.feature_algorithm, self.feature_lock_size)
+                                initialized = candidate_tracker.init(feature_frame, roi)
+                            except (cv2.error, RuntimeError, TypeError, ValueError) as error:
                                 initialized = False
                                 self.feature_error = (
-                                    f'Feature tracker rejected the selected box: {error}')
+                                    f'{self.feature_algorithm} feature tracking is unavailable; '
+                                    'using thresholded-object tracking without interrupting '
+                                    f'the camera: {error}')
+                                self.feature_tracker = None
+                                self.feature_selected_id = None
+                                self.feature_reacquiring = False
+                                self.tracking_mode = 'threshold'
+                                objects = self.tracker.detect(gray)
+                                center_x = roi[0] + roi[2] / 2
+                                center_y = roi[1] + roi[3] / 2
+                                try:
+                                    self.tracker.select_at(center_x, center_y)
+                                except ValueError:
+                                    self.tracker.clear_selection()
+                            else:
+                                self.feature_tracker = candidate_tracker
                             if initialized is False:
                                 self.feature_tracker = None
-                                self.feature_reacquiring = True
-                                objects = []
+                                if self.tracking_mode == 'feature-roi':
+                                    self.feature_reacquiring = True
+                                    objects = []
                             else:
                                 self.feature_error = None
                                 self.feature_selected_id = 1
@@ -3546,7 +3569,13 @@ class VisionDashboardEngine:
                                     time.monotonic())
                                 objects = [self._feature_detection(roi)]
                         elif self.feature_tracker:
-                            found, bbox = self.feature_tracker.update(feature_frame)
+                            try:
+                                found, bbox = self.feature_tracker.update(feature_frame)
+                            except (cv2.error, RuntimeError, TypeError, ValueError) as error:
+                                found, bbox = False, None
+                                self.feature_error = (
+                                    f'{self.feature_algorithm} tracker stopped; attempting '
+                                    f'to reacquire without interrupting the camera: {error}')
                             if found and self.feature_lock_size and self.feature_initial_size:
                                 # Keep the feature-box dimensions separate from the
                                 # camera-frame dimensions. Reusing width/height here
@@ -3581,7 +3610,9 @@ class VisionDashboardEngine:
                             objects = [reacquired] if reacquired else []
                         else:
                             objects = []
-                        selected_id = self.feature_selected_id
+                        selected_id = (self.tracker.selected_id
+                                       if self.tracking_mode == 'threshold'
+                                       else self.feature_selected_id)
                     if self.ui_mode == 'hybrid':
                         hybrid = self._hybrid_target(gray, frame_index)
                         objects = [hybrid]

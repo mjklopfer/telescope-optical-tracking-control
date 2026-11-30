@@ -630,6 +630,28 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertFalse(engine.image_horizontal_reversed)
         self.assertTrue(engine.camera_reopen_requested)
 
+    def test_missing_feature_tracker_falls_back_without_stopping_camera(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
+                                       width=320, height=240, fps=15)
+        engine.set_feature_point(.5, .5, .12)
+        try:
+            with patch('tools.vision_dashboard.create_feature_tracker',
+                       side_effect=RuntimeError('KCF unavailable')):
+                engine.start()
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    snapshot = engine.snapshot()
+                    if snapshot.get('frame', -1) >= 2:
+                        break
+                    time.sleep(.02)
+            self.assertGreaterEqual(snapshot.get('frame', -1), 2)
+            self.assertNotEqual(snapshot.get('state'), 'CAMERA OFFLINE')
+            self.assertEqual(snapshot.get('tracking_mode'), 'threshold')
+            self.assertIn('without interrupting the camera',
+                          snapshot.get('tracking_error', ''))
+        finally:
+            engine.stop()
+
     def test_repeated_live_clicks_do_not_shrink_frame_dimensions(self):
         try:
             create_feature_tracker('CSRT', lock_size=True)

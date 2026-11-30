@@ -18,6 +18,9 @@ removed from it during this extraction.
 - Threshold-object Demo Mode and synthetic hardware-loop testing.
 - KCF feature tracking by default, with MOSSE and higher-CPU CSRT alternatives,
   correlation checks and jump-credibility checks.
+  If the installed OpenCV build provides none of these trackers, a click falls
+  back to the built-in thresholded-object tracker; tracker failure does not stop
+  camera capture or report the camera itself as offline.
 - Lost-target latch that freezes correction rather than hunting blindly.
 - Automatic reacquisition only after two consistent, unique matches to the
   original selected image patch.
