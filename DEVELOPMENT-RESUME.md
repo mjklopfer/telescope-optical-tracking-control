@@ -2,8 +2,8 @@
 
 ## Current handoff — 2026-11-29
 
-- The core ASI120MM Mini live-video problem is solved on the pi-top Raspberry
-  Pi 3B+ (`192.168.1.209` during verification). The full dashboard on port
+- The core ASI120MM Mini live-video problem is solved on Configuration B, a
+  Raspberry Pi 3B+ (`192.168.1.209` during verification). The full dashboard on port
   `8000` sustained advancing 640x480 frames at approximately 24-25 processed
   FPS through the direct ZWO SDK.
 - The same camera and replacement cable also sustained approximately 97 FPS at
@@ -18,15 +18,15 @@
 - The Camera Capture Lab on port `8010` remains an intentionally separate
   diagnostic. Keep it stopped during normal port-8000 operation because the
   ASI camera has exclusive process ownership.
-- Bridge/motor integration was not tested on the pi-top because no companion
+- Bridge/motor integration was not tested on Configuration B because no companion
   Bridge was listening on port `2000`. The dashboard correctly kept video live
   while reporting motor control unavailable.
 - Dashboard service installation and reboot-to-ready verification on the
-  pi-top, a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
+  Configuration B, a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
   concurrent multi-camera workers, and bounded optical tracking remain open.
   The authoritative queue is [TODO.md](TODO.md).
 
-The sections below preserve earlier telescope-Pi and optical-control evidence.
+The sections below preserve earlier Configuration A and optical-control evidence.
 Addresses are historical and must be rediscovered before reuse.
 
 ## Historical 2026-11-25 closeout update
@@ -227,7 +227,7 @@ presets remain available for later controlled evaluation.
 ## ASI120MM Mini capture investigation - November 29, 2026
 
 The new isolated Camera Capture Lab passed its synthetic producer, browser/API,
-and AVI paths at approximately 20 FPS. On the telescope Pi/Trixie host, the
+and AVI paths at approximately 20 FPS. On Configuration A, the
 ASI120MM Mini was discovered and its controls enumerated, but direct Python/C++
 SDK, Lin_guider-style buffer flushing, and INDI continuous-video tests did not
 sustain advancing frames. The Allsky native capture loop recovered real 640x480
@@ -244,18 +244,18 @@ hardware and test matrix is in
 the prepared DWC FIQ boot-parameter experiment was not applied.
 
 That investigation document records what is verified, failed, ruled out,
-suspected and still untested. The former telescope-Pi transport experiments
+suspected and still untested. The former Configuration A transport experiments
 remain optional compatibility research; they are not prerequisites for the
-working pi-top path.
+working Configuration B path.
 
-The second-host test subsequently passed on the pi-top Pi 3B+ Rev 1.3 with its
+The second setup subsequently passed on Configuration B, a Pi 3B+ Rev 1.3 with its
 older kernel 5.10 environment. The same ASI120MM Mini and replacement cable
 sustained approximately 97 FPS at 320x240, 54 FPS at 640x480, and 13.5 FPS at
 1280x960 with zero SDK timeouts or dropped frames. The immediate priority is no
-longer camera replacement: cross-test the pi-top SDK on the telescope Pi, then
+longer camera replacement: cross-test the Configuration B SDK on Configuration A, then
 separate board hardware from kernel/OS behavior with matched software.
 
-The full dashboard integration subsequently passed on that pi-top at port 8000:
+The full dashboard integration subsequently passed on Configuration B at port 8000:
 640x480 ZWO frames advanced continuously at approximately 24-25 processed FPS,
 and the MJPEG feed remained live. The apparent post-reboot `Camera removed`
 failure was a USB permission regression (`root:root 0664`), not a camera fault;

@@ -71,11 +71,11 @@ Two Raspberry Pi 3B+ environments have been tested:
 
 | Host | Environment | Verified result |
 | --- | --- | --- |
-| Telescope Pi | Raspberry Pi OS Trixie 32-bit, kernel 6.18, Python 3.13.5 | CSI/V4L2 dashboard and individual ZWO/INDI exposures work; ZWO continuous video remains host-incompatible. |
-| pi-top reference | Raspbian Buster 32-bit, kernel 5.10.103-v7+, Python 3.7.3 | Direct ZWO video, full dashboard and LAN MJPEG preview work. |
+| Configuration A | Raspberry Pi OS Trixie 32-bit, kernel 6.18, Python 3.13.5 | CSI/V4L2 dashboard and individual ZWO/INDI exposures work; ZWO continuous video remains host-incompatible. |
+| Configuration B | Raspbian Buster 32-bit, kernel 5.10.103-v7+, Python 3.7.3 | Direct ZWO video, full dashboard and LAN MJPEG preview work. |
 
 The project metadata targets Python 3.10 or newer for supported installations.
-The pi-top result is a verified legacy compatibility deployment using its
+The Configuration B result is a verified legacy compatibility deployment using its
 existing Python 3.7 virtual environment and pinned older web dependencies; it
 is evidence for this hardware path, not a general recommendation to install a
 new system on Buster/Python 3.7.
@@ -102,26 +102,26 @@ the repository's vendor-scoped udev rule. It requires administrator
 authentication for those system files. Native ASI cameras do not normally
 appear as `/dev/video*`; their absence from V4L2 is not a detection failure.
 
-Results are host-dependent. On the telescope Pi 3B+/Trixie/kernel 6.18 system,
+Results are host-dependent. On Configuration A, a Pi 3B+/Trixie/kernel 6.18 system,
 SDK discovery and controls work but direct continuous video times out and the
 native Allsky recovery path returns only about 0.25 FPS. The same physical
 ASI120MM Mini and replacement cable sustain approximately 97 FPS at 320x240,
-54 FPS at 640x480 and 13.5 FPS at 1280x960 on the older pi-top Pi 3B+/kernel
+54 FPS at 640x480 and 13.5 FPS at 1280x960 on Configuration B, an older Pi 3B+/kernel
 5.10 environment. Camera and cable are therefore verified; the remaining
 compatibility problem is board/kernel/OS/SDK dependent. Picamera2 and V4L2
 remain independent and unaffected.
 
 Use the standalone [Camera Capture Lab](docs/CAMERA-CAPTURE-LAB.md) to validate
 capture, measured frame rate and browser preview without telescope or tracking
-activity. On the pi-top it is a separate ad-hoc utility on port 8010 and must not
+activity. On Configuration B it is a separate ad-hoc utility on port 8010 and must not
 run concurrently with the full dashboard. The full port-8000 dashboard now uses
 the direct ASI SDK at 640x480 and approximately 24-25 processed FPS. Recording
 remains disabled on that host until the old OpenCV writer is replaced by FFmpeg.
 
 KStars 3.6.2/Ekos and the isolated INDI ASI driver returned normal exposure-mode
-FITS images on the telescope Pi: one 1-second preview and five consecutive
+FITS images on Configuration A: one 1-second preview and five consecutive
 0.1-second previews passed. INDI live video remained at zero FPS on that host.
-This is historical diagnostic evidence; the working pi-top dashboard uses the
+This is historical diagnostic evidence; the working Configuration B dashboard uses the
 direct SDK and does not require the INDI or Allsky fallback.
 
 See the
@@ -181,7 +181,7 @@ library path.
 The service starts after a graphical login on the tested desktop Pi. Starting it
 before any login requires the separate administrator action documented in
 [`docs/PI-VISION-STACK.md`](docs/PI-VISION-STACK.md). Pre-login startup remains
-an explicit release gate and has not yet been verified on the pi-top ZWO host.
+an explicit release gate and has not yet been verified on Configuration B.
 
 ## Testing
 
@@ -197,19 +197,19 @@ See [the complete Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) an
 
 ## Current verification status — 2026-11-29
 
-Current pi-top ZWO run:
+Configuration B ZWO run:
 
-- The ASI120MM Mini full-dashboard integration is live on the pi-top at
+- The ASI120MM Mini full-dashboard integration is live on Configuration B at
   640x480 and approximately 24-25 processed FPS. Fresh-frame and MJPEG endpoint
   checks passed.
 - The reboot-only `Camera removed` failure was traced to USB permissions and
   fixed with `deploy/99-zwo-asi.rules`.
 - The selected ZWO camera reports manual/automatic exposure and gain support;
   the dashboard publishes its actual ranges and disables unsupported controls.
-- Bridge/motor integration was not exercised in the pi-top ZWO run because no
+- Bridge/motor integration was not exercised during the Configuration B ZWO run because no
   Bridge was listening on port 2000.
 
-Earlier telescope-Pi control/CSI evidence, retained for context:
+Earlier Configuration A control/CSI evidence, retained for context:
 
 - The companion Bridge management API, both motor encoders and approximately
   3.998 Hz polling with zero observed overruns were verified after reboot.

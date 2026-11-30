@@ -7,13 +7,13 @@ experiments remain in the investigation log, not in this queue.
 
 ## Next release gates
 
-- [ ] Run a 30-minute ASI120MM Mini camera-only soak on the pi-top at 640x480.
+- [ ] Run a 30-minute ASI120MM Mini camera-only soak on Configuration B at 640x480.
   Record achieved processing FPS, SDK dropped frames, stale-frame events and
   recovery count.
 - [ ] Unplug/reconnect the ZWO camera during a supervised test and verify the
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
-- [ ] Install and verify the dashboard user service on the pi-top with the ZWO
+- [ ] Install and verify the dashboard user service on Configuration B with the ZWO
   environment profile. Confirm port 8000 and advancing frames within one minute
   of reboot without launching the port-8010 lab.
 - [ ] Start the companion Control Bridge on the same host or a reachable LAN
@@ -25,7 +25,7 @@ experiments remain in the investigation log, not in this queue.
 
 ## Camera and recording work
 
-- [ ] Replace the pi-top's incompatible OpenCV 3.2 AVI writer in Camera Capture
+- [ ] Replace Configuration B's incompatible OpenCV 3.2 AVI writer in Camera Capture
   Lab with a bounded FFmpeg recorder, then verify that the saved file decodes
   while preview and capture remain live.
 - [ ] Give each enabled camera role an independently supervised capture worker
@@ -33,9 +33,9 @@ experiments remain in the investigation log, not in this queue.
   A failure in one backend must not stop the others.
 - [ ] Preserve the current direct SDK path as the normal ZWO backend. Keep
   Allsky opt-in and diagnostic only.
-- [ ] Retest the telescope Pi/Trixie host only if that host must use the ZWO
+- [ ] Retest Configuration A only if that setup must use the ZWO
   camera. Its continuous-video failure remains host-specific and does not
-  invalidate the working pi-top path.
+  invalidate the working Configuration B path.
 
 ## Control architecture and tracking work
 
@@ -53,7 +53,7 @@ experiments remain in the investigation log, not in this queue.
 ## Completed in the current checkpoint
 
 - [x] Verified the ASI120MM Mini and cable at approximately 97 FPS at 320x240,
-  54 FPS at 640x480 and 13.5 FPS at 1280x960 in the isolated pi-top benchmark.
+  54 FPS at 640x480 and 13.5 FPS at 1280x960 in the isolated Configuration B benchmark.
 - [x] Integrated the direct ZWO SDK backend into the full port-8000 dashboard.
   The verified 640x480 run processed approximately 24-25 FPS.
 - [x] Fixed reboot-time ZWO access with `deploy/99-zwo-asi.rules`; the underlying

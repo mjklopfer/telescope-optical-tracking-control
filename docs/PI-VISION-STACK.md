@@ -176,15 +176,15 @@ sensor-bounded presets.
 - KStars/INDI individual exposures return FITS frames, including five
   consecutive 0.1-second requests.
 - Standard Python/C++ SDK and INDI continuous-video paths do not sustain an
-  advancing stream on the telescope Pi 3B+/Trixie 32-bit USB path. Small ROI,
+  advancing stream on Configuration A's Pi 3B+/Trixie 32-bit USB path. Small ROI,
   RAW8, manual bandwidth and high-speed ON/OFF did not resolve it; kernel logs
   show repeated `dwc_otg` USB resets.
 - The same camera and replacement cable pass direct SDK streaming on the older
-  pi-top Pi 3B+/kernel 5.10 environment: approximately 97 FPS at 320x240,
+  Configuration B Pi 3B+/kernel 5.10 environment: approximately 97 FPS at 320x240,
   54 FPS at 640x480 and 13.5 FPS at 1280x960, with zero timeouts or SDK drops.
   This rules out the camera and cable as the primary cause and makes the
-  telescope-Pi board/kernel/SDK combination the compatibility target.
-- The full dashboard on the pi-top now passes live integration on port 8000 at
+  Configuration A board/kernel/SDK combination the compatibility target.
+- The full dashboard on Configuration B now passes live integration on port 8000 at
   640x480 and approximately 24-25 processed FPS with a 30 FPS requested cap.
   A persistent vendor-scoped udev rule fixes the reboot-time USB permission;
   the separate port-8010 Camera Capture Lab remains stopped during normal use.
@@ -193,8 +193,8 @@ sensor-bounded presets.
 - The authoritative test matrix, suspected causes, remaining experiments,
   production architecture and release gates are in
   [ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md](ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md).
-- The slow alternating-frame behavior applies only to the telescope-Pi Allsky
-  diagnostic. It does not describe the pi-top direct-SDK dashboard, which
+- The slow alternating-frame behavior applies only to the Configuration A Allsky
+  diagnostic. It does not describe the Configuration B direct-SDK dashboard, which
   sustains advancing video. Closed-loop motor tracking remains separately
   unverified.
 - The UI reports `Camera live` only after it has received a fresh frame; old

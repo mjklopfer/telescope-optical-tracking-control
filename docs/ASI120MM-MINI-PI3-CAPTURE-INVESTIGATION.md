@@ -14,14 +14,14 @@ continuous video. A driver seeing the camera is not a video-pass result.
 | Individual INDI/KStars CCD exposures | **Verified working** |
 | Synthetic capture, preview and recording pipeline | **Verified working** |
 | Allsky compatibility/recovery capture | **Works slowly; diagnostic only** |
-| Normal ZWO SDK continuous video | **Host-dependent: passes on pi-top; fails on telescope Pi** |
-| INDI/KStars live video | **Failed on the telescope Pi; not yet retested on pi-top** |
-| ZWO source suitable for optical tracking | **Live dashboard integration passes on pi-top; closed-loop motor tracking remains** |
+| Normal ZWO SDK continuous video | **Host-dependent: passes on Configuration B; fails on Configuration A** |
+| INDI/KStars live video | **Failed on Configuration A; not yet retested on Configuration B** |
+| ZWO source suitable for optical tracking | **Live dashboard integration passes on Configuration B; closed-loop motor tracking remains** |
 | CSI/Picamera2 and generic USB/UVC camera support | **Must remain independent and usable** |
 
 The camera and cable are no longer the core blocker. The same ASI120MM Mini and
-replacement cable sustain high-rate continuous video on the older pi-top Pi
-3B+ environment, while the telescope Pi repeatedly times out and resets the USB
+replacement cable sustain high-rate continuous video on the older Configuration B Pi
+3B+ environment, while Configuration A repeatedly times out and resets the USB
 device. The unresolved blocker is therefore host-dependent: Pi board, kernel/OS
 USB behavior, SDK version, or an interaction among them.
 
@@ -29,9 +29,9 @@ USB behavior, SDK version, or an interaction among them.
 
 Two separate Raspberry Pi 3B+ hosts produced different continuous-video
 results. Host-specific failures below must not be generalized to the passing
-pi-top configuration.
+Configuration B configuration.
 
-| Item | Telescope Pi | pi-top reference |
+| Item | Configuration A | Configuration B |
 | --- | --- | --- |
 | Model | Raspberry Pi 3 Model B Plus Rev 1.4 | Raspberry Pi 3 Model B Plus Rev 1.3 |
 | OS | Raspbian GNU/Linux 13 (Trixie) | Raspbian GNU/Linux 10 (Buster) |
@@ -86,10 +86,10 @@ fresh camera frames exist before the rest of the stack is involved.
 | Conservative Pi 3 streaming settings | **FAIL** | RAW8, 320x240, 10 ms, bandwidth 40, high-speed OFF: no sustained stream, average FPS remained zero, and the kernel logged another `reset high-speed USB device ... using dwc_otg` |
 | Reboot plus different Pi USB connection point | **FAIL / no improvement** | Reboot was independently confirmed at 11 minutes uptime. The camera enumerated cleanly as `03c3:120c` at 480 Mbit/s on path `1-1.2`, with no resets before capture. Repeating RAW8 320x240, 10 ms, bandwidth 40, high-speed OFF produced zero frames, 14 SDK timeouts in 10.509 seconds, and six new `dwc_otg` USB resets. |
 | Replacement USB data cable after reboot | **FAIL / identical result** | The Pi reboot was independently confirmed and the camera enumerated cleanly at 480 Mbit/s on path `1-1.1.3`, with no resets before capture. The same RAW8 320x240, 10 ms, bandwidth 40, high-speed OFF test again produced zero frames, 14 SDK timeouts in 10.509 seconds, and six new `dwc_otg` USB resets. |
-| Same camera/cable on pi-top Pi 3B+ Rev 1.3, kernel 5.10.103-v7+ | **PASS** | Direct SDK continuous video sustained 96.976 FPS at 320x240 (970 frames), 54.348 FPS at 640x480 (544 frames), and 13.526 FPS at 1280x960 (136 frames), each for about 10 seconds with 10 ms exposure, bandwidth 40 and high-speed OFF. All three runs reported zero timeouts and zero SDK-dropped frames. |
-| pi-top physical image and exposure control | **PASS** | Fresh 640x480 RAW8 frames were saved. At 64 us/gain 0 the frame ranged 9-25; at 512 us/gain 0 it ranged 102-235 with mean 164.36 and visible grayscale variation. This verifies real pixels and writable exposure control. |
-| pi-top browser MJPEG preview | **PASS** | The existing Camera Capture Lab was deployed with a Python-3.7-compatible environment and served advancing 640x480 video over LAN at about 56 FPS, with frame age around 7-16 ms, zero timeouts and zero capture errors. |
-| pi-top OpenCV 3.2 MJPEG AVI writer | **FAIL; disabled** | Starting recording terminated the service and left an incomplete 6.6 MB AVI without an index. The camera remained healthy. A tested `--disable-recording` mode now disables both recording buttons on this host; recording requires a separate FFmpeg or compatible encoder path. |
+| Same camera/cable on Configuration B (Pi 3B+ Rev 1.3, kernel 5.10.103-v7+) | **PASS** | Direct SDK continuous video sustained 96.976 FPS at 320x240 (970 frames), 54.348 FPS at 640x480 (544 frames), and 13.526 FPS at 1280x960 (136 frames), each for about 10 seconds with 10 ms exposure, bandwidth 40 and high-speed OFF. All three runs reported zero timeouts and zero SDK-dropped frames. |
+| Configuration B physical image and exposure control | **PASS** | Fresh 640x480 RAW8 frames were saved. At 64 us/gain 0 the frame ranged 9-25; at 512 us/gain 0 it ranged 102-235 with mean 164.36 and visible grayscale variation. This verifies real pixels and writable exposure control. |
+| Configuration B browser MJPEG preview | **PASS** | The existing Camera Capture Lab was deployed with a Python-3.7-compatible environment and served advancing 640x480 video over LAN at about 56 FPS, with frame age around 7-16 ms, zero timeouts and zero capture errors. |
+| Configuration B OpenCV 3.2 MJPEG AVI writer | **FAIL; disabled** | Starting recording terminated the service and left an incomplete 6.6 MB AVI without an index. The camera remained healthy. A tested `--disable-recording` mode now disables both recording buttons on this host; recording requires a separate FFmpeg or compatible encoder path. |
 
 ## What the evidence currently establishes
 
@@ -120,9 +120,9 @@ edge case is impossible.
 | Full-resolution payload alone | **Ruled out** | 640x480 and 320x240 streaming tests also fail |
 | One specific Pi external USB receptacle | **Ruled out as the sole cause** | Moving the camera to a different connection point and rebooting reproduced zero frames, SDK timeouts and USB resets |
 | Original OEM USB cable | **Ruled out as the primary cause** | A replacement data cable reproduced the same frame count, timeout count, elapsed time and six-reset pattern after a clean reboot |
-| ASI120MM Mini camera hardware as the primary cause | **Ruled out** | The same physical camera sustains 13.5-97 FPS at three resolutions on the pi-top |
-| Replacement cable as defective | **Ruled out** | The same replacement cable used in the failing telescope-Pi test passes high-rate streaming on the pi-top |
-| Other USB peripherals inherently preventing capture | **Ruled out as a general explanation** | The pi-top has additional USB HID, audio and Bluetooth devices yet still sustains the ASI stream on its separate 480-Mbit/s branch |
+| ASI120MM Mini camera hardware as the primary cause | **Ruled out** | The same physical camera sustains 13.5-97 FPS at three resolutions on Configuration B |
+| Replacement cable as defective | **Ruled out** | The same replacement cable used in the failing Configuration A test passes high-rate streaming on Configuration B |
+| Other USB peripherals inherently preventing capture | **Ruled out as a general explanation** | The Configuration B has additional USB HID, audio and Bluetooth devices yet still sustains the ASI stream on its separate 480-Mbit/s branch |
 | RAW16 bandwidth alone | **Ruled out** | RAW8 continuous-video tests fail too |
 | Automatic bandwidth alone | **Ruled out** | Manual bandwidth values from 40 through 95 were tested; the exact minimum-40 configuration failed |
 | High-speed mode alone | **Ruled out** | Both ON and OFF were tested; bandwidth 40 plus high-speed OFF still reset/stalled |
@@ -141,11 +141,11 @@ not marked ruled out.
 
 | Hypothesis | Confidence | Evidence still needed |
 | --- | --- | --- |
-| Newer telescope-Pi kernel/OS USB behavior | **Leading hypothesis** | Kernel 6.18/Trixie fails while kernel 5.10/Buster-era pi-top succeeds with the same camera and cable |
+| Newer Configuration A kernel/OS USB behavior | **Leading hypothesis** | Kernel 6.18/Trixie fails while kernel 5.10/Buster Configuration B succeeds with the same camera and cable |
 | ZWO SDK implementation/version incompatibility | **Leading co-hypothesis** | The two hosts use different SDK environments; an isolated cross-version test is needed before attributing the result to the kernel |
 | Individual Raspberry Pi board/USB hardware difference | **Still possible** | The hosts are both Pi 3B+ but are different revisions/boards; cross-boot or matched software is required to isolate hardware |
 | Pi 3B+ `dwc_otg`/internal-hub interaction with the ASI bulk stream | **Confirmed environment-sensitive behavior** | Both use `dwc_otg`; the newer host fails while the older host streams after an initial reset |
-| Cable/signal-integrity or camera hardware defect | **Substantially ruled out** | The same camera and replacement cable sustain high-rate streaming on the pi-top |
+| Cable/signal-integrity or camera hardware defect | **Substantially ruled out** | The same camera and replacement cable sustain high-rate streaming on Configuration B |
 | Camera firmware defect specific to this unit | **Possible but unproven** | Must be evaluated without applying incompatible original-ASI120 firmware |
 | Application-side scheduling or CPU load | **Secondary, not the present first-frame blocker** | Real-time capture/deques help once frames flow; they do not explain repeated USB resets before sustained delivery |
 
@@ -215,20 +215,20 @@ exact ASI120MM Mini, Pi 3B+, kernel, and SDK combination.
 
 ## Remaining work
 
-The direct SDK transport issue is solved for the pi-top reference host. Current
+The direct SDK transport issue is solved for Configuration B. Current
 release work is tracked in [`TODO.md`](../TODO.md): sustained capture and
 disconnect-recovery tests, service/autostart verification, FFmpeg recording,
 independent workers for simultaneous camera roles, and live Bridge/motor
 tracking.
 
-The following are optional **telescope-Pi compatibility research**, not generic
-steps for the working pi-top path:
+The following are optional **Configuration A compatibility research**, not generic
+steps for the working Configuration B path:
 
-1. Cross-test the known-working ARMv7 SDK against the telescope Pi without
+1. Cross-test the known-working ARMv7 SDK against Configuration A without
    replacing its system library.
 2. Compare matched OS/kernel/SDK versions across both Pi 3B+ boards.
 3. Evaluate `usbfs_memory_mb`, `zwo_fixer`, DWC FIQ and alternate SDK releases
-   only as isolated, reversible matrix rows if the telescope Pi must host ZWO.
+   only as isolated, reversible matrix rows if Configuration A must host ZWO.
 4. Retain INDI exposure mode and Allsky only as diagnostics. Neither is required
    by the passing direct-SDK dashboard.
 
@@ -284,10 +284,10 @@ Architecture rules:
 
 ### Phase 1 - establish a dependable frame producer
 
-- **Complete on the pi-top reference host.** Direct SDK capture passed at three
+- **Complete on Configuration B.** Direct SDK capture passed at three
   ROIs, and both Camera Capture Lab and the full dashboard delivered fresh
   browser-visible frames.
-- The telescope-Pi compatibility branch remains optional host research.
+- The Configuration A compatibility branch remains optional host research.
 
 ### Phase 2 - productionize the ZWO worker
 
@@ -301,9 +301,9 @@ Architecture rules:
 
 ### Phase 3 - integrate live preview and recording
 
-- **Live preview integration is complete on pi-top.** The full dashboard reports
+- **Live preview integration is complete on Configuration B.** The full dashboard reports
   camera identity, actual exposure/gain, hardware limits, frame rate and state.
-- Replace the incompatible pi-top OpenCV 3.2 AVI writer with a bounded FFmpeg
+- Replace the incompatible Configuration B OpenCV 3.2 AVI writer with a bounded FFmpeg
   recording process, then verify saved output without reducing producer FPS.
 - Add camera selection and independent role assignment for simultaneous cameras.
 
@@ -344,13 +344,13 @@ The ZWO backend becomes eligible for Primary tracking only when all gates pass:
 7. A full reboot-to-ready test passes and exposes actionable status/recovery
    controls in the web interface.
 
-The ZWO live-camera core is running on pi-top. The unchecked gates concern
+The ZWO live-camera core is running on Configuration B. The unchecked gates concern
 recovery, recording, simultaneous cameras and closed-loop telescope tracking;
 KStars exposures and Allsky recovery remain historical diagnostics.
 
 ## End state after the November 29 integration
 
-- The full Telescope Visual Tracking Dashboard is running on the pi-top at
+- The full Telescope Visual Tracking Dashboard is running on Configuration B at
   port 8000 with the ASI120MM Mini as `zwoasi:0`.
 - A five-second verification interval advanced 134 processed frames; the
   dashboard reported about 24-25 FPS at 640x480 with a 30 FPS requested cap.
@@ -369,12 +369,12 @@ KStars exposures and Allsky recovery remain historical diagnostics.
 - The standalone Camera Capture Lab remains a separate port-8010 diagnostic;
   it must not run concurrently with the full dashboard because one process owns
   the camera.
-- Bridge/motor integration was not tested on this pi-top run: no Control Bridge
+- Bridge/motor integration was not tested on this Configuration B run: no Control Bridge
   service was listening on port 2000, and the dashboard correctly reported the
   motor link unavailable while video continued.
 
 ## Release gate
 
-The ASI120MM Mini live-preview backend is operational on the pi-top. Sustained
+The ASI120MM Mini live-preview backend is operational on Configuration B. Sustained
 30-minute capture, concurrent recording, injected disconnect recovery,
 reboot-to-autostart, and live Bridge/motor tracking remain release gates.
