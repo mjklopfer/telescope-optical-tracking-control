@@ -81,6 +81,9 @@ experiments remain in the investigation log, not in this queue.
   when Picamera2 is unavailable. Preserve ZWO/V4L2 in parallel and expose only
   the shutter, automatic gain and frame-duration behaviors the legacy API can
   actually provide.
+- [x] Live-test the Buster OV5647 backend in the complete dashboard: 640x480
+  frames, ZWO-to-CSI-to-ZWO switching, frame-budget exposure and long integration
+  all passed without restarting the service.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.

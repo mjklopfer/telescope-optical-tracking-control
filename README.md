@@ -179,6 +179,15 @@ reported but direct manual gain is correctly shown as unavailable.
 Enable the Buster camera interface with `sudo raspi-config nonint do_camera 0`
 and reboot. A working legacy camera should then report `supported=1 detected=1`
 from `vcgencmd get_camera` before it is selected in the dashboard.
+The managed launcher now defaults to automatic camera discovery. To make the
+legacy camera the explicit boot selection, set:
+
+```text
+TELESCOPE_CAMERA_SOURCE=picamera
+TELESCOPE_CAMERA_DEVICE=picamera:0
+```
+
+Existing ZWO or Picamera2 environment selections remain unchanged.
 
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
@@ -263,6 +272,11 @@ Configuration B full-stack run:
   rise above 100,000 µs. Actual processing remained approximately 14-16 FPS,
   proving the exposure cap works while also demonstrating that it cannot remove
   separate USB/processing limits.
+- The Buster legacy OV5647 backend passed live dashboard capture at 640x480,
+  switch-over to ZWO and back without restarting, and both exposure strategies.
+  Frame-budget mode held exposure at approximately 33.2 ms for a 30 FPS request;
+  integration mode restored approximately 63 ms exposure. Both cameras remained
+  independently listed and selectable.
 
 Earlier Configuration A control/CSI evidence, retained for context:
 

@@ -4022,7 +4022,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('live-run', 'display-only', 'synthetic-hardware-loop'),
                         default='live-run')
-    parser.add_argument('--source', choices=('synthetic', 'v4l2', 'picamera2',
+    parser.add_argument('--source', choices=('auto', 'synthetic', 'v4l2', 'picamera2',
                                              'picamera', 'zwoasi', 'file'),
                         default='synthetic')
     parser.add_argument('--device', default='auto')

@@ -42,8 +42,10 @@
 - Configuration B is a Buster/MMAL system, so a separate optional `picamera:0`
   backend now supports its OV5647 CSI camera without replacing ZWO, V4L2 or the
   Picamera2 backend used on current operating systems. Firmware detection and a
-  standalone 640x480 `raspistill` capture passed after enabling camera support;
-  full dashboard capture is the next live deployment check.
+  standalone 640x480 `raspistill` capture and full dashboard capture passed after
+  enabling camera support. Switching ZWO to legacy CSI, back to ZWO and back to
+  CSI worked without a service restart. Frame-budget mode held approximately
+  33.2 ms exposure at a 30 FPS request; integration restored approximately 63 ms.
   The authoritative queue is [TODO.md](TODO.md).
 
 The sections below preserve earlier Configuration A and optical-control evidence.
