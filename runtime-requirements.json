@@ -28,7 +28,7 @@
     "zwo_camera": {
       "required_for": "ZWO ASI camera capture",
       "python_modules": ["zwoasi"],
-      "native_libraries": ["libASICamera2.so"],
+      "native_libraries": ["libASICamera2.so", "vendor libASICamera2.bin selected by ZWO_ASI_LIB"],
       "system_files": ["/etc/udev/rules.d/99-zwo-asi.rules"],
       "installer": "tools/install_zwo_asi_support.sh"
     },

@@ -53,6 +53,8 @@ def tracker_symbols(cv2_module):
 
 def native_zwo_library():
     candidates = [
+        os.environ.get('ZWO_ASI_LIB'),
+        os.environ.get('ASI_CAMERA2_LIB'),
         ctypes.util.find_library('ASICamera2'),
         '/usr/local/lib/libASICamera2.so',
         '/usr/lib/libASICamera2.so',
@@ -60,7 +62,7 @@ def native_zwo_library():
         '/usr/lib/aarch64-linux-gnu/libASICamera2.so',
     ]
     found = next((item for item in candidates
-                  if item and (not item.startswith('/') or os.path.exists(item))), None)
+                  if item and (not os.path.isabs(item) or os.path.isfile(item))), None)
     return {'available': found is not None, 'path_or_name': found}
 
 

@@ -32,8 +32,9 @@ It keeps frames live and falls back to thresholded-object tracking.
 
 ## Camera-specific requirements
 
-- **ZWO ASI:** `zwoasi`, `libASICamera2.so`, the repository udev rule, and USB
-  access. Use `tools/install_zwo_asi_support.sh`.
+- **ZWO ASI:** `zwoasi`, the native `libASICamera2` SDK (`.so` or vendor `.bin`),
+  the repository udev rule, and USB access. `ZWO_ASI_LIB` may name the exact
+  SDK file used by the service. Use `tools/install_zwo_asi_support.sh`.
 - **Modern Raspberry Pi CSI:** Picamera2 and libcamera packages.
 - **Buster CSI compatibility:** legacy `picamera` and enabled MMAL camera
   support. This is compatibility-only, not the supported new-install profile.

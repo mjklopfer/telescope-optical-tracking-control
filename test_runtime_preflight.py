@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 from tools import runtime_preflight
@@ -38,6 +40,16 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertTrue(report['capabilities']['dashboard_core_ready'])
         self.assertTrue(report['capabilities']['threshold_fallback_ready'])
         self.assertFalse(report['capabilities']['full_feature_tracker_ready'])
+
+    def test_zwo_native_library_honors_service_environment_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / 'libASICamera2.bin'
+            library.write_bytes(b'test')
+            with patch.dict(runtime_preflight.os.environ,
+                            {'ZWO_ASI_LIB': str(library)}, clear=False):
+                result = runtime_preflight.native_zwo_library()
+        self.assertTrue(result['available'])
+        self.assertEqual(result['path_or_name'], str(library))
 
 
 if __name__ == '__main__':
