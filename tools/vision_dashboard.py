@@ -528,6 +528,8 @@ class VisionDashboardEngine:
         self.camera_control_ranges = {}
         self.camera_capabilities = {}
         self.camera_auto_exposure = True
+        self.camera_exposure_strategy = 'integrate'
+        self.camera_exposure_limit_us = None
         self.camera_gain_locked = False
         self.camera_software_ae_last = 0.0
         self.camera_exposure_value = 0.0
@@ -1096,7 +1098,10 @@ class VisionDashboardEngine:
             self.camera_capabilities = capture.capabilities()
             capture.start(self.camera_auto_exposure,
                           self.camera_manual_exposure_us,
-                          self.camera_manual_gain)
+                          self.camera_manual_gain,
+                          self.camera_exposure_strategy)
+            self.camera_exposure_limit_us = (
+                capture.set_auto_exposure_strategy(self.camera_exposure_strategy))
             return capture
         self.camera_control_ranges = {}
         self.camera_capabilities = {
@@ -2457,11 +2462,16 @@ class VisionDashboardEngine:
         self._load_orientation_profile()
 
     def set_camera_exposure(self, automatic, exposure_value=0,
-                            exposure_time_us=10000, analogue_gain=1.0):
+                            exposure_time_us=10000, analogue_gain=1.0,
+                            strategy=None):
         automatic = bool(automatic)
         exposure_value = float(exposure_value)
         exposure_time_us = int(exposure_time_us)
         analogue_gain = float(analogue_gain)
+        if strategy is not None:
+            if strategy not in ('integrate', 'frame-rate'):
+                raise ValueError('Exposure strategy must be integrate or frame-rate')
+            self.camera_exposure_strategy = strategy
         def limits(name, fallback):
             detected = self.camera_control_ranges.get(name, {})
             return (float(detected.get('minimum', fallback[0])),
@@ -2487,6 +2497,8 @@ class VisionDashboardEngine:
             return
         if self.source == 'zwoasi':
             self.capture.set_exposure(automatic, exposure_time_us, analogue_gain)
+            self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
+                self.camera_exposure_strategy)
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else
@@ -3496,6 +3508,8 @@ class VisionDashboardEngine:
                     'camera_auto': {
                         'available': self.source in ('picamera2', 'zwoasi'),
                         'enabled': self.camera_auto_exposure,
+                        'strategy': self.camera_exposure_strategy,
+                        'frame_exposure_limit_us': self.camera_exposure_limit_us,
                         'gain_locked': self.camera_gain_locked,
                         'agc_locked': (not self.camera_auto_exposure and
                                        not self.camera_gain_locked),
@@ -3576,6 +3590,8 @@ class VisionDashboardEngine:
                     'available': self.source in ('picamera2', 'zwoasi') or
                                  str(self.device).startswith(('picamera2:', 'zwoasi:')),
                     'enabled': self.camera_auto_exposure,
+                    'strategy': self.camera_exposure_strategy,
+                    'frame_exposure_limit_us': self.camera_exposure_limit_us,
                     'gain_locked': self.camera_gain_locked,
                     'agc_locked': (not self.camera_auto_exposure and
                                    not self.camera_gain_locked),
@@ -3744,7 +3760,8 @@ class VisionDashboardEngine:
                 self.set_camera_exposure(
                     message.get('automatic', True), message.get('exposure_value', 0),
                     message.get('exposure_time_us', 10000),
-                    message.get('analogue_gain', 1))
+                    message.get('analogue_gain', 1),
+                    message.get('strategy'))
             elif action == 'set_camera_agc_lock':
                 self.set_camera_agc_lock(message.get('locked', True))
             elif action == 'set_camera_gain_lock':

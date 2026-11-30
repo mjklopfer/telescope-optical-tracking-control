@@ -68,6 +68,9 @@ experiments remain in the investigation log, not in this queue.
 - [x] Read exposure/gain limits and automatic-control support from the selected
   ZWO hardware. Label FPS choices as tested requested caps rather than
   hardware-advertised modes.
+- [x] Add selectable automatic-exposure behavior for supported ZWO cameras:
+  long low-light integration or an exposure ceiling tied to the requested frame
+  interval, with automatic gain compensation and an underexposure warning.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.

@@ -46,6 +46,8 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("['manualexposure','manualgain'].foreach", dashboard)
         self.assertIn('manual exposure to apply', dashboard)
         self.assertIn('editable settings, not readouts', dashboard)
+        self.assertIn('low-light integration', dashboard)
+        self.assertIn('maintain requested frame rate', dashboard)
         self.assertIn('mirror left / right', dashboard)
         self.assertIn('flip top / bottom', dashboard)
         self.assertIn('maximum tracking slew rate', dashboard)
@@ -345,6 +347,10 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(engine.camera_manual_gain, 16)
         with self.assertRaisesRegex(ValueError, 'gain 1–16'):
             engine.set_camera_exposure(False, 0, 10000, 16.1)
+        engine.set_camera_exposure(True, 0, 10000, 1, 'frame-rate')
+        self.assertEqual(engine.camera_exposure_strategy, 'frame-rate')
+        with self.assertRaisesRegex(ValueError, 'integrate or frame-rate'):
+            engine.set_camera_exposure(True, 0, 10000, 1, 'invalid')
 
     def test_bridge_service_restart_reconnects_motor_link(self):
         engine = VisionDashboardEngine(

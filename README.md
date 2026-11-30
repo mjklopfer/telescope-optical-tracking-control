@@ -147,6 +147,12 @@ For ZWO cameras, the interface reads exposure/gain limits and auto-control
 support from the selected hardware. Resolution choices use the SDK sensor
 dimensions; FPS choices are labeled tested application presets/requested caps
 because ASICamera2 does not provide a definitive supported-FPS table.
+When the camera advertises an automatic-exposure ceiling, the dashboard offers
+two explicit strategies. **Low-light integration** (the default) permits an
+exposure longer than one requested frame interval, so actual FPS can fall while
+the sensor gathers more light. **Maintain requested frame rate** caps automatic
+exposure to approximately `1 / requested FPS`, permits automatic gain to
+compensate, and clearly warns that the result can remain underexposed.
 
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.

@@ -24,6 +24,12 @@ class FakeCamera:
                          'IsWritable': True, 'IsAutoSupported': True},
             'BandWidth': {'MinValue': 40, 'MaxValue': 100,
                           'DefaultValue': 80, 'ControlType': 6},
+            'AutoExpMaxExpMS': {'MinValue': 1, 'MaxValue': 2000000,
+                                'DefaultValue': 100, 'ControlType': 7,
+                                'IsWritable': True},
+            'AutoExpMaxGain': {'MinValue': 0, 'MaxValue': 100,
+                               'DefaultValue': 50, 'ControlType': 8,
+                               'IsWritable': True},
         }
 
     def set_roi(self, **values):
@@ -108,6 +114,22 @@ class CameraSourceTests(unittest.TestCase):
         capture.release()
         self.assertIsNone(capture.camera)
         self.assertTrue(camera.closed)
+
+    def test_zwo_auto_exposure_strategy_caps_or_restores_integration(self):
+        capture = ZwoCapture('zwoasi:0', 640, 480, 30,
+                             library='fake-sdk.so', module=FakeAsi())
+        self.assertTrue(
+            capture.capabilities()['automatic_exposure_frame_limit'])
+        limit = capture.set_auto_exposure_strategy('frame-rate')
+        self.assertEqual(limit, 33000)
+        self.assertEqual(capture.camera.values[7], 33)
+        self.assertEqual(capture.camera.values[8], 100)
+        self.assertEqual(capture.set_auto_exposure_strategy('integrate'),
+                         2000000000)
+        self.assertEqual(capture.camera.values[7], 2000000)
+        with self.assertRaisesRegex(ValueError, 'integrate or frame-rate'):
+            capture.set_auto_exposure_strategy('invalid')
+        capture.release()
 
     def test_native_helper_is_not_selected_for_injected_test_module(self):
         capture = ZwoCapture('zwoasi:0', 640, 480, 30,

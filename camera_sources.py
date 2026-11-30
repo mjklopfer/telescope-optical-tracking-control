@@ -232,6 +232,7 @@ class ZwoCapture:
         """Return controls the selected ASI camera says it can change."""
         exposure = self.controls.get('Exposure', {})
         gain = self.controls.get('Gain', {})
+        auto_exposure_limit = self.controls.get('AutoExpMaxExpMS', {})
         writable = lambda value: bool(value) and value.get('IsWritable', True)
         automatic = lambda value: bool(value) and value.get('IsAutoSupported', False)
         return {
@@ -239,9 +240,32 @@ class ZwoCapture:
             'automatic_exposure': automatic(exposure),
             'manual_gain': writable(gain),
             'automatic_gain': automatic(gain),
+            'automatic_exposure_frame_limit': writable(auto_exposure_limit),
             'resolution_source': 'hardware sensor dimensions',
             'frame_rate_source': 'tested application presets / requested cap',
         }
+
+    def set_auto_exposure_strategy(self, strategy):
+        """Select long integration or cap automatic exposure to one frame."""
+        if strategy not in ('integrate', 'frame-rate'):
+            raise ValueError('Exposure strategy must be integrate or frame-rate')
+        control = self.controls.get('AutoExpMaxExpMS')
+        if not control:
+            return None
+        minimum_ms = int(control.get('MinValue', 1))
+        maximum_ms = int(control.get('MaxValue', max(minimum_ms, 1000)))
+        if strategy == 'frame-rate':
+            value_ms = int(max(minimum_ms, min(maximum_ms, 1000.0 / self.fps)))
+        else:
+            value_ms = maximum_ms
+        self.camera.set_control_value(control['ControlType'], value_ms, auto=False)
+        # With exposure capped, permit the camera's automatic controller to use
+        # its full advertised gain range rather than silently lowering FPS.
+        auto_gain = self.controls.get('AutoExpMaxGain')
+        if strategy == 'frame-rate' and auto_gain:
+            self.camera.set_control_value(
+                auto_gain['ControlType'], int(auto_gain.get('MaxValue', 100)), auto=False)
+        return value_ms * 1000
 
     def set_exposure(self, automatic, exposure_us, gain):
         self.camera.set_control_value(
@@ -249,7 +273,8 @@ class ZwoCapture:
         self.camera.set_control_value(
             self.asi.ASI_GAIN, int(round(gain)), auto=bool(automatic))
 
-    def start(self, automatic=True, exposure_us=10000, gain=0):
+    def start(self, automatic=True, exposure_us=10000, gain=0,
+              exposure_strategy='integrate'):
         self.exposure_us = int(exposure_us)
         self.gain = int(round(gain))
         if self.allsky_available:
@@ -287,6 +312,7 @@ class ZwoCapture:
             # the tested Pi/SDK.  Only write it for an explicit opt-in.
             self.camera.set_control_value(high_speed['ControlType'], 1)
         self.set_exposure(automatic, exposure_us, gain)
+        self.set_auto_exposure_strategy(exposure_strategy)
         self.camera.set_roi(
             width=self.width, height=self.height, bins=self.binning,
             image_type=self.asi.ASI_IMG_RAW8)

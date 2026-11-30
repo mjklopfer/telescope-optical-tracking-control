@@ -43,6 +43,15 @@ a camera reopen. The complete detected manifest is available read-only at
 `/api/camera-controls`. USB/V4L2 devices without Picamera2 control enumeration use
 the documented conservative fallback limits.
 
+For ZWO cameras that advertise `AutoExpMaxExpMS`, automatic exposure has two
+dashboard strategies. Low-light integration restores the hardware's long
+automatic-exposure ceiling and allows actual FPS to fall below the requested
+processing cap. Maintain requested frame rate sets that ceiling to approximately
+one requested frame interval and permits the automatic controller to use its
+advertised gain range. This is a throughput preference, not an assurance that
+the image will be correctly exposed; insufficient light can still produce an
+underexposed frame.
+
 The camera-only probe is at `tools/vision_tracker_probe.py` in this repository.
 It never commands motors.
 A 640x480 USB-camera bright-centroid run processed 96 frames in 5.012 seconds
