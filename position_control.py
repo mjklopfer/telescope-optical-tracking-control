@@ -361,12 +361,24 @@ class PositionController:
                     'events': list(self.history)[-20:],
                     'log_directory': str(self.recorder.directory) if self.recorder else None}
 
-    def send_stops(self):
+    def send_stops(self, passes=3, interval=.1):
+        """Send a short redundant Stop burst to both motor axes.
+
+        A live WiFly/AUX test showed one isolated Stop write could be lost while
+        encoder feedback and the TCP session remained healthy. Stop is the one
+        command where bounded redundancy is preferable to relying on a single
+        packet. The worker remains the sole socket owner, and the entire burst
+        takes at most 0.2 seconds with the production defaults.
+        """
         if not self.sock:
             return
-        for axis in AXES:
-            self.sock.sendall(motor_packet(axis, 0x24, b'\x00'))
-        self.event('stops_sent')
+        passes = max(1, int(passes))
+        for pass_index in range(passes):
+            for axis in AXES:
+                self.sock.sendall(motor_packet(axis, 0x24, b'\x00'))
+            if pass_index + 1 < passes and interval > 0:
+                time.sleep(interval)
+        self.event('stops_sent', passes=passes, interval_seconds=interval)
 
     def send_target(self, axis, encoder):
         """Transmit one finite position target without blocking on its ACK.

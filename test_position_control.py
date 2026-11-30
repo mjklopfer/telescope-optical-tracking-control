@@ -119,6 +119,25 @@ class PositionTests(unittest.TestCase):
         self.assertFalse(controller.pause_event.is_set())
         self.assertEqual(len(controller.history), before)
 
+    def test_stop_burst_repeats_both_axes(self):
+        class Socket:
+            def __init__(self):
+                self.frames = []
+
+            def sendall(self, frame):
+                self.frames.append(frame)
+
+        controller = PositionController('192.0.2.230')
+        controller.sock = Socket()
+        controller.send_stops(passes=3, interval=0)
+        self.assertEqual(len(controller.sock.frames), 6)
+        self.assertEqual([frame[3] for frame in controller.sock.frames],
+                         [0x10, 0x11, 0x10, 0x11, 0x10, 0x11])
+        self.assertTrue(all(frame[4:6] == b'\x24\x00'
+                            for frame in controller.sock.frames))
+        self.assertEqual(controller.history[-1]['event'], 'stops_sent')
+        self.assertEqual(controller.history[-1]['passes'], 3)
+
     def test_target_confirmation_is_observational_and_never_gates(self):
         controller = PositionController('192.0.2.230')
         target = {0x10: 10000, 0x11: 20000}
