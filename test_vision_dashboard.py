@@ -630,6 +630,58 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertFalse(engine.image_horizontal_reversed)
         self.assertTrue(engine.camera_reopen_requested)
 
+    def test_orientation_learning_locks_and_restores_camera_exposure(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.source = 'zwoasi'
+        engine.capture = MagicMock()
+        engine.camera_metadata = {'ExposureTime': 43210, 'AnalogueGain': 7.5}
+        engine.camera_auto_exposure = True
+        engine.camera_gain_locked = False
+        engine.camera_exposure_value = .5
+        engine.camera_manual_exposure_us = 12000
+        engine.camera_manual_gain = 2.0
+        engine.camera_exposure_strategy = 'integrate'
+        with patch.object(engine, 'set_camera_exposure') as set_exposure:
+            previous = engine._lock_orientation_exposure()
+            engine._restore_orientation_exposure(previous)
+        self.assertEqual(previous['locked_exposure_us'], 43210)
+        self.assertEqual(previous['locked_gain'], 7.5)
+        self.assertEqual(set_exposure.call_args_list[0].args,
+                         (False, .5, 43210, 7.5, 'integrate'))
+        self.assertEqual(set_exposure.call_args_list[1].args,
+                         (True, .5, 12000, 2.0, 'integrate'))
+
+    def test_aborted_orientation_learning_attempts_final_encoder_return(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
+                                       width=320, height=240)
+        controller = MagicMock()
+        controller.status.return_value = {
+            'connection': 'live', 'local_reference_set': True,
+            'positions': {
+                'Azimuth': {'reference_degrees': 123.0, 'encoder': 1000},
+                'Elevation': {'reference_degrees': 25.0, 'encoder': 2000}}}
+        engine.hil_controller = controller
+
+        def cancel_during_sample(*_args, **_kwargs):
+            engine.orientation_cancel.set()
+            raise RuntimeError('operator abort')
+
+        with patch.object(engine, '_lock_orientation_exposure', return_value={
+                'automatic': True, 'gain_locked': False, 'exposure_value': 0,
+                'manual_exposure_us': 10000, 'manual_gain': 1,
+                'strategy': 'integrate'}) as exposure_lock, \
+                patch.object(engine, '_restore_orientation_exposure') as exposure_restore, \
+                patch.object(engine, '_stable_feature_sample',
+                             side_effect=cancel_during_sample), \
+                patch.object(engine, '_return_to_probe_start_rate') as return_to_start:
+            engine._learn_orientation_worker(.05, 5)
+        exposure_lock.assert_called_once()
+        exposure_restore.assert_called_once()
+        return_to_start.assert_called_once_with((123.0, 25.0), (160.0, 120.0), 5)
+        self.assertTrue(engine.orientation_calibration['return_to_start_attempted'])
+        self.assertTrue(engine.orientation_calibration['return_to_start_succeeded'])
+        self.assertTrue(engine.orientation_calibration['exposure_restored'])
+
     def test_missing_feature_tracker_falls_back_without_stopping_camera(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
                                        width=320, height=240, fps=15)

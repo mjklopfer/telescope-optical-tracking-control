@@ -26,6 +26,10 @@ removed from it during this extraction.
   original selected image patch.
 - Adaptive camera-to-mount mapping that begins at no more than `0.05°` and treats
   the selected movement as a maximum.
+- Camera-to-mount learning freezes current exposure and gain before probing,
+  restores the previous exposure mode afterward, and always attempts a bounded
+  return to the starting encoder positions after success, failure, or abort.
+  This return does not rewrite encoder zero or perform sky alignment.
 - Encoder feedback, tracking-error graphs and adjustable 1–20 Hz command loop;
   4 Hz remains the conservative default.
 - Runtime Picamera2 hardware-control enumeration and camera-specific exposure,

@@ -2189,9 +2189,53 @@ class VisionDashboardEngine:
         raise RuntimeError(
             f'Soft-start probe did not reach its target within {tolerance:.3f}\u00b0')
 
+    def _lock_orientation_exposure(self):
+        """Freeze the current camera exposure/gain for optical learning."""
+        previous = {
+            'automatic': self.camera_auto_exposure,
+            'gain_locked': self.camera_gain_locked,
+            'exposure_value': self.camera_exposure_value,
+            'manual_exposure_us': self.camera_manual_exposure_us,
+            'manual_gain': self.camera_manual_gain,
+            'strategy': self.camera_exposure_strategy,
+        }
+        if (self.source not in ('picamera2', 'picamera', 'zwoasi')
+                or not self.capture):
+            return previous
+        exposure = int(self.camera_metadata.get(
+            'ExposureTime', self.camera_manual_exposure_us))
+        gain = float(self.camera_metadata.get(
+            'AnalogueGain', self.camera_manual_gain))
+        self.camera_gain_locked = False
+        self.set_camera_exposure(
+            False, self.camera_exposure_value, exposure, gain,
+            self.camera_exposure_strategy)
+        previous['locked_exposure_us'] = exposure
+        previous['locked_gain'] = gain
+        return previous
+
+    def _restore_orientation_exposure(self, previous):
+        """Restore the exact automatic/manual exposure mode used before learning."""
+        if not previous:
+            return
+        self.camera_gain_locked = False
+        self.set_camera_exposure(
+            previous['automatic'], previous['exposure_value'],
+            previous['manual_exposure_us'], previous['manual_gain'],
+            previous['strategy'])
+        self.camera_gain_locked = bool(previous['gain_locked'])
+
     def _learn_orientation_worker(self, step, slew_rate):
         baseline = None
+        exposure_state = None
         try:
+            exposure_state = self._lock_orientation_exposure()
+            self.orientation_calibration.update(
+                exposure_locked=True,
+                exposure_lock=(
+                    {'exposure_time_us': exposure_state.get('locked_exposure_us'),
+                     'analogue_gain': exposure_state.get('locked_gain')}
+                    if exposure_state.get('locked_exposure_us') is not None else None))
             controller = self.hil_controller
             status = controller.status()
             if status.get('connection') != 'live':
@@ -2290,18 +2334,51 @@ class VisionDashboardEngine:
             # down or restart the shared telescope connection.
             if self.hil_controller:
                 self.hil_controller.freeze()
-            if (baseline and self.hil_controller
-                    and not self.orientation_calibration.get('valid')
-                    and not self.orientation_cancel.is_set()):
+            return_succeeded = False
+            return_error = None
+            if baseline and self.hil_controller:
                 try:
+                    # Abort cancels outward probing, not the bounded cleanup
+                    # return to the encoder references captured at entry.
                     self.orientation_cancel.clear()
                     self._return_to_probe_start_rate(
                         baseline, baseline_px if 'baseline_px' in locals() else
                         (self.width / 2, self.height / 2), slew_rate)
-                except (ConnectionError, RuntimeError, ValueError):
+                    return_succeeded = True
+                except (ConnectionError, KeyError, RuntimeError, ValueError) as error:
+                    return_error = str(error)
                     self.hil_controller.pause()
             if self.hil_controller:
                 self.hil_controller.freeze()
+            exposure_restore_error = None
+            try:
+                self._restore_orientation_exposure(exposure_state)
+            except (RuntimeError, ValueError) as error:
+                exposure_restore_error = str(error)
+            with self.lock:
+                self.orientation_calibration.update(
+                    exposure_locked=False,
+                    exposure_restored=exposure_restore_error is None,
+                    exposure_restore_error=exposure_restore_error,
+                    return_to_start_attempted=baseline is not None,
+                    return_to_start_succeeded=return_succeeded,
+                    return_to_start_error=return_error)
+                if return_error:
+                    existing = self.orientation_calibration.get('message', '')
+                    self.orientation_calibration['message'] = (
+                        f'{existing} Final return to the starting encoder position '
+                        f'was attempted but not confirmed: {return_error}').strip()
+                elif baseline is not None:
+                    existing = self.orientation_calibration.get('message', '')
+                    if 'returned to its starting position' not in existing:
+                        self.orientation_calibration['message'] = (
+                            f'{existing} Telescope returned to its starting encoder '
+                            'position.').strip()
+                if exposure_restore_error:
+                    existing = self.orientation_calibration.get('message', '')
+                    self.orientation_calibration['message'] = (
+                        f'{existing} Previous exposure mode could not be restored: '
+                        f'{exposure_restore_error}').strip()
             self.orientation_cancel.clear()
 
     def start_orientation_learning(self, step=None, rate=None):

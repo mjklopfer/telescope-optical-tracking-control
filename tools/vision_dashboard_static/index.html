@@ -225,7 +225,7 @@
             <span>Elevation motor image direction</span><b id="elevationMapping">Not measured</b>
             <span>Mapping source</span><b id="mappingSource">Not measured</b>
           </div>
-          <p style="color:var(--muted)">A saved measured mapping is used directly when RESUME / ON is pressed. Learn / validate measures both axes with bounded probes, returns to the starting encoder position, saves the mapping, and leaves tracking output OFF until you press RESUME / ON.</p>
+          <p style="color:var(--muted)">A saved measured mapping is used directly when RESUME / ON is pressed. Learn / validate locks the current exposure and gain, measures both axes with bounded probes, then attempts to return both axes to their starting encoder positions on success, failure or abort. It restores the previous exposure mode afterward, saves a valid mapping, and leaves tracking output OFF until you press RESUME / ON. This does not rewrite encoder zero or sky alignment.</p>
           <p style="color:var(--muted)">Before measuring either axis direction, learning runs three alternating forward/reverse sweeps in 0.02° encoder increments, up to 0.20°. It fits the repeatable transition from encoder-only travel to coherent pixel motion, rejects inconsistent/noisy trials, and takes up the measured backlash before calculating pixels per degree.</p>
         </fieldset>
         <fieldset>
