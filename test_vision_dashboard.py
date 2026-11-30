@@ -746,6 +746,29 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertFalse(engine.camera_gain_locked)
         self.assertTrue(engine.camera_auto_exposure)
 
+    def test_frame_limited_auto_caps_exposure_and_raises_gain(self):
+        engine = VisionDashboardEngine(source='synthetic', fps=30)
+        engine.source = 'zwoasi'
+        engine.capture = MagicMock()
+        engine.camera_auto_exposure = True
+        engine.camera_exposure_strategy = 'frame-rate'
+        engine.camera_exposure_limit_us = 33000
+        engine.camera_control_ranges = {
+            'ExposureTime': {'minimum': 64, 'maximum': 2000000000},
+            'AnalogueGain': {'minimum': 0, 'maximum': 100},
+        }
+        engine.camera_metadata = {'ExposureTime': 10000, 'AnalogueGain': 10}
+        dark = np.full((40, 40), 4, dtype=np.uint8)
+        engine._adjust_frame_limited_auto(dark, now=1.0)
+        first = engine.capture.set_exposure.call_args.args
+        self.assertFalse(first[0])
+        self.assertLessEqual(first[1], 33000)
+        engine.camera_metadata = {'ExposureTime': 33000, 'AnalogueGain': 10}
+        engine._adjust_frame_limited_auto(dark, now=2.0)
+        second = engine.capture.set_exposure.call_args.args
+        self.assertEqual(second[1], 33000)
+        self.assertGreater(second[2], 10)
+
 
 if __name__ == '__main__':
     unittest.main()

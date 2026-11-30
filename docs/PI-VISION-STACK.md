@@ -46,9 +46,12 @@ the documented conservative fallback limits.
 For ZWO cameras that advertise `AutoExpMaxExpMS`, automatic exposure has two
 dashboard strategies. Low-light integration restores the hardware's long
 automatic-exposure ceiling and allows actual FPS to fall below the requested
-processing cap. Maintain requested frame rate sets that ceiling to approximately
-one requested frame interval and permits the automatic controller to use its
-advertised gain range. This is a throughput preference, not an assurance that
+processing cap. Maintain requested frame rate uses the dashboard's software
+AE/AGC loop to enforce approximately one requested frame interval and then
+increase gain within its advertised range. The native maximum-exposure control
+is also set, but is not trusted as the sole enforcement mechanism because the
+live ASI120MM Mini continued beyond that ceiling during initial testing. This is
+a throughput preference, not an assurance that
 the image will be correctly exposed; insufficient light can still produce an
 underexposed frame.
 

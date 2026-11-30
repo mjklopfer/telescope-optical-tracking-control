@@ -317,7 +317,8 @@ class ZwoCapture:
         # exposure is enabled. Apply the ceiling first, then enable/re-enable
         # automatic exposure so a changed strategy takes effect immediately.
         self.set_auto_exposure_strategy(exposure_strategy)
-        self.set_exposure(automatic, exposure_us, gain)
+        self.set_exposure(automatic and exposure_strategy != 'frame-rate',
+                          exposure_us, gain)
         self.camera.set_roi(
             width=self.width, height=self.height, bins=self.binning,
             image_type=self.asi.ASI_IMG_RAW8)

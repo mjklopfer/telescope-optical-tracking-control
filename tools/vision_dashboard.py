@@ -2497,7 +2497,16 @@ class VisionDashboardEngine:
         if self.source == 'zwoasi':
             self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
                 self.camera_exposure_strategy)
-            self.capture.set_exposure(automatic, exposure_time_us, analogue_gain)
+            camera_automatic = automatic and self.camera_exposure_strategy != 'frame-rate'
+            if automatic and self.camera_exposure_strategy == 'frame-rate':
+                exposure_time_us = min(
+                    int(self.camera_metadata.get('ExposureTime', exposure_time_us)),
+                    int(self.camera_exposure_limit_us or exposure_time_us))
+                analogue_gain = float(self.camera_metadata.get(
+                    'AnalogueGain', analogue_gain))
+            self.capture.set_exposure(
+                camera_automatic, exposure_time_us, analogue_gain)
+            self.camera_software_ae_last = 0.0
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else
@@ -2567,6 +2576,51 @@ class VisionDashboardEngine:
         self.capture.set_controls({
             'AeEnable': False, 'ExposureTime': exposure,
             'AnalogueGain': self.camera_manual_gain})
+
+    def _adjust_frame_limited_auto(self, gray, now=None):
+        """Software AE/AGC that never exceeds the requested frame interval."""
+        if (not self.camera_auto_exposure
+                or self.camera_exposure_strategy != 'frame-rate'
+                or self.source != 'zwoasi' or not self.capture):
+            return
+        now = time.monotonic() if now is None else float(now)
+        if now - self.camera_software_ae_last < .25:
+            return
+        self.camera_software_ae_last = now
+        percentile = max(1.0, float(np.percentile(gray, 90)))
+        target = float(np.clip(128 * (2 ** (self.camera_exposure_value / 2)),
+                               24, 230))
+        ratio = target / percentile
+        if .92 <= ratio <= 1.08:
+            return
+        exposure_limits = self.camera_control_ranges.get('ExposureTime', {})
+        gain_limits = self.camera_control_ranges.get('AnalogueGain', {})
+        minimum_exposure = int(exposure_limits.get('minimum', 1))
+        maximum_exposure = int(min(
+            exposure_limits.get('maximum', 1000000),
+            self.camera_exposure_limit_us or 1000000 / max(self.requested_fps, 1)))
+        minimum_gain = float(gain_limits.get('minimum', 0))
+        maximum_gain = float(gain_limits.get('maximum', 100))
+        exposure = int(self.camera_metadata.get(
+            'ExposureTime', self.camera_manual_exposure_us))
+        gain = float(self.camera_metadata.get(
+            'AnalogueGain', self.camera_manual_gain))
+        if ratio > 1.08:
+            if exposure < maximum_exposure:
+                exposure = int(min(maximum_exposure,
+                                   max(exposure + 1, round(exposure * min(1.8, ratio ** .5)))))
+            else:
+                gain = min(maximum_gain, gain + max(1.0, (ratio - 1) * 5))
+        elif gain > minimum_gain:
+            gain = max(minimum_gain, gain - max(1.0, (1 - ratio) * 5))
+        else:
+            exposure = int(max(minimum_exposure,
+                               round(exposure * max(.4, ratio ** .5))))
+        exposure = int(np.clip(exposure, minimum_exposure, maximum_exposure))
+        gain = float(np.clip(gain, minimum_gain, maximum_gain))
+        self.camera_manual_exposure_us = exposure
+        self.camera_manual_gain = gain
+        self.capture.set_exposure(False, exposure, gain)
 
     def set_image_curve(self, black, white, gamma):
         black, white, gamma = int(black), int(white), float(gamma)
@@ -3366,6 +3420,7 @@ class VisionDashboardEngine:
                         continue
                     last_processed_monotonic = cycle
                 self._adjust_locked_gain_exposure(gray, cycle)
+                self._adjust_frame_limited_auto(gray, cycle)
                 gray = self._apply_image_curve(gray)
                 gray = self._apply_image_orientation(gray)
                 height, width = gray.shape[:2]

@@ -151,8 +151,9 @@ When the camera advertises an automatic-exposure ceiling, the dashboard offers
 two explicit strategies. **Low-light integration** (the default) permits an
 exposure longer than one requested frame interval, so actual FPS can fall while
 the sensor gathers more light. **Maintain requested frame rate** caps automatic
-exposure to approximately `1 / requested FPS`, permits automatic gain to
-compensate, and clearly warns that the result can remain underexposed.
+exposure through the dashboard's software AE/AGC loop to approximately
+`1 / requested FPS`, raises gain as needed, and clearly warns that the result
+can remain underexposed.
 
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
