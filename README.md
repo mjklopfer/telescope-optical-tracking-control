@@ -156,6 +156,15 @@ exposure through the dashboard's software AE/AGC loop to approximately
 can remain underexposed. This exposure budget does not guarantee the requested
 end-to-end rate when USB transfer or image processing is slower.
 
+The camera panel uses one normalized capability summary across ZWO, Picamera2
+and V4L2 devices. Picamera2 exposure/gain limits and sensor modes are read after
+the selected camera opens; its current scaled output remains listed separately.
+ZWO choices are derived from the detected sensor dimensions plus tested ROI
+presets because ASICamera2 does not publish a definitive FPS-mode table. V4L2
+resolution/FPS choices come directly from the driver. Controls that a selected
+backend does not report are shown as unavailable rather than populated with a
+different camera's defaults.
+
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
 

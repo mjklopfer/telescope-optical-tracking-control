@@ -37,6 +37,33 @@ from camera_sources import CAMERA_ROLES, ZwoCapture, enumerate_zwo_cameras
 from network_info import route_source_address
 
 
+def picamera_settings_from_modes(sensor_modes, current=None):
+    """Normalize Picamera2 sensor modes into selectable camera settings."""
+    settings = []
+
+    def add(width, height, fps, kind):
+        try:
+            value = {'width': int(width), 'height': int(height),
+                     'fps': float(fps), 'mode_kind': kind}
+        except (TypeError, ValueError):
+            return
+        if value['width'] <= 0 or value['height'] <= 0 or value['fps'] <= 0:
+            return
+        signature = (value['width'], value['height'], round(value['fps'], 3))
+        if not any((item['width'], item['height'], round(item['fps'], 3)) == signature
+                   for item in settings):
+            settings.append(value)
+
+    if current:
+        add(current['width'], current['height'], current['fps'], 'current output')
+    for mode in sensor_modes or []:
+        size = mode.get('size') if isinstance(mode, dict) else None
+        if not size or len(size) != 2:
+            continue
+        add(size[0], size[1], mode.get('fps', 30), 'sensor mode')
+    return settings
+
+
 def camera_source_for_device(device):
     device = str(device)
     if device.startswith('picamera2:'):
@@ -57,7 +84,9 @@ def enumerate_cameras():
                 'name': f"{info.get('Model', 'Raspberry Pi CSI camera')} (Picamera2)",
                 'transport': 'picamera2', 'available': True,
                 'roles': list(CAMERA_ROLES),
-                'settings_source': 'application presets',
+                'settings_source': (
+                    'Temporary output presets until the selected Picamera2 device '
+                    'opens and reports its sensor modes.'),
                 'settings': [
                     {'width': 640, 'height': 480, 'fps': 30.0},
                     {'width': 640, 'height': 480, 'fps': 20.0},
@@ -1075,9 +1104,25 @@ class VisionDashboardEngine:
                 'automatic_exposure': 'AeEnable' in capture.camera_controls,
                 'manual_gain': 'AnalogueGain' in capture.camera_controls,
                 'automatic_gain': 'AeEnable' in capture.camera_controls,
+                'automatic_exposure_frame_limit': (
+                    'AeEnable' in capture.camera_controls and
+                    'FrameDurationLimits' in capture.camera_controls),
                 'resolution_source': 'Picamera2 advertised configuration',
                 'frame_rate_source': 'Picamera2 requested frame rate',
             }
+            detected_settings = picamera_settings_from_modes(
+                getattr(capture, 'sensor_modes', []),
+                {'width': self.width, 'height': self.height,
+                 'fps': self.requested_fps})
+            if detected_settings:
+                with self.lock:
+                    for camera in self.cameras:
+                        if camera.get('device') == self.device:
+                            camera['settings'] = detected_settings
+                            camera['settings_source'] = (
+                                'Picamera2 sensor modes reported by the selected camera; '
+                                'the current scaled output is retained and identified.')
+                            break
             configuration = capture.create_video_configuration(
                 main={'size': (self.width, self.height), 'format': 'RGB888'},
                 controls={'FrameRate': self.requested_fps})
@@ -1085,6 +1130,16 @@ class VisionDashboardEngine:
             controls = {'AeEnable': self.camera_auto_exposure,
                         'AwbEnable': True,
                         'ExposureValue': self.camera_exposure_value}
+            if self.camera_auto_exposure and self.camera_capabilities.get(
+                    'automatic_exposure_frame_limit'):
+                frame_us = max(1, int(round(1000000 / self.requested_fps)))
+                exposure_max = int(self.camera_control_ranges.get(
+                    'ExposureTime', {}).get('maximum', frame_us))
+                self.camera_exposure_limit_us = (
+                    frame_us if self.camera_exposure_strategy == 'frame-rate'
+                    else max(frame_us, exposure_max))
+                controls['FrameDurationLimits'] = (
+                    frame_us, self.camera_exposure_limit_us)
             if not self.camera_auto_exposure:
                 controls.update(ExposureTime=self.camera_manual_exposure_us,
                                 AnalogueGain=self.camera_manual_gain)
@@ -2512,6 +2567,16 @@ class VisionDashboardEngine:
                     if automatic else
                     {'AeEnable': False, 'ExposureTime': exposure_time_us,
                      'AnalogueGain': analogue_gain})
+        if (automatic and self.source == 'picamera2'
+                and self.camera_capabilities.get('automatic_exposure_frame_limit')):
+            frame_us = max(1, int(round(1000000 / self.requested_fps)))
+            exposure_max = int(self.camera_control_ranges.get(
+                'ExposureTime', {}).get('maximum', frame_us))
+            self.camera_exposure_limit_us = (
+                frame_us if self.camera_exposure_strategy == 'frame-rate'
+                else max(frame_us, exposure_max))
+            controls['FrameDurationLimits'] = (
+                frame_us, self.camera_exposure_limit_us)
         self.capture.set_controls(controls)
 
     def set_camera_agc_lock(self, locked):

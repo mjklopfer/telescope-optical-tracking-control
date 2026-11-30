@@ -14,6 +14,7 @@ try:
                                         learn_pixel_mount_transform,
                                         learned_mount_delta, transfer_mount_delta,
                                         normalize_camera_controls,
+                                        picamera_settings_from_modes,
                                         wrapped_encoder_delta)
     VISION_DEPS_AVAILABLE = True
 except ImportError:
@@ -351,6 +352,30 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(engine.camera_exposure_strategy, 'frame-rate')
         with self.assertRaisesRegex(ValueError, 'integrate or frame-rate'):
             engine.set_camera_exposure(True, 0, 10000, 1, 'invalid')
+
+    def test_picamera_sensor_modes_and_exposure_strategies_are_normalized(self):
+        settings = picamera_settings_from_modes([
+            {'size': (640, 480), 'fps': 60.0},
+            {'size': (1920, 1080), 'fps': 30.0},
+        ], {'width': 640, 'height': 480, 'fps': 20.0})
+        self.assertEqual(settings[0]['mode_kind'], 'current output')
+        self.assertIn({'width': 1920, 'height': 1080, 'fps': 30.0,
+                       'mode_kind': 'sensor mode'}, settings)
+        engine = VisionDashboardEngine(source='synthetic', fps=20)
+        engine.source = 'picamera2'
+        engine.capture = MagicMock()
+        engine.camera_capabilities = {'automatic_exposure_frame_limit': True}
+        engine.camera_control_ranges = {
+            'ExposureValue': {'minimum': -4, 'maximum': 4},
+            'ExposureTime': {'minimum': 1, 'maximum': 1000000},
+            'AnalogueGain': {'minimum': 1, 'maximum': 16},
+        }
+        engine.set_camera_exposure(True, 0, 10000, 1, 'frame-rate')
+        controls = engine.capture.set_controls.call_args.args[0]
+        self.assertEqual(controls['FrameDurationLimits'], (50000, 50000))
+        engine.set_camera_exposure(True, 0, 10000, 1, 'integrate')
+        controls = engine.capture.set_controls.call_args.args[0]
+        self.assertEqual(controls['FrameDurationLimits'], (50000, 1000000))
 
     def test_bridge_service_restart_reconnects_motor_link(self):
         engine = VisionDashboardEngine(

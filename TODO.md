@@ -13,6 +13,9 @@ experiments remain in the investigation log, not in this queue.
 - [ ] Unplug/reconnect the ZWO camera during a supervised test and verify the
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
+- [ ] Perform a physical Picamera2 validation of dynamically reported sensor
+  modes and both automatic-exposure strategies. Unit coverage is complete, but
+  the current Configuration B host has only the ZWO camera attached.
 - [x] Install and verify the dashboard user service on Configuration B with the ZWO
   environment profile. Port 8000 and advancing frames returned within one minute
   after reboot without launching the port-8010 lab.
@@ -71,6 +74,9 @@ experiments remain in the investigation log, not in this queue.
 - [x] Add selectable automatic-exposure behavior for supported ZWO cameras:
   long low-light integration or an exposure ceiling tied to the requested frame
   interval, with automatic gain compensation and an underexposure warning.
+- [x] Normalize camera capability reporting across ZWO, Picamera2 and V4L2,
+  including live Picamera2 sensor-mode publication, backend-specific mode
+  provenance and explicit unavailable controls.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.
