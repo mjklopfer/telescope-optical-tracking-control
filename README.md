@@ -197,7 +197,7 @@ See [the complete Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) an
 
 ## Current verification status — 2026-11-29
 
-Configuration B ZWO run:
+Configuration B full-stack run:
 
 - The ASI120MM Mini full-dashboard integration is live on Configuration B at
   640x480 and approximately 24-25 processed FPS. Fresh-frame and MJPEG endpoint
@@ -206,8 +206,25 @@ Configuration B ZWO run:
   fixed with `deploy/99-zwo-asi.rules`.
 - The selected ZWO camera reports manual/automatic exposure and gain support;
   the dashboard publishes its actual ranges and disables unsupported controls.
-- Bridge/motor integration was not exercised during the Configuration B ZWO run because no
-  Bridge was listening on port 2000.
+- The Control Bridge and dashboard are installed as enabled user services.
+  Following a Raspberry Pi reboot, Bridge data port 2000, management port 3000,
+  dashboard port 8000, advancing ZWO video and fresh encoder feedback all
+  returned within approximately one minute.
+- Bounded rate-5 jogs passed in all four directions. Azimuth moved +2701/-2733
+  counts and elevation +2801/-2702 counts; the round trip ended within 32
+  azimuth counts and 99 elevation counts of its starting point without losing
+  the camera or Bridge.
+- One later elevation test did not stop promptly after a single Stop request.
+  The controller now sends Stop to both axes three times over 0.2 seconds. A
+  live retest stopped and held, although encoder counts continued changing for
+  approximately 1.6 seconds before stabilizing. That tail still needs to be
+  separated into physical deceleration and delayed feedback.
+- The post-reboot camera remained live at approximately 9.4 processed FPS, but
+  the Pi reported `get_throttled=0x80008` (current/past soft temperature limit).
+  Cooling and a repeat performance soak remain open; this is below the earlier
+  22-25 FPS result but above the dashboard's 8 FPS general-operation floor.
+- Real-camera closed-loop optical tracking has not yet been verified on this
+  full stack.
 
 Earlier Configuration A control/CSI evidence, retained for context:
 

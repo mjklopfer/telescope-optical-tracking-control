@@ -13,12 +13,19 @@ experiments remain in the investigation log, not in this queue.
 - [ ] Unplug/reconnect the ZWO camera during a supervised test and verify the
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
-- [ ] Install and verify the dashboard user service on Configuration B with the ZWO
-  environment profile. Confirm port 8000 and advancing frames within one minute
-  of reboot without launching the port-8010 lab.
-- [ ] Start the companion Control Bridge on the same host or a reachable LAN
-  host and verify fresh encoder replies, manual jog/Stop and the dashboard's
-  Bridge recovery controls before any closed-loop optical test.
+- [x] Install and verify the dashboard user service on Configuration B with the ZWO
+  environment profile. Port 8000 and advancing frames returned within one minute
+  after reboot without launching the port-8010 lab.
+- [x] Start the companion Control Bridge on Configuration B and verify its data
+  and management endpoints, fresh replies from both encoders, bounded manual
+  jogs on all four directions, Stop and dashboard Bridge status after reboot.
+- [ ] Characterize the post-Stop tail under repeated live tests. One elevation
+  test continued to report changing encoder counts for approximately 1.6 seconds
+  after the dashboard issued its new three-pass Stop burst, then remained stable.
+  Determine how much is physical deceleration versus delayed encoder reporting.
+- [ ] Correct Configuration B cooling or clock throttling and repeat the camera
+  soak. After reboot it reported `get_throttled=0x80008` and approximately 9.4
+  processed FPS at 640x480 instead of the earlier 22-25 FPS.
 - [ ] Perform a bounded terrestrial or below-70-degree celestial mapping and
   tracking test. Log pixel error, encoder motion, target confidence, reconnects,
   achieved command rate and overruns for both axes.
@@ -64,6 +71,15 @@ experiments remain in the investigation log, not in this queue.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.
+- [x] Installed both user services on Configuration B and verified automatic
+  recovery of Bridge ports 2000/3000, dashboard port 8000, ZWO video, Bridge
+  management and live motor feedback after a Raspberry Pi reboot.
+- [x] Verified bounded rate-5 motion in azimuth positive/negative and elevation
+  positive/negative. The four moves returned within 99 encoder counts of their
+  starting positions and did not interrupt the camera or Bridge.
+- [x] Added a redundant three-pass Stop burst after one isolated live Stop did
+  not halt elevation promptly. Focused tests pass; the remaining post-Stop tail
+  is explicitly retained above as an open characterization task.
 
 ## Do not repeat as generic fixes
 

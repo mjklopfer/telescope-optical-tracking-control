@@ -18,12 +18,21 @@
 - The Camera Capture Lab on port `8010` remains an intentionally separate
   diagnostic. Keep it stopped during normal port-8000 operation because the
   ASI camera has exclusive process ownership.
-- Bridge/motor integration was not tested on Configuration B because no companion
-  Bridge was listening on port `2000`. The dashboard correctly kept video live
-  while reporting motor control unavailable.
-- Dashboard service installation and reboot-to-ready verification on the
-  Configuration B, a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
-  concurrent multi-camera workers, and bounded optical tracking remain open.
+- The complete stack is now installed on Configuration B. Enabled user services
+  returned Bridge ports `2000`/`3000`, dashboard port `8000`, advancing ZWO
+  video and fresh encoder feedback within approximately one minute after reboot.
+- Rate-5 bounded jogs passed in all four directions and returned to within 32
+  azimuth counts and 99 elevation counts of the starting point. Camera and
+  Bridge stayed live throughout.
+- One later elevation test exposed an unreliable single Stop. The position
+  controller now sends a three-pass Stop burst to both axes over 0.2 seconds.
+  The live retest stopped and held, but encoder counts changed for approximately
+  1.6 seconds after Stop before stabilizing; deceleration versus delayed feedback
+  remains to be characterized.
+- After reboot, ZWO video remained live but fell to approximately 9.4 processed
+  FPS while the Pi reported `get_throttled=0x80008`. Cooling/performance retest,
+  a 30-minute camera soak, unplug/reconnect recovery, FFmpeg recording,
+  concurrent multi-camera workers, and bounded real optical tracking remain open.
   The authoritative queue is [TODO.md](TODO.md).
 
 The sections below preserve earlier Configuration A and optical-control evidence.
