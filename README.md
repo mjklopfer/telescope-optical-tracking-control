@@ -156,6 +156,12 @@ exposure through the dashboard's software AE/AGC loop to approximately
 can remain underexposed. This exposure budget does not guarantee the requested
 end-to-end rate when USB transfer or image processing is slower.
 
+The exposure-time slider changes behavior with the automatic-exposure checkbox.
+While automatic exposure is ON, the slider is disabled but follows the live
+camera-reported exposure time. When automatic exposure is switched OFF, the
+slider becomes editable and restores the last manual exposure stored by that
+browser. The exact manual-exposure number box and slider remain synchronized.
+
 The camera panel uses one normalized capability summary across ZWO, Picamera2
 and V4L2 devices. Picamera2 exposure/gain limits and sensor modes are read after
 the selected camera opens; its current scaled output remains listed separately.
