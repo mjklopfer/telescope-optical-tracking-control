@@ -222,6 +222,7 @@ class VisionDashboardTests(unittest.TestCase):
 
     def test_camera_transport_and_role_selection(self):
         self.assertEqual(camera_source_for_device('picamera2:0'), 'picamera2')
+        self.assertEqual(camera_source_for_device('picamera:0'), 'picamera')
         self.assertEqual(camera_source_for_device('/dev/video0'), 'v4l2')
         self.assertEqual(camera_source_for_device('zwoasi:0'), 'zwoasi')
         engine = VisionDashboardEngine(source='synthetic')

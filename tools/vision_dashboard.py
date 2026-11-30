@@ -33,7 +33,8 @@ import time
 import cv2
 import numpy as np
 
-from camera_sources import CAMERA_ROLES, ZwoCapture, enumerate_zwo_cameras
+from camera_sources import (CAMERA_ROLES, LegacyPiCapture, ZwoCapture,
+                            enumerate_legacy_picamera, enumerate_zwo_cameras)
 from network_info import route_source_address
 
 
@@ -68,6 +69,8 @@ def camera_source_for_device(device):
     device = str(device)
     if device.startswith('picamera2:'):
         return 'picamera2'
+    if device.startswith('picamera:'):
+        return 'picamera'
     if device.startswith('zwoasi:'):
         return 'zwoasi'
     return 'v4l2'
@@ -95,6 +98,8 @@ def enumerate_cameras():
             })
     except (ImportError, RuntimeError):
         pass
+    if not any(camera.get('transport') == 'picamera2' for camera in cameras):
+        cameras.extend(enumerate_legacy_picamera())
     for device in sorted(glob.glob('/dev/video*'),
                          key=lambda value: int(re.search(r'(\d+)$', value).group(1))):
         number = re.search(r'(\d+)$', device).group(1)
@@ -544,6 +549,8 @@ class VisionDashboardEngine:
         self.camera_device_auto = str(self.device).lower() == 'auto'
         if str(self.device).startswith('picamera2:'):
             self.source = self.desired_source = 'picamera2'
+        elif str(self.device).startswith('picamera:'):
+            self.source = self.desired_source = 'picamera'
         elif str(self.device).startswith('zwoasi:'):
             self.source = self.desired_source = 'zwoasi'
         self.camera_reopen_requested = False
@@ -1145,6 +1152,18 @@ class VisionDashboardEngine:
                                 AnalogueGain=self.camera_manual_gain)
             capture.set_controls(controls)
             capture.start()
+            return capture
+        if self.source == 'picamera':
+            capture = LegacyPiCapture(
+                self.device, self.width, self.height, self.requested_fps)
+            self.camera_control_ranges = capture.control_ranges()
+            self.camera_capabilities = capture.capabilities()
+            capture.start(self.camera_auto_exposure,
+                          self.camera_manual_exposure_us,
+                          self.camera_manual_gain,
+                          self.camera_exposure_strategy,
+                          self.camera_exposure_value)
+            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
             return capture
         if self.source == 'zwoasi':
             capture = ZwoCapture(
@@ -2545,8 +2564,8 @@ class VisionDashboardEngine:
         self.camera_exposure_value = exposure_value
         self.camera_manual_exposure_us = exposure_time_us
         self.camera_manual_gain = analogue_gain
-        if self.source not in ('picamera2', 'zwoasi') or not self.capture:
-            if str(self.device).startswith(('picamera2:', 'zwoasi:')):
+        if self.source not in ('picamera2', 'picamera', 'zwoasi') or not self.capture:
+            if str(self.device).startswith(('picamera2:', 'picamera:', 'zwoasi:')):
                 self.camera_reopen_requested = True
             return
         if self.source == 'zwoasi':
@@ -2562,6 +2581,12 @@ class VisionDashboardEngine:
             self.capture.set_exposure(
                 camera_automatic, exposure_time_us, analogue_gain)
             self.camera_software_ae_last = 0.0
+            return
+        if self.source == 'picamera':
+            self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
+                self.camera_exposure_strategy)
+            self.capture.set_exposure(
+                automatic, exposure_time_us, analogue_gain, exposure_value)
             return
         controls = ({'AeEnable': True, 'ExposureValue': exposure_value}
                     if automatic else
@@ -3469,7 +3494,7 @@ class VisionDashboardEngine:
                             'Camera/video source stopped returning frames' +
                             (f': {detail}' if detail else ''))
                     consecutive_capture_timeouts = 0
-                    if self.source == 'zwoasi':
+                    if self.source in ('zwoasi', 'picamera'):
                         self.camera_metadata = dict(self.capture.metadata)
                     gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
@@ -3625,7 +3650,7 @@ class VisionDashboardEngine:
                     'camera_settings': {'width': self.width, 'height': self.height,
                                         'fps': self.requested_fps},
                     'camera_auto': {
-                        'available': self.source in ('picamera2', 'zwoasi'),
+                        'available': self.source in ('picamera2', 'picamera', 'zwoasi'),
                         'enabled': self.camera_auto_exposure,
                         'strategy': self.camera_exposure_strategy,
                         'frame_exposure_limit_us': self.camera_exposure_limit_us,
@@ -3706,8 +3731,9 @@ class VisionDashboardEngine:
                     'vertical': ('reversed' if self.image_vertical_reversed
                                  else 'normal')},
                 camera_auto={
-                    'available': self.source in ('picamera2', 'zwoasi') or
-                                 str(self.device).startswith(('picamera2:', 'zwoasi:')),
+                    'available': self.source in ('picamera2', 'picamera', 'zwoasi') or
+                                 str(self.device).startswith(
+                                     ('picamera2:', 'picamera:', 'zwoasi:')),
                     'enabled': self.camera_auto_exposure,
                     'strategy': self.camera_exposure_strategy,
                     'frame_exposure_limit_us': self.camera_exposure_limit_us,
@@ -3996,7 +4022,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('live-run', 'display-only', 'synthetic-hardware-loop'),
                         default='live-run')
-    parser.add_argument('--source', choices=('synthetic', 'v4l2', 'picamera2', 'zwoasi', 'file'),
+    parser.add_argument('--source', choices=('synthetic', 'v4l2', 'picamera2',
+                                             'picamera', 'zwoasi', 'file'),
                         default='synthetic')
     parser.add_argument('--device', default='auto')
     parser.add_argument('--width', type=int, default=640)

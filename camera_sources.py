@@ -1,13 +1,14 @@
-"""Camera transport discovery and optional ZWO ASI capture support.
+"""Camera transport discovery plus ZWO and legacy Raspberry Pi capture.
 
-Picamera2 and V4L2 remain owned by ``vision_dashboard.py``.  This module keeps
-the proprietary ASI SDK optional: systems without ``zwoasi`` or an SDK library
-still start normally and can report a USB-detected ASI camera as needing setup.
+Picamera2 and V4L2 remain owned by ``vision_dashboard.py``. This module keeps
+the proprietary ASI SDK and Buster-era ``picamera`` stack optional, so systems
+without either dependency still start normally.
 """
 
 from __future__ import annotations
 
 import glob
+from fractions import Fraction
 import os
 from pathlib import Path
 import platform
@@ -102,6 +103,160 @@ def _recommended_settings(max_width=1280, max_height=960):
             if value not in settings:
                 settings.append(value)
     return settings
+
+
+def enumerate_legacy_picamera(module=None):
+    """Return a detected Buster/MMAL CSI camera without opening the device."""
+    try:
+        if module is None:
+            import picamera as module  # type: ignore
+        result = subprocess.run(
+            ['vcgencmd', 'get_camera'], capture_output=True, text=True,
+            timeout=2, check=False)
+        if 'detected=1' not in result.stdout:
+            return []
+        maximum = getattr(module.PiCamera, 'MAX_RESOLUTION', (2592, 1944))
+        if hasattr(maximum, 'width') and hasattr(maximum, 'height'):
+            max_width, max_height = int(maximum.width), int(maximum.height)
+        else:
+            max_width, max_height = int(maximum[0]), int(maximum[1])
+        return [{
+            'device': 'picamera:0',
+            'name': 'Raspberry Pi CSI camera (legacy picamera/MMAL)',
+            'transport': 'picamera-legacy', 'available': True,
+            'roles': list(CAMERA_ROLES),
+            'settings_source': (
+                'Legacy picamera sensor dimensions with compatible application '
+                'presets; this Buster stack does not advertise a mode table.'),
+            'settings': [dict(item, mode_kind='legacy compatible preset')
+                         for item in _recommended_settings(max_width, max_height)],
+        }]
+    except (ImportError, OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return []
+
+
+class LegacyPiCapture:
+    """OpenCV-like adapter for the Buster-era picamera/MMAL stack."""
+
+    def __init__(self, device, width, height, fps, module=None, array_class=None):
+        if module is None:
+            import picamera as module  # type: ignore
+        if array_class is None:
+            from picamera.array import PiRGBArray as array_class  # type: ignore
+        self.module = module
+        self.array_class = array_class
+        self.camera = module.PiCamera()
+        self.width, self.height, self.fps = int(width), int(height), float(fps)
+        self.raw = None
+        self.stream = None
+        self.metadata = {}
+        self.last_error = None
+        self.started = False
+        self.exposure_strategy = 'integrate'
+        self.auto_exposure_limit_us = None
+
+    def control_ranges(self):
+        maximum = int(getattr(self.module.PiCamera, 'MAX_SHUTTER_SPEED', 6000000))
+        return {
+            'ExposureValue': {'minimum': -4.0, 'maximum': 4.0, 'default': 0.0},
+            'ExposureTime': {'minimum': 1, 'maximum': maximum, 'default': 10000},
+            # MMAL reports analogue gain but does not provide a supported direct
+            # gain setter through picamera 1.13.
+            'AnalogueGain': {'minimum': 1.0, 'maximum': 16.0, 'default': 1.0},
+        }
+
+    def capabilities(self):
+        return {
+            'manual_exposure': True,
+            'automatic_exposure': True,
+            'manual_gain': False,
+            'automatic_gain': True,
+            'automatic_exposure_frame_limit': True,
+            'resolution_source': 'legacy picamera sensor dimensions',
+            'frame_rate_source': 'compatible requested presets',
+        }
+
+    def set_auto_exposure_strategy(self, strategy):
+        if strategy not in ('integrate', 'frame-rate'):
+            raise ValueError('Exposure strategy must be integrate or frame-rate')
+        self.exposure_strategy = strategy
+        frame_us = max(1, int(round(1000000 / self.fps)))
+        if strategy == 'frame-rate':
+            self.camera.framerate = self.fps
+            self.auto_exposure_limit_us = frame_us
+        else:
+            maximum = int(self.control_ranges()['ExposureTime']['maximum'])
+            self.auto_exposure_limit_us = maximum
+            try:
+                self.camera.framerate_range = (Fraction(1, 6), Fraction(self.fps))
+            except (AttributeError, ValueError):
+                self.camera.framerate = self.fps
+        return self.auto_exposure_limit_us
+
+    def set_exposure(self, automatic, exposure_us, gain=1, exposure_value=0):
+        if automatic:
+            self.camera.shutter_speed = 0
+            self.camera.exposure_mode = 'auto'
+            self.camera.exposure_compensation = int(max(-25, min(
+                25, round(float(exposure_value) * 6))))
+        else:
+            self.camera.shutter_speed = int(exposure_us)
+            self.camera.exposure_mode = 'off'
+
+    def start(self, automatic=True, exposure_us=10000, gain=1,
+              exposure_strategy='integrate', exposure_value=0):
+        self.camera.resolution = (self.width, self.height)
+        self.set_auto_exposure_strategy(exposure_strategy)
+        self.set_exposure(automatic, exposure_us, gain, exposure_value)
+        self.raw = self.array_class(self.camera, size=(self.width, self.height))
+        self.stream = self.camera.capture_continuous(
+            self.raw, format='bgr', use_video_port=True)
+        self.started = True
+
+    def read(self):
+        try:
+            captured = next(self.stream)
+            frame = np.asarray(captured.array).copy()
+            self.raw.truncate(0)
+            try:
+                self.raw.seek(0)
+            except (AttributeError, OSError):
+                pass
+            self.metadata = {
+                'ExposureTime': int(getattr(self.camera, 'exposure_speed', 0)),
+                'AnalogueGain': float(getattr(self.camera, 'analog_gain', 1)),
+                'DigitalGain': float(getattr(self.camera, 'digital_gain', 1)),
+                'DroppedFrames': 0,
+            }
+            self.last_error = None
+            return True, frame
+        except Exception as error:
+            self.last_error = f'{type(error).__name__}: {error}'
+            return False, None
+
+    def set_controls(self, controls):
+        strategy = controls.get('ExposureStrategy')
+        if strategy:
+            self.set_auto_exposure_strategy(strategy)
+        self.set_exposure(
+            bool(controls.get('AeEnable', False)),
+            controls.get('ExposureTime', self.metadata.get('ExposureTime', 10000)),
+            controls.get('AnalogueGain', self.metadata.get('AnalogueGain', 1)),
+            controls.get('ExposureValue', 0))
+
+    def release(self):
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            try:
+                stream.close()
+            except (AttributeError, OSError):
+                pass
+        raw, self.raw = self.raw, None
+        if raw is not None:
+            raw.close()
+        camera, self.camera = self.camera, None
+        if camera is not None:
+            camera.close()
 
 
 def enumerate_zwo_cameras(module=None, library=None):

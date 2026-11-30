@@ -165,6 +165,21 @@ resolution/FPS choices come directly from the driver. Controls that a selected
 backend does not report are shown as unavailable rather than populated with a
 different camera's defaults.
 
+### Legacy Raspberry Pi camera mode (Buster/MMAL)
+
+Raspberry Pi OS Buster systems that cannot run Picamera2 can use the optional
+`picamera:0` backend. The dashboard discovers it only when no Picamera2 camera
+is available and the firmware reports `detected=1`; it remains alongside ZWO
+and V4L2 choices and never replaces those backends. It uses the installed
+`python3-picamera`/MMAL stack, publishes compatible sensor-derived resolution
+presets, supports automatic or manual shutter control, and offers the same
+low-light integration versus frame-budget choice. MMAL analogue gain is
+reported but direct manual gain is correctly shown as unavailable.
+
+Enable the Buster camera interface with `sudo raspi-config nonint do_camera 0`
+and reboot. A working legacy camera should then report `supported=1 detected=1`
+from `vcgencmd get_camera` before it is selected in the dashboard.
+
 The standalone diagnostic uses port 8010 and must remain stopped during normal
 port-8000 operation because ASICamera2 camera ownership is exclusive.
 

@@ -39,6 +39,11 @@
   and raised gain to 100 in the dark test scene. Actual processing was 14-16
   FPS, so the exposure budget is enforced but USB/processing throughput remains
   an independent limit.
+- Configuration B is a Buster/MMAL system, so a separate optional `picamera:0`
+  backend now supports its OV5647 CSI camera without replacing ZWO, V4L2 or the
+  Picamera2 backend used on current operating systems. Firmware detection and a
+  standalone 640x480 `raspistill` capture passed after enabling camera support;
+  full dashboard capture is the next live deployment check.
   The authoritative queue is [TODO.md](TODO.md).
 
 The sections below preserve earlier Configuration A and optical-control evidence.

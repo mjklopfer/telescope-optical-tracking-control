@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import patch
 
-from camera_sources import ZwoCapture, enumerate_zwo_cameras
+from camera_sources import (LegacyPiCapture, ZwoCapture,
+                            enumerate_legacy_picamera, enumerate_zwo_cameras)
 
 
 class FakeCamera:
@@ -78,7 +79,74 @@ class FakeAsi:
     Camera = FakeCamera
 
 
+class FakeLegacyFrame:
+    def __init__(self):
+        import numpy as np
+        self.array = np.zeros((480, 640, 3), dtype=np.uint8)
+
+
+class FakeLegacyArray:
+    def __init__(self, camera, size):
+        self.camera, self.size, self.closed = camera, size, False
+
+    def truncate(self, value):
+        self.truncated = value
+
+    def seek(self, value):
+        self.position = value
+
+    def close(self):
+        self.closed = True
+
+
+class FakeLegacyCamera:
+    MAX_RESOLUTION = (2592, 1944)
+    MAX_SHUTTER_SPEED = 6000000
+
+    def __init__(self):
+        self.resolution = None
+        self.framerate = None
+        self.framerate_range = None
+        self.shutter_speed = 0
+        self.exposure_mode = 'auto'
+        self.exposure_compensation = 0
+        self.exposure_speed = 25000
+        self.analog_gain = 2
+        self.digital_gain = 1
+        self.closed = False
+
+    def capture_continuous(self, raw, format, use_video_port):
+        return iter([FakeLegacyFrame()])
+
+    def close(self):
+        self.closed = True
+
+
+class FakeLegacyModule:
+    PiCamera = FakeLegacyCamera
+
+
 class CameraSourceTests(unittest.TestCase):
+    @patch('camera_sources.subprocess.run')
+    def test_legacy_picamera_inventory_and_capture(self, run):
+        run.return_value.stdout = 'supported=1 detected=1, libcamera interfaces=0\n'
+        cameras = enumerate_legacy_picamera(module=FakeLegacyModule())
+        self.assertEqual(cameras[0]['device'], 'picamera:0')
+        self.assertEqual(cameras[0]['transport'], 'picamera-legacy')
+        capture = LegacyPiCapture(
+            'picamera:0', 640, 480, 30,
+            module=FakeLegacyModule(), array_class=FakeLegacyArray)
+        self.assertFalse(capture.capabilities()['manual_gain'])
+        capture.start(True, 10000, 1, 'frame-rate', 0)
+        self.assertEqual(capture.auto_exposure_limit_us, 33333)
+        ok, frame = capture.read()
+        self.assertTrue(ok)
+        self.assertEqual(frame.shape, (480, 640, 3))
+        self.assertEqual(capture.metadata['ExposureTime'], 25000)
+        camera = capture.camera
+        capture.release()
+        self.assertTrue(camera.closed)
+
     def test_zwo_inventory_has_transport_roles_and_presets(self):
         fake = FakeAsi()
         cameras = enumerate_zwo_cameras(module=fake, library='fake-sdk.so')

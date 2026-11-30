@@ -14,8 +14,8 @@ experiments remain in the investigation log, not in this queue.
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
 - [ ] Perform a physical Picamera2 validation of dynamically reported sensor
-  modes and both automatic-exposure strategies. Unit coverage is complete, but
-  the current Configuration B host has only the ZWO camera attached.
+  modes and both automatic-exposure strategies on a current Picamera2 system.
+  The Buster host instead uses the separately supported legacy MMAL backend.
 - [x] Install and verify the dashboard user service on Configuration B with the ZWO
   environment profile. Port 8000 and advancing frames returned within one minute
   after reboot without launching the port-8010 lab.
@@ -77,6 +77,10 @@ experiments remain in the investigation log, not in this queue.
 - [x] Normalize camera capability reporting across ZWO, Picamera2 and V4L2,
   including live Picamera2 sensor-mode publication, backend-specific mode
   provenance and explicit unavailable controls.
+- [x] Add an optional Buster/MMAL `picamera:0` backend that is discovered only
+  when Picamera2 is unavailable. Preserve ZWO/V4L2 in parallel and expose only
+  the shutter, automatic gain and frame-duration behaviors the legacy API can
+  actually provide.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.
