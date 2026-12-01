@@ -34,7 +34,7 @@ host:
 - synthetic Moon, moving-object, transfer-function and hybrid test modes;
 - JSONL audit logging, telemetry charts and API/MCP observation endpoints.
 
-At **1280×960**, the Raspberry Pi 3B+ with a ZWO ASI120MM Mini and 50 mm spotter delivered **8.43 preview FPS** over the LAN during a 30-second vector-tracking run. The camera worker acquired **13.99 FPS** and the tracker processed **8.47 FPS** (median rates, 15 FPS requested). The earlier serial build delivered about **1.5 processed FPS** with a full-resolution template lock. The selected camera now feeds a three-frame buffer. Tracking takes the newest image, and viewers share an on-demand JPEG of the processed frame. [Measurements and run traces](docs/evidence/2026-12-01-camera-throughput/README.md)
+At **1280×960**, the Raspberry Pi 3B+ with a ZWO ASI120MM Mini and 50 mm spotter delivered **8.43 preview FPS** over the LAN during a 30-second vector-tracking run. The camera worker acquired **13.99 FPS** and the tracker processed **8.47 FPS** (median rates, 15 FPS requested). The earlier serial build delivered about **1.5 processed FPS** with a full-resolution template lock. The selected camera now feeds a configurable acquisition ring (8, 16 or 24 frames). Tracking takes the newest image, and viewers share an on-demand JPEG of the processed frame. [Measurements and run traces](docs/evidence/2026-12-01-camera-throughput/README.md)
 
 Coordinated vector tracking is the default. **Independent axes** remains available beside Start Tracking. In one bounded intercept, vertical error fell from +82.5 to +9.6 pixels without crossing zero. The later diagonal run improved throughput but finished about 85 pixels from center. The next comparison repeats matched approaches along each calibrated mount axis. Sustained moving-target acceptance and celestial arc guidance remain open. [Tracking plan](docs/VECTOR-TRACKING-IMPLEMENTATION-PLAN.md)
 
@@ -234,6 +234,7 @@ changes, mapping, tracking, link recovery and Emergency Stop.
 | `GET /api/camera-controls` | Active camera capabilities and values |
 | `POST /api/command` | Dashboard command API |
 | `GET /video_feed` | Lightweight MJPEG preview |
+| `WS /ws/preview?compact=true` | Send a text request for the newest processed JPEG. An empty binary reply means no new frame within one second. |
 | `GET /api/frame/raw.jpg` | One processed frame without overlays |
 | `GET /api/frame/annotated.jpg` | One frame with tracking overlays |
 | `/ws` | Browser telemetry and control WebSocket |

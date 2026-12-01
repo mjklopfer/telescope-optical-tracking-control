@@ -25,16 +25,44 @@ import numpy as np
 class CameraFrameBuffer:
     """Continuously drain one device. Each consumer can skip to its newest frame."""
 
-    def __init__(self, device, source):
+    def __init__(self, device, source, capacity=16):
         self.device = device
         self.source = source
-        self.frames = deque(maxlen=3)
+        self.frames = deque(maxlen=self.validate_capacity(capacity))
         self.ready = threading.Condition()
         self.io_lock = threading.Lock()
         self.stopping = threading.Event()
         self.error = None
         self.worker = threading.Thread(target=self._run, name='camera-acquisition', daemon=True)
         self.worker.start()
+
+    @staticmethod
+    def validate_capacity(capacity):
+        if capacity not in (8, 16, 24):
+            raise ValueError('Select a buffer depth of 8, 16 or 24 frames')
+        return capacity
+
+    def resize(self, capacity):
+        with self.ready:
+            self.frames = deque(self.frames, maxlen=self.validate_capacity(capacity))
+
+    def recent(self, count):
+        """Return references to the newest samples, oldest first, without draining them."""
+        with self.ready:
+            return list(self.frames)[-count:] if count > 0 else []
+
+    def status(self):
+        with self.ready:
+            info = {'capacity': self.frames.maxlen, 'stored': len(self.frames),
+                    'sequence': 0, 'fps': None, 'age_ms': None}
+            if self.frames:
+                seq, stamp, image, _, fps = self.frames[-1]
+                age = (time.monotonic_ns() - stamp) / 1e6
+                fresh = fps and age <= max(3000., 3000. / fps)
+                info.update(sequence=seq, fps=fps if fresh else None, age_ms=age,
+                            shape=list(image.shape), dtype=str(image.dtype),
+                            bytes=sum(sample[2].nbytes for sample in self.frames))
+            return info
 
     def _read(self):
         with self.io_lock:
@@ -73,6 +101,13 @@ class CameraFrameBuffer:
                     times.popleft()
                 fps = (len(times)-1)*1e9/(stamp-times[0]) if stamp > times[0] else None
                 with self.ready:
+                    if self.frames and (image.shape != self.frames[-1][2].shape or
+                                        image.dtype != self.frames[-1][2].dtype):
+                        self.frames.clear()
+                        times.clear()
+                        times.append(stamp)
+                        fps = None
+                    image.setflags(write=False)
                     self.frames.append((sequence, stamp, image, metadata, fps))
                     self.ready.notify_all()
         except Exception as error:

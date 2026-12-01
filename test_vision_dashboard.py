@@ -94,7 +94,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("setexposureslider(cameraauto.exposure_time_us)", dashboard)
         self.assertIn('id="exposurevalue"', dashboard)
         self.assertIn('three expected frame periods', dashboard)
-        self.assertIn('selected rate met; preview only (<8 fps)', dashboard)
+        self.assertIn('camera running faster than tracker', dashboard)
         self.assertIn('tracking ready (≥8 fps)', dashboard)
         self.assertNotIn('has not advanced for more than 1.5 seconds.`', dashboard)
         self.assertIn('white-space:nowrap', dashboard)
@@ -648,7 +648,7 @@ class VisionDashboardTests(unittest.TestCase):
                      'vision_dashboard_static' / 'index.html').read_text(
                          encoding='utf-8')
         self.assertIn('Array.isArray(data.objects)?data.objects:[]', dashboard)
-        self.assertIn('<img id="video" alt="Live tracking camera">', dashboard)
+        self.assertIn('<canvas id="video" aria-label="Live tracking camera"></canvas>', dashboard)
         self.assertIn("window.addEventListener('load'", dashboard)
         self.assertIn('CAMERA UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED',
                       dashboard)
@@ -2912,6 +2912,38 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(status['training_diagnostics']['azimuth'][
             'delta_pixels'], [2.0, -1.0])
         self.assertIn('motor_link', status)
+
+    def test_two_stage_motion_resize_preserves_diagonal_native_pixel_shift(self):
+        rng = np.random.RandomState(7)
+        coarse = rng.randint(0, 256, (120, 160), dtype=np.uint8)
+        frame = cv2.resize(coarse, (1280, 960), interpolation=cv2.INTER_LINEAR)
+        moved = np.roll(frame, (16, -24), axis=(0, 1))
+        engine = VisionDashboardEngine(source='synthetic')
+        engine._update_frame_motion(frame, 10.)
+        engine._update_frame_motion(moved, 10.1)
+        self.assertTrue(engine.frame_motion_state['available'])
+        def original_sample(image):
+            small = cv2.resize(image, (192, 144), interpolation=cv2.INTER_AREA).astype(np.float32)
+            return small - small.mean()
+        original, _ = cv2.phaseCorrelate(original_sample(frame), original_sample(moved))
+        measured = engine.frame_motion_state['shift_px']
+        # A correlation-grid pixel spans 6.67 native pixels here. Match the
+        # original subpixel estimate and also bound absolute native-image error.
+        np.testing.assert_allclose(measured, np.asarray(original) / .15, atol=.5)
+        np.testing.assert_allclose(measured, [-24, 16], atol=2.)
+
+    def test_focus_sampling_and_compact_preview_preserve_full_frame(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        pattern = np.random.RandomState(42).randint(0, 256, (960, 1280), dtype=np.uint8)
+        self.assertGreater(engine._focus_score(pattern),
+                           engine._focus_score(cv2.GaussianBlur(pattern, (7, 7), 2)))
+        engine.preview_gray = pattern
+        engine.telemetry['frame'] = 3
+        for compact, expected in ((True, (480, 640)), (False, (960, 1280))):
+            jpeg, seq = engine.frame_snapshot(compact=compact)
+            self.assertEqual(seq, 3)
+            self.assertEqual(cv2.imdecode(np.frombuffer(jpeg, np.uint8), 0).shape, expected)
+        self.assertEqual(len(engine.preview_times), 1)
 
     def test_one_shot_raw_and_annotated_frames_are_jpegs(self):
         engine = VisionDashboardEngine(source='synthetic')

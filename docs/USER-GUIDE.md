@@ -20,7 +20,10 @@ Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of co
 | Saved profiles | Save or recall the method and its tuning. Stop tracking before loading a profile. |
 | Independent-axis priority | Prioritize the axis with the larger calibrated mount error. Secondary scale zero waits to correct the smaller error. |
 
-**Tracking frame rate** measures processed tracking images. **Raw camera acquisition** measures frames returned by the selected camera worker. It keeps the three newest frames in memory. Processing takes the newest available, and preview encodes the processed image on demand. **Preview JPEG rate** counts distinct encoded images when a viewer requests them. Static focus measurements refresh twice per second at most.
+**Raw camera acquisition** counts complete frames delivered by the camera backend into its own circular buffer. **Tracking frame rate** counts processed frames. **This browser display rate** counts distinct preview images drawn by this tab. Each viewer can select full width, 640-pixel preview, or Off. The tracking image retains its full field and resolution. External MJPEG and full-resolution snapshot clients can continue using their existing endpoints.
+
+**Camera buffer** selects 8, 16 (default), or 24 frames for this session. The setting carries across camera and format switches. A depth change keeps the newest frames. A reopened camera starts a fresh ring using its new frame shape. The camera may pause while the driver switches formats. Each slot holds the backend's delivered array, such as ZWO RAW8 or OpenCV-decoded USB video. The tracker skips older frames whenever processing is slower. The skip counter counts samples bypassed by the tracker since the current camera opened. Frame age at publication measures elapsed time from buffer acquisition to the tracking result. The status API exposes the newest acquisition age separately, including while the tracker is busy. The ring provides timestamped history for future motion analysis. The current tracker uses individual frames. Focus is sampled across the field at most twice per second.
+
 
 ## Motion coordination
 

@@ -240,7 +240,7 @@ or WiFly configuration logic here.
 ## Current architecture
 
 ```text
-camera backend -> acquisition worker -> three-frame buffer -> tracker/centroid -> control law
+camera backend -> acquisition worker -> configurable acquisition ring (8, 16 or 24 frames) -> tracker/centroid -> control law
       |                                                   |
       +---------------- browser MJPEG/status ------------+
                                                           |

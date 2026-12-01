@@ -410,7 +410,7 @@ have separate implementation and acceptance steps below.
   so ZWO Primary tracking can run concurrently with CSI or V4L2 preview/imaging.
   A failure in one backend must not stop the others.
 - [x] Decouple the selected camera from processing. ZWO ASI, Picamera2/CSI,
-  legacy Picamera and V4L2 use a three-frame acquisition buffer. Preview encodes
+  legacy Picamera and V4L2 use a configurable acquisition ring (16 frames by default). Preview encodes
   the newest processed frame on demand outside the tracking loop. The API reports
   raw acquisition FPS, processed FPS, preview JPEG FPS, skipped input frames and
   age at publication. Full-resolution ZWO hardware was tested on December 1.
@@ -995,3 +995,5 @@ have separate implementation and acceptance steps below.
   camera simultaneously.
 - Do not reintroduce an ad-hoc boot-time `chmod`; install the vendor-scoped udev
   rule instead.
+
+- Evaluate timestamped short-window motion differences on reduced-size copies of ring frames. Compare motion estimates with unblended centroid measurements during shake, diagonal motion and reacquisition, including the CPU and memory cost on a Pi 3B+.

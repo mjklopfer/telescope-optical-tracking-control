@@ -92,3 +92,39 @@ Further tests must correlate relative image motion, finite motor targets and
 time-aligned encoder movement on both calibrated axes.
 
 [First run samples](buffered-intercept.json) · [Second run samples](buffered-intercept-refined.json)
+
+### Live buffer resizing and browser display check
+
+On the same Pi and ZWO, the running buffer filled at both 8 and 24 frames at
+640×480. Switching the camera to 1280×960 retained the selected 24-frame
+depth, populated all slots with 960×1280 uint8 arrays, and used 29,491,200
+bytes of image storage. Changing back to 16 retained the most recent samples
+and used 19,660,800 bytes. The camera reached about 14 FPS. Reconfiguring
+the camera entails a driver reopen. The tracker consumes the newest complete
+sample after the switch.
+
+In a desktop Chrome check the prior feature selection was reapplied with
+motor output off. Each browser mode had four seconds to settle followed by
+12 one-second status samples. Full and reduced previews used the same
+1280×960 tracking input and 15 FPS request.
+
+| Browser preview | Raw camera FPS | Processed FPS | Browser draw FPS | Frame age at publication |
+| --- | ---: | ---: | ---: | ---: |
+| Full width | 14.00 | 3.87 | 2.57 | 304 ms |
+| 640 px wide | 14.00 | 3.76 | 3.75 | 297 ms |
+| Off | 14.00 | 3.92 | Off | 299 ms |
+
+The target was locked at the end of all three windows. One live sample put
+210 ms in tracking and lock checks. The camera kept advancing in each
+window, including with the preview off. These runs measure different layers
+and do not establish an improvement in locked processing FPS over the earlier
+8.47 FPS run. Investigate the template search and full-resolution fallback
+on matched frames next.
+
+An isolated Pi timing comparison on a full-size image measured 46.5 ms
+for full-frame focus and 6.9 ms for sampled focus. A 160×120 motion grid
+failed the slow diagonal continuity regression. The deployed implementation
+retains the 192×144 correlation grid and uses an integer area reduction
+before the final resize. On the diagonal fixture, preparation took 11.3 ms
+versus 31.0 ms in the original single resize, and both recovered the applied
+40-by-20-pixel translation.

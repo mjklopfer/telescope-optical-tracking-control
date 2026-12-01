@@ -877,8 +877,11 @@ class VisionDashboardEngine:
         self.capture = None
         self.jpeg = None
         self.preview_gray = None
+        self.compact_preview = (None, None)
+        self.buffer_depth = 16
         self.preview_encoded_gray = None
         self.preview_lock = threading.Lock()
+        self.last_preview_stamp = None
         self.preview_times = deque(maxlen=120)
         self.camera_last_credible_gray = None
         self.camera_last_credible_mean = None
@@ -2402,7 +2405,7 @@ class VisionDashboardEngine:
     def _start_capture(self):
         device = self._open_capture()
         if not self.stop_event.is_set() and self.source in ('v4l2', 'picamera2', 'picamera', 'zwoasi'):
-            return CameraFrameBuffer(device, self.source)
+            return CameraFrameBuffer(device, self.source, self.buffer_depth)
         return device
 
     def _camera_control(self, method, *args):
@@ -7006,15 +7009,35 @@ class VisionDashboardEngine:
         return ((base_azimuth + step_azimuth) % 360,
                 base_elevation + step_elevation)
 
+    @staticmethod
+    def _focus_score(gray):
+        # Native pixel spacing preserves sensitivity to blur. Sample small patches
+        # across the field so an off-center feature still contributes.
+        height, width = gray.shape[:2]
+        if gray.size <= 320 * 240:
+            patches = [gray]
+        else:
+            patches = [gray[y:y + 80, x:x + 80]
+                       for y in np.linspace(0, max(0, height - 80), 4, dtype=int)
+                       for x in np.linspace(0, max(0, width - 80), 4, dtype=int)]
+        return float(np.mean([cv2.meanStdDev(cv2.Laplacian(patch, cv2.CV_16S))[1][0, 0] ** 2
+                              for patch in patches]))
+
     def _update_frame_motion(self, gray, observed_monotonic):
         """Estimate coherent output-side image translation between frames."""
         height, width = gray.shape[:2]
         scale = min(1.0, 192.0 / max(width, height))
-        sample = cv2.resize(
-            gray, (max(32, round(width * scale)),
-                   max(24, round(height * scale))),
-            interpolation=cv2.INTER_AREA).astype(np.float32)
+        started = time.monotonic()
+        size = (max(32, round(width * scale)), max(24, round(height * scale)))
+        # Retain the correlation grid used by the continuity checks. A cheap
+        # integer box reduction first avoids the expensive full-frame resize.
+        factor = 4 if scale <= .25 else 2 if scale <= .5 else 1
+        if factor > 1 and width % factor == height % factor == 0:
+            gray = cv2.resize(gray, (width // factor, height // factor),
+                              interpolation=cv2.INTER_AREA)
+        sample = cv2.resize(gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
         sample -= float(np.mean(sample))
+        prepared = time.monotonic()
         previous = self.frame_motion_reference
         previous_monotonic = self.frame_motion_state.get('monotonic')
         self.frame_motion_reference = sample
@@ -7023,14 +7046,14 @@ class VisionDashboardEngine:
                 'available': False, 'shift_px': [0.0, 0.0],
                 'response': 0.0, 'monotonic': float(observed_monotonic),
             }
-            return
+            return (prepared - started) * 1000, 0.0
         try:
             (shift_x, shift_y), response = cv2.phaseCorrelate(previous, sample)
         except cv2.error:
             response = 0.0
             shift_x = shift_y = 0.0
-        shift_x /= scale
-        shift_y /= scale
+        shift_x *= width / size[0]
+        shift_y *= height / size[1]
         credible = (math.isfinite(response) and response >= .08 and
                     math.isfinite(shift_x) and math.isfinite(shift_y) and
                     math.hypot(shift_x, shift_y) <= max(width, height) * .20)
@@ -7041,6 +7064,7 @@ class VisionDashboardEngine:
             'previous_monotonic': previous_monotonic,
             'monotonic': float(observed_monotonic),
         }
+        return (prepared - started) * 1000, (time.monotonic() - prepared) * 1000
 
     def _apply_live_backlash_takeup(self, marker, delta_azimuth,
                                     delta_elevation):
@@ -8145,7 +8169,8 @@ class VisionDashboardEngine:
                 statistics_done = time.monotonic()
                 # Use the tracker's frame timestamp so correlation can identify
                 # the exact pair of images even on slow full-resolution cycles.
-                self._update_frame_motion(gray, acquired_ns / 1e9)
+                motion_resize_ms, motion_compare_ms = self._update_frame_motion(gray, acquired_ns / 1e9)
+                motion_done = time.monotonic()
                 image_statistics = self.camera_last_credible_statistics
                 if cycle - self.audit_last_camera_sample >= 1.0:
                     self.audit_last_camera_sample = cycle
@@ -8307,7 +8332,7 @@ class VisionDashboardEngine:
                 mount_done = time.monotonic()
                 # The 4-neighbor Laplacian of a uint8 frame fits in int16.
                 if focus_sample_time is None or mount_done - focus_sample_time >= .5:
-                    focus_score = float(cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))[1][0, 0] ** 2)
+                    focus_score = self._focus_score(gray)
                     focus_sample_time = mount_done
                 focus_done = time.monotonic()
                 telemetry = {
@@ -8408,6 +8433,9 @@ class VisionDashboardEngine:
                              'focus', 'publication_prep')
                     telemetry['pipeline_ms'] = {name: round((end - start) * 1000, 3)
                                                 for name, start, end in zip(names, boundaries, boundaries[1:])}
+                    telemetry['frame_motion_detail_ms'] = {
+                        'prepare': motion_resize_ms, 'compare': motion_compare_ms,
+                        'audit': (tracking_start - motion_done) * 1000}
                     telemetry.update(raw_capture_fps=raw_fps, raw_frame_sequence=sequence,
                                      raw_frames_skipped=skipped,
                                      frame_age_at_publication_ms=(published - acquired_ns / 1e9) * 1000)
@@ -8506,6 +8534,11 @@ class VisionDashboardEngine:
     def snapshot(self):
         with self.lock:
             snapshot = dict(self.telemetry)
+            capture = self.capture
+            ring = capture.status() if isinstance(capture, CameraFrameBuffer) else None
+            snapshot['camera_buffer'] = ring
+            snapshot['camera_buffer_depth'] = self.buffer_depth
+            snapshot['raw_capture_fps'] = ring['fps'] if ring else None
             times = self.preview_times
             snapshot['preview_fps'] = ((len(times) - 1) / (times[-1] - times[0])
                                        if len(times) > 1 and times[-1] > times[0]
@@ -8630,7 +8663,7 @@ class VisionDashboardEngine:
                                             else 'DISABLED')
             return snapshot
 
-    def frame_snapshot(self, annotated=False):
+    def frame_snapshot(self, annotated=False, compact=False):
         """Return one current JPEG, optionally with server-side diagnostics.
 
         The raw variant is the processed tracking image (curve/orientation
@@ -8642,18 +8675,33 @@ class VisionDashboardEngine:
             with self.lock:
                 gray = self.preview_gray
                 state = self.snapshot() if annotated else self.telemetry
-            if gray is not None and gray is not self.preview_encoded_gray:
-                ok, encoded = cv2.imencode('.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
-                if not ok:
-                    raise RuntimeError('Preview JPEG encoding failed')
-                self.jpeg = encoded.tobytes()
-                self.preview_encoded_gray = gray
+            if compact and gray is not None and gray.shape[1] > 640 and not annotated:
+                original, jpeg = self.compact_preview
+                if original is not gray:
+                    height = max(1, round(gray.shape[0] * 640 / gray.shape[1]))
+                    small = cv2.resize(gray, (640, height), interpolation=cv2.INTER_AREA)
+                    ok, encoded = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+                    if not ok:
+                        raise RuntimeError('Compact preview encoding failed')
+                    jpeg = encoded.tobytes()
+                    self.compact_preview = gray, jpeg
+            else:
+                if gray is not None and gray is not self.preview_encoded_gray:
+                    ok, encoded = cv2.imencode('.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+                    if not ok:
+                        raise RuntimeError('Preview JPEG encoding failed')
+                    self.jpeg = encoded.tobytes()
+                    self.preview_encoded_gray = gray
+                jpeg = self.jpeg
+            # Count each source frame once, even if clients requested both sizes.
+            stamp = state.get('monotonic_ns', state.get('frame'))
+            if gray is not None and jpeg and stamp != self.last_preview_stamp:
+                self.last_preview_stamp = stamp
                 now = time.monotonic()
                 with self.lock:
                     self.preview_times.append(now)
                     while len(self.preview_times) > 1 and now - self.preview_times[0] > 3.:
                         self.preview_times.popleft()
-            jpeg = self.jpeg
         if not jpeg:
             raise RuntimeError('No current camera frame is available')
         if not annotated:
@@ -8747,7 +8795,11 @@ class VisionDashboardEngine:
     def _command_impl(self, message):
         action = message.get('action')
         with self.lock:
-            if action == 'select_track':
+            if action == 'set_camera_buffer_depth':
+                self.buffer_depth = CameraFrameBuffer.validate_capacity(message.get('frames'))
+                if isinstance(self.capture, CameraFrameBuffer):
+                    self.capture.resize(self.buffer_depth)
+            elif action == 'select_track':
                 self.tracker.select(message['track_id'])
                 self._manual_target_changed('Target lock manually changed')
             elif action == 'select_at':
@@ -8982,6 +9034,28 @@ def create_app(engine, static_directory=None):
             headers={'Cache-Control': 'no-store',
                      'X-Telescope-Frame': str(frame_number),
                      'X-Telescope-Annotations': ('server' if annotated else 'none')})
+
+    @app.websocket('/ws/preview')
+    async def browser_preview(websocket: WebSocket, compact: bool = False):
+        await websocket.accept()
+        last_frame = -1
+
+        def newest():
+            with engine.frame_ready:
+                advanced = engine.frame_ready.wait_for(
+                    lambda: engine.stop_event.is_set() or (engine.preview_gray is not None and
+                    engine.telemetry.get('frame', -1) != last_frame), timeout=1.)
+            if not advanced or engine.stop_event.is_set():
+                return b'', last_frame
+            return engine.frame_snapshot(compact=compact)
+
+        try:
+            while not engine.stop_event.is_set():
+                await websocket.receive_text()
+                jpeg, last_frame = await asyncio.get_running_loop().run_in_executor(None, newest)
+                await websocket.send_bytes(jpeg)
+        except (WebSocketDisconnect, OSError):
+            pass
 
     @app.get('/api/frame/raw.jpg')
     def raw_frame():

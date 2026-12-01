@@ -240,11 +240,15 @@
           </div>
           <p class="small">This is not cosmetic-only: it transforms the image coordinates used by the preview, click-to-lock and optical tracking. Applying it clears the current feature lock. Camera-to-mount mappings are stored separately for each orientation.</p>
         </fieldset>
+        <div class="row">
+          <label>Browser preview<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
+          <label>Camera buffer<select id="cameraBufferDepth"><option>8</option><option selected>16</option><option>24</option></select> frames</label>
+        </div>
         <div class="video-wrap">
-          <img id="video" alt="Live tracking camera">
+          <canvas id="video" aria-label="Live tracking camera"></canvas>
           <canvas id="overlay"></canvas>
           <span id="modeWatermark">LIVE CAMERA</span>
-          <div id="videoStaleOverlay"><div>CAMERA FRAME STALE — NO LIVE VIDEO<small id="videoStaleText">Waiting for a current camera frame.</small></div></div>
+          <div id="videoStaleOverlay"><div><span id="previewStatusTitle">WAITING FOR LIVE VIDEO</span><small id="videoStaleText">Waiting for a current camera frame.</small></div></div>
         </div>
         <p id="videoHelp" style="color:var(--muted)">Click the image to select a tracking target.</p>
         <section class="overlay-guide" aria-label="Image overlay and encoder marker reference">
@@ -539,13 +543,15 @@
           <span>Y error</span><b id="liveDy">—</b>
           <span>Tracking frame rate</span><b id="liveFps">—</b>
           <span>Raw camera acquisition</span><b id="rawCaptureRate">—</b>
-          <span>Preview JPEG rate</span><b id="previewRate">—</b>
+          <span>This browser display rate</span><b id="previewRate">—</b>
+          <span>Frames skipped by tracker</span><b id="trackerSkips">—</b>
+          <span>Frame age at publication</span><b id="publicationAge">—</b>
           <span>Processed frame interval</span><b id="liveFrameInterval">—</b>
           <span>Requested rate / frame budget</span><b id="liveRequestedRate">—</b>
           <span>Camera exposure duration</span><b id="liveExposureDuration">—</b>
-          <span>Integrated capture / processing cycle</span><b id="liveProcessingCycle">—</b>
-          <span>Camera-rate status</span><b id="liveFpsStatus">—</b>
-          <span>Rate-limiter evidence</span><b id="liveFpsLimiter">—</b>
+          <span>Tracker cycle</span><b id="liveProcessingCycle">—</b>
+          <span>Acquisition status</span><b id="liveFpsStatus">—</b>
+          <span>Timing</span><b id="liveFpsLimiter">—</b>
           <span>Motor link</span><b id="liveLink">—</b>
           <span>Camera device</span><b id="liveCamera">—</b>
           <span>Exposure</span><b id="liveExposure">—</b>
@@ -712,7 +718,12 @@
     let socket;
     let roiStart=null,roiCurrent=null;
     let lastFrameNumber=null,lastFrameAdvanceMs=0,lastCameraState='STARTING';
-    let videoReconnectTimer=null,videoReconnectAttempts=0;
+    let previewSocket = null;
+    let previewRetry = null;
+    let lastDrawMs = 0;
+    let displayTimes = [];
+    const previewSize = document.getElementById('previewSize');
+    const videoCtx = video.getContext('2d');
     const manualExposureStorageKey='telescopeTracking.manualExposureTimeUs';
 
     function rememberedManualExposure(){
@@ -735,20 +746,61 @@
       setExposureSlider(remembered,{syncNumber:true});return true;
     }
 
-    function reconnectVideo(reason='Live video stream ended.') {
-      if(videoReconnectTimer)return;
-      video.dataset.failed='1';
-      videoReconnectAttempts+=1;
-      showStaleFrame(`${reason} Reconnecting video stream (attempt ${videoReconnectAttempts})…`);
-      videoReconnectTimer=setTimeout(()=>{
-        videoReconnectTimer=null;
-        video.src=`/video_feed?reconnect=${Date.now()}`;
-      },Math.min(3000,500+videoReconnectAttempts*250));
-    }
-    function videoConnected(){
-      video.dataset.failed='';videoReconnectAttempts=0;drawOverlay();
-      if(lastFrameAdvanceMs&&Date.now()-lastFrameAdvanceMs<=frameStaleAfterMs(state))
-        document.getElementById('videoStaleOverlay').hidden=true;
+    function openPreview() {
+      clearTimeout(previewRetry);
+      const old = previewSocket;
+      previewSocket = null;
+      if (old) old.close();
+      displayTimes = [];
+      lastDrawMs = 0;
+      video.dataset.failed = '1';
+      if (previewSize.value === 'off' || document.hidden) {
+        showStaleFrame('Browser preview paused.');
+        return;
+      }
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const stream = new WebSocket(`${protocol}//${location.host}/ws/preview?compact=${previewSize.value === 'compact'}`);
+      previewSocket = stream;
+      stream.onopen = () => stream.send('next');
+      stream.onmessage = async event => {
+        let image, url;
+        try {
+          if (event.data.size) {
+            if (typeof createImageBitmap === 'function') {
+              image = await createImageBitmap(event.data);
+            } else {
+              url = URL.createObjectURL(event.data);
+              image = new Image();
+              image.src = url;
+              await image.decode();
+            }
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            if (stream !== previewSocket) return;
+            if (video.width !== image.width || video.height !== image.height) {
+              video.width = image.width;
+              video.height = image.height;
+            }
+            videoCtx.drawImage(image, 0, 0);
+            lastDrawMs = performance.now();
+            displayTimes.push(lastDrawMs);
+            displayTimes = displayTimes.filter(t => lastDrawMs - t <= 3000);
+            video.dataset.failed = '';
+            if (state) updateFrameFreshness(state);
+          }
+          if (stream === previewSocket && stream.readyState === WebSocket.OPEN) stream.send('next');
+        } catch {
+          stream.close();
+        } finally {
+          if (image && image.close) image.close();
+          if (url) URL.revokeObjectURL(url);
+        }
+      };
+      stream.onclose = () => {
+        if (previewSocket !== stream) return;
+        video.dataset.failed = '1';
+        showStaleFrame('Browser preview disconnected. Reconnecting…');
+        previewRetry = setTimeout(openPreview, 1000);
+      };
     }
 
     function send(message) {
@@ -783,7 +835,7 @@
 
     function connect() {
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-      socket.onopen = () => {setSocket('CONNECTED', true);if(video.dataset.failed)reconnectVideo('Dashboard reconnected.');};
+      socket.onopen = () => {setSocket('CONNECTED', true);};
       socket.onclose = () => { setSocket('DISCONNECTED', false);showStaleFrame('Dashboard connection lost; video freshness cannot be verified.');setTimeout(connect, 1500); };
       socket.onerror = () => {setSocket('ERROR', false);showStaleFrame('Dashboard connection error; video freshness cannot be verified.');};
       socket.onmessage = event => {
@@ -796,10 +848,16 @@
       const badge = document.getElementById('socketBadge'); badge.textContent = text;
       badge.className = `badge ${good ? 'locked' : 'lost'}`;
     }
-    function showStaleFrame(message){const panel=document.getElementById('videoStaleOverlay');panel.hidden=false;document.getElementById('videoStaleText').textContent=message;}
+    function showStaleFrame(message) {
+      document.getElementById('videoStaleOverlay').hidden = false;
+      document.getElementById('previewStatusTitle').textContent =
+        previewSize.value === 'off' ? 'BROWSER PREVIEW OFF' :
+        video.dataset.failed ? 'WAITING FOR BROWSER PREVIEW' : 'CAMERA FRAME STALE — NO LIVE VIDEO';
+      document.getElementById('videoStaleText').textContent = message;
+    }
     function frameStaleAfterMs(data){const requested=Number(data?.camera_settings?.fps);return Math.max(1500,3000/(Number.isFinite(requested)&&requested>0?requested:20));}
     function frameStaleText(data){const seconds=frameStaleAfterMs(data)/1000;return `Frame ${lastFrameNumber??'—'} has not advanced for more than ${seconds.toFixed(seconds<2?1:0)} seconds (three expected frame periods, minimum 1.5 seconds).`;}
-    function updateFrameFreshness(data){const now=Date.now(),frame=Number(data.frame);lastCameraState=String(data.state||'UNKNOWN');if(Number.isFinite(frame)&&frame!==lastFrameNumber){lastFrameNumber=frame;lastFrameAdvanceMs=now;}const staleState=/CAMERA OFFLINE|CAMERA RECOVERY|ERROR/.test(lastCameraState);if(staleState||!lastFrameAdvanceMs||now-lastFrameAdvanceMs>frameStaleAfterMs(data)){showStaleFrame(staleState?`${lastCameraState}: ${data.error||'No new camera frame.'}`:frameStaleText(data));}else{document.getElementById('videoStaleOverlay').hidden=true;}}
+    function updateFrameFreshness(data){if(previewSize.value==='off'||video.dataset.failed)return;const now=Date.now(),frame=Number(data.frame);lastCameraState=String(data.state||'UNKNOWN');if(Number.isFinite(frame)&&frame!==lastFrameNumber){lastFrameNumber=frame;lastFrameAdvanceMs=now;}const staleState=/CAMERA OFFLINE|CAMERA RECOVERY|ERROR/.test(lastCameraState);if(staleState||!lastFrameAdvanceMs||now-lastFrameAdvanceMs>frameStaleAfterMs(data)){showStaleFrame(staleState?`${lastCameraState}: ${data.error||'No new camera frame.'}`:frameStaleText(data));}else{document.getElementById('videoStaleOverlay').hidden=true;}}
 
     function update(data) {
       state = data;
@@ -833,7 +891,9 @@
       document.getElementById('dy').textContent = fmt(data.error_y_px, ' px');
       document.getElementById('fps').textContent = fmt(data.capture_fps, ' FPS');
       document.getElementById('rawCaptureRate').textContent = fmt(data.raw_capture_fps, ' FPS');
-      document.getElementById('previewRate').textContent = fmt(data.preview_fps, ' FPS');
+      document.getElementById('cameraBufferDepth').value = String(data.camera_buffer_depth || 16);
+      document.getElementById('trackerSkips').textContent = data.camera_buffer ? data.raw_frames_skipped ?? '—' : '—';
+      document.getElementById('publicationAge').textContent = fmt(data.frame_age_at_publication_ms, ' ms');
       document.getElementById('latency').textContent = fmt(data.processing_ms, ' ms');
       document.getElementById('frame').textContent = data.frame;
       document.getElementById('recordPath').textContent = data.record_path || '—';
@@ -946,8 +1006,19 @@
       document.getElementById('recoverTelescopeLink').disabled=!hil.available||recovering;
       const jogOrientation=data.manual_jog_orientation||{};[['manualJogHorizontalReversed','horizontal_reversed'],['manualJogVerticalReversed','vertical_reversed']].forEach(([id,key])=>{const element=document.getElementById(id),reported=Boolean(jogOrientation[key]);if(element.dataset.pending){if(element.dataset.applied==='1'&&element.checked===reported){delete element.dataset.pending;delete element.dataset.applied;}}else{element.checked=reported;}});
       const azPos=hil.encoder_positions?.Azimuth,elPos=hil.encoder_positions?.Elevation,encoderUnavailable=bridgeRestarting?'Bridge recovery in progress':(hil.connection==='live'?'Waiting for encoder reply':'Telescope / Bridge unavailable');document.getElementById('manualAzEncoder').textContent=azPos?`${azPos.encoder} counts / ${Number(azPos.raw_degrees).toFixed(5)}°`:`NO CURRENT VALUE — ${encoderUnavailable}`;document.getElementById('manualElEncoder').textContent=elPos?`${elPos.encoder} counts / ${Number(elPos.raw_degrees).toFixed(5)}°`:`NO CURRENT VALUE — ${encoderUnavailable}`;const positionAges=[azPos?.age_seconds,elPos?.age_seconds].filter(Number.isFinite);document.getElementById('manualEncoderAge').textContent=positionAges.length?`${Math.max(...positionAges).toFixed(2)} s (${azPos?.live&&elPos?.live?'live':'stale'})`:'No encoder packets received';if(manualJogOrigin&&azPos&&elPos){const da=((Number(azPos.raw_degrees)-manualJogOrigin.az+540)%360)-180,de=Number(elPos.raw_degrees)-manualJogOrigin.el;document.getElementById('manualJogDelta').textContent=`AZ ${da>=0?'+':''}${da.toFixed(5)}°; EL ${de>=0?'+':''}${de.toFixed(5)}°`;}
-      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=Number(data.capture_fps),requestedFps=Number(data.camera_settings?.fps),selectedRateMet=Number.isFinite(achievedFps)&&Number.isFinite(requestedFps)&&achievedFps>=requestedFps*.8;document.getElementById('liveFpsStatus').textContent=!Number.isFinite(achievedFps)?'Waiting for frames':(achievedFps>=8?'Tracking ready (≥8 FPS)':(selectedRateMet?'Selected rate met; preview only (<8 FPS)':`Below selected ${Number.isFinite(requestedFps)?requestedFps.toFixed(2):'—'} FPS rate`));document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');const targetExposure=data.target_lock_exposure||{},targetExposureEnabled=document.getElementById('targetLockExposureEnabled'),targetExposureTimeout=document.getElementById('targetLockExposureTimeout');if(!targetExposureEnabled.dataset.pending)targetExposureEnabled.checked=targetExposure.enabled!==false;if(!targetExposureTimeout.dataset.pending&&targetExposure.timeout_seconds!=null)targetExposureTimeout.value=String(targetExposure.timeout_seconds);document.getElementById('targetLockExposureStatus').textContent=targetExposure.active?`${targetExposure.status||'Exposure frozen.'} ${Number(targetExposure.remaining_seconds||0).toFixed(1)} seconds remain.`:(targetExposure.status||'Target-lock exposure status unavailable.');
-      const liveActualFrameMs=Number.isFinite(achievedFps)&&achievedFps>0?1000/achievedFps:null,liveRequestedFrameMs=Number.isFinite(requestedFps)&&requestedFps>0?1000/requestedFps:null,liveExposureUs=Number(data.camera_auto?.exposure_time_us),liveProcessingMs=Number(data.processing_ms);document.getElementById('liveFrameInterval').textContent=Number.isFinite(liveActualFrameMs)?`${liveActualFrameMs.toFixed(1)} ms`:'—';document.getElementById('liveRequestedRate').textContent=Number.isFinite(requestedFps)?`${requestedFps.toFixed(2)} FPS / ${liveRequestedFrameMs.toFixed(2)} ms`:'—';document.getElementById('liveExposureDuration').textContent=Number.isFinite(liveExposureUs)?`${(liveExposureUs/1000).toFixed(3)} ms (${Math.round(liveExposureUs)} µs)`:'—';document.getElementById('liveProcessingCycle').textContent=Number.isFinite(liveProcessingMs)?`${liveProcessingMs.toFixed(1)} ms`:'—';let liveRateEvidence='Waiting for timing evidence';if(Number.isFinite(liveActualFrameMs)&&Number.isFinite(liveRequestedFrameMs)&&Number.isFinite(liveExposureUs)&&Number.isFinite(liveProcessingMs)){const exposureMs=liveExposureUs/1000;if(exposureMs>liveRequestedFrameMs)liveRateEvidence=`EXPOSURE-LIMITED — ${exposureMs.toFixed(2)} ms exceeds the ${liveRequestedFrameMs.toFixed(2)} ms frame budget`;else if(liveProcessingMs>liveRequestedFrameMs)liveRateEvidence=`CAPTURE / PROCESSING-LIMITED — exposure ${exposureMs.toFixed(2)} ms is within budget, but the measured integrated cycle is ${liveProcessingMs.toFixed(1)} ms`;else if(achievedFps<requestedFps*.8)liveRateEvidence='TRANSPORT / SCHEDULING-LIMITED — exposure and measured processing are within budget; inspect camera delivery and USB timing';else liveRateEvidence='SELECTED RATE IS BEING MET';}document.getElementById('liveFpsLimiter').textContent=liveRateEvidence;document.getElementById('liveFpsStatus').textContent=!Number.isFinite(achievedFps)?'Waiting for frames':`${achievedFps.toFixed(2)} FPS actual (${Number.isFinite(liveActualFrameMs)?liveActualFrameMs.toFixed(1):'—'} ms/frame) versus ${Number.isFinite(requestedFps)?requestedFps.toFixed(2):'—'} FPS requested`;
+      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=data.capture_fps,requestedFps=data.camera_settings?.fps;document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');const targetExposure=data.target_lock_exposure||{},targetExposureEnabled=document.getElementById('targetLockExposureEnabled'),targetExposureTimeout=document.getElementById('targetLockExposureTimeout');if(!targetExposureEnabled.dataset.pending)targetExposureEnabled.checked=targetExposure.enabled!==false;if(!targetExposureTimeout.dataset.pending&&targetExposure.timeout_seconds!=null)targetExposureTimeout.value=String(targetExposure.timeout_seconds);document.getElementById('targetLockExposureStatus').textContent=targetExposure.active?`${targetExposure.status||'Exposure frozen.'} ${Number(targetExposure.remaining_seconds||0).toFixed(1)} seconds remain.`:(targetExposure.status||'Target-lock exposure status unavailable.');
+      const rawRate = data.raw_capture_fps, budget = requestedFps > 0 ? 1000 / requestedFps : null;
+      const exposureUs = data.camera_auto?.exposure_time_us;
+      document.getElementById('liveFrameInterval').textContent = fmt(achievedFps > 0 ? 1000 / achievedFps : null, ' ms');
+      document.getElementById('liveRequestedRate').textContent = budget ? `${fmt(requestedFps,' FPS')} / ${fmt(budget,' ms')}` : '—';
+      document.getElementById('liveExposureDuration').textContent = fmt(exposureUs == null ? null : exposureUs / 1000,' ms');
+      document.getElementById('liveProcessingCycle').textContent = fmt(data.processing_ms,' ms');
+      document.getElementById('liveFpsStatus').textContent = rawRate == null ? 'Waiting for camera samples' :
+        `${fmt(rawRate,' FPS')} into buffer · latest ${fmt(data.camera_buffer?.age_ms,' ms')} ago`;
+      document.getElementById('liveFpsLimiter').textContent = budget && exposureUs / 1000 > budget ? 'Exposure exceeds requested frame interval' :
+        rawRate > 0 && achievedFps > 0 && achievedFps < rawRate * .9 ? 'Camera running faster than tracker · newest frame used' :
+        (achievedFps >= 8 ? 'Tracking ready (≥8 FPS)' : 'Tracking updates below 8 FPS');
+
       const cameraRecovery=data.camera_recovery||{},cameraAuto=data.camera_auto||{},cameraLimits=cameraAuto.limits||{},autoExposure=document.getElementById('autoExposure'),exposureValue=document.getElementById('exposureValue'),manualExposure=document.getElementById('manualExposure'),manualGain=document.getElementById('manualGain'),agcLock=document.getElementById('agcLock');document.getElementById('cameraInventoryStatus').textContent=data.camera_inventory_status||'Camera discovery status unavailable.';document.getElementById('cameraRecoveryStatus').textContent=cameraRecovery.status||'Camera recovery status unavailable.';document.getElementById('recoverCamera').disabled=Boolean(cameraRecovery.in_progress);const applyCameraLimit=(element,label,limit,fallback)=>{const minimum=limit?.minimum??fallback[0],maximum=limit?.maximum??fallback[1];element.min=minimum;element.max=maximum;label.textContent=`(${minimum} to ${maximum})`;};applyCameraLimit(exposureValue,document.getElementById('exposureValueRange'),cameraLimits.ExposureTime,[100,1000000]);applyCameraLimit(manualExposure,document.getElementById('manualExposureRange'),cameraLimits.ExposureTime,[100,1000000]);applyCameraLimit(manualGain,document.getElementById('manualGainRange'),cameraLimits.AnalogueGain,[1,32]);if(!autoExposure.dataset.pending)autoExposure.checked=cameraAuto.enabled!==false;if(autoExposure.checked){setExposureSlider(cameraAuto.exposure_time_us);}else if(!exposureValue.dataset.pending){if(!restoreManualExposure())setExposureSlider(cameraAuto.manual_exposure_time_us??cameraAuto.exposure_time_us,{syncNumber:true});}if(manualExposure.dataset.applied&&cameraAuto.manual_exposure_time_us!=null&&Number(manualExposure.dataset.applied)===Number(cameraAuto.manual_exposure_time_us)){delete manualExposure.dataset.pending;delete manualExposure.dataset.applied;delete exposureValue.dataset.pending;}if(manualGain.dataset.applied&&cameraAuto.manual_analogue_gain!=null&&Math.abs(Number(manualGain.dataset.applied)-Number(cameraAuto.manual_analogue_gain))<.001){delete manualGain.dataset.pending;delete manualGain.dataset.applied;}if(!autoExposure.checked&&!manualExposure.dataset.pending&&cameraAuto.manual_exposure_time_us)setExposureSlider(cameraAuto.manual_exposure_time_us,{syncNumber:true});if(!manualGain.dataset.pending&&cameraAuto.manual_analogue_gain)manualGain.value=cameraAuto.manual_analogue_gain;autoExposure.disabled=!cameraAuto.available;exposureValue.disabled=!cameraAuto.available||autoExposure.checked;manualExposure.disabled=manualGain.disabled=!cameraAuto.available||autoExposure.checked;document.getElementById('applyExposure').disabled=!cameraAuto.available;agcLock.disabled=!cameraAuto.available;agcLock.textContent=cameraAuto.agc_locked?'UNLOCK AGC — RETURN TO AUTO':'LOCK AGC AT CURRENT LEVEL';agcLock.className=cameraAuto.agc_locked?'active-on':'';document.getElementById('agcLockStatus').textContent=cameraAuto.agc_locked?`AGC LOCKED — exposure ${cameraAuto.exposure_time_us??'—'} µs; analogue gain ${cameraAuto.analogue_gain!=null?Number(cameraAuto.analogue_gain).toFixed(2):'—'}.`:`AGC AUTO — current exposure ${cameraAuto.exposure_time_us??'—'} µs; analogue gain ${cameraAuto.analogue_gain!=null?Number(cameraAuto.analogue_gain).toFixed(2):'—'}.`;document.getElementById('liveExposure').textContent=cameraAuto.exposure_time_us?`${cameraAuto.exposure_time_us} µs${cameraAuto.enabled?' auto':' locked'}`:'—';document.getElementById('liveGain').textContent=cameraAuto.analogue_gain!=null?Number(cameraAuto.analogue_gain).toFixed(2):'—';document.getElementById('liveFocus').textContent=data.focus_score!=null?Number(data.focus_score).toFixed(1):'—';
       if(cameraLimits.ExposureTime?.minimum!=null&&cameraLimits.ExposureTime?.maximum!=null)document.getElementById('exposureValueRange').textContent=`(driver-reported ${cameraLimits.ExposureTime.minimum} to ${cameraLimits.ExposureTime.maximum})`;
       const cameraCapabilities=cameraAuto.capabilities||{},autoSupported=cameraCapabilities.automatic_exposure!==false&&cameraCapabilities.automatic_gain!==false,manualExposureSupported=cameraCapabilities.manual_exposure!==false,manualGainSupported=cameraCapabilities.manual_gain!==false;autoExposure.disabled=!cameraAuto.available||!autoSupported;exposureValue.disabled=!cameraAuto.available||autoExposure.checked||!manualExposureSupported;manualExposure.disabled=!cameraAuto.available||autoExposure.checked||!manualExposureSupported;manualGain.disabled=!cameraAuto.available||autoExposure.checked||!manualGainSupported;document.getElementById('applyExposure').disabled=!cameraAuto.available||(!autoExposure.checked&&!manualExposureSupported);agcLock.disabled=!cameraAuto.available||!autoSupported||!manualExposureSupported||!manualGainSupported;
@@ -1367,17 +1438,24 @@
     document.getElementById('syntheticScene').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('syntheticSceneButton').onclick=()=>{const e=document.getElementById('syntheticScene');send({action:'set_synthetic_scene',scene:e.value});if(e.value==='moon')send({action:'set_tracking_mode',mode:'feature-roi',algorithm:'TEMPLATE',lock_size:true});delete e.dataset.pending;};
     document.getElementById('windowSeconds').onchange=drawCharts;
-    setInterval(()=>{if(lastFrameAdvanceMs&&Date.now()-lastFrameAdvanceMs>frameStaleAfterMs(state))showStaleFrame(frameStaleText(state));},500);
-    video.onload=videoConnected;
-    video.onerror=()=>reconnectVideo('Browser lost the live video stream.');
+    setInterval(() => {
+      const readout = document.getElementById('previewRate');
+      const now = performance.now();
+      const times = displayTimes.filter(t => now - t <= 3000);
+      const rate = times.length > 1 ? (times.length - 1) * 1000 / (times[times.length - 1] - times[0]) : null;
+      readout.textContent = previewSize.value === 'off' ? 'Off' : fmt(rate, ' FPS');
+      if (previewSize.value === 'off') showStaleFrame('Browser preview paused.');
+      else if (lastDrawMs && now - lastDrawMs > frameStaleAfterMs(state)) {
+        video.dataset.failed = '1';
+        showStaleFrame('No fresh image displayed in this browser.');
+      }
+    }, 500);
+    previewSize.onchange = openPreview;
+    document.addEventListener('visibilitychange', openPreview);
+    document.getElementById('cameraBufferDepth').onchange = e =>
+      send({action:'set_camera_buffer_depth', frames:Number(e.target.value)});
     connect();
-    // An MJPEG response is intentionally endless. Starting it before the
-    // document load event keeps the browser's page-load indicator spinning,
-    // and a camera with no frames may send no bytes at all. Bring up the full
-    // status/control UI first, then attach the video stream independently.
-    window.addEventListener('load',()=>{
-      video.src=`/video_feed?initial=${Date.now()}`;
-    },{once:true});
+    window.addEventListener('load', openPreview, {once:true});
   </script>
 </body>
 </html>
