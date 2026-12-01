@@ -655,6 +655,12 @@ experiments remain in the investigation log, not in this queue.
   at dashboard startup. This closes the November 30 failure where a service
   restart retained the saved Candidate profiles but silently ran the aggressive
   default response until the operator manually loaded Candidate B again.
+- [x] Use live backlash engagement state to prevent finite-target wind-up.
+  Unconfirmed axes retain cumulative target advance so a bounded correction can
+  traverse mechanical slack. As soon as encoder motion confirms an engaged gear
+  face, subsequent finite corrections rebase from the current encoder position
+  rather than an old commanded target. A true reversal returns only that axis
+  to cumulative take-up until its new face is confirmed.
 
 - [x] Added an authoritative AI handoff and reusable test/tool catalog. They
   separate current facts, historical evidence, assumptions and release gates.

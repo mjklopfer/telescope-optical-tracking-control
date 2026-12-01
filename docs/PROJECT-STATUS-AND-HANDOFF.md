@@ -128,6 +128,15 @@ configuration. Restart validation must compare the
 active name and every control term, not merely confirm that the profile appears
 in the dropdown.
 
+Live convergence then exposed command wind-up coupled to backlash state. The
+finite target previously accumulated from its prior commanded position on every
+frame, even after encoder onset proved the gear face was engaged. This could
+leave the target materially ahead of the encoder and drive through the optical
+aim point. The target now accumulates per axis only while that axis has an
+unconfirmed backlash face. Once engaged, that axis rebases each finite
+correction from the current encoder; a reversal returns it to cumulative
+take-up only until the new face is confirmed.
+
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed
 containment guard sends Stop when an outward fixed-size ROI reaches a 10-pixel

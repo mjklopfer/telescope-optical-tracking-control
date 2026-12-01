@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import os
 import tempfile
 import time
@@ -1905,6 +1906,26 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(second[0], 180.04, places=6)
         self.assertAlmostEqual(first[1], 0.0, places=6)
         self.assertAlmostEqual(second[1], 0.0, places=6)
+
+    def test_rate_limited_target_rebases_from_encoder_after_face_engages(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_max_tracking_slew_deg_s = .08
+        engine.hil_dispatch_rate_hz = 4
+        marker = {'azimuth_degrees': 180.0, 'elevation_degrees': 0.0}
+        engine.hil_current_target = {
+            'azimuth_degrees': 180.10, 'elevation_degrees': 0.10}
+        engine.hil_backlash_state['azimuth']['engaged'] = True
+        engine.hil_backlash_state['elevation']['engaged'] = True
+
+        target = engine._rate_limited_optical_target(marker, .5, .5)
+
+        # Vector cap is 0.02 degrees total, based on the current encoder—not
+        # the stale target already 0.10 degrees ahead on both axes.
+        component = .02 / math.sqrt(2)
+        self.assertAlmostEqual(target[0], 180.0 + component, places=6)
+        self.assertAlmostEqual(target[1], component, places=6)
+        self.assertLess(target[0], 180.10)
+        self.assertLess(target[1], .10)
 
     def test_approach_taper_reduces_finite_target_step_near_center(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')

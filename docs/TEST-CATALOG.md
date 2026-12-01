@@ -43,6 +43,10 @@ is started.
 The Dynamic Tracking round-trip additionally asserts that the active profile
 name survives construction of a new engine, guarding against silent fallback to
 default gain/braking/taper values after a service restart.
+Backlash/convergence coverage separately proves that unconfirmed slack can
+accumulate bounded target steps, while an encoder-confirmed gear face rebases
+the next finite target from the current encoder and cannot retain a stale target
+ahead of the mount.
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;

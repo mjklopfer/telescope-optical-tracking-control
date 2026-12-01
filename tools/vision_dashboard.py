@@ -6002,14 +6002,24 @@ class VisionDashboardEngine:
         """
         desired_azimuth = (marker['azimuth_degrees'] + delta_azimuth) % 360
         desired_elevation = marker['elevation_degrees'] + delta_elevation
-        if self.hil_current_target:
-            base_azimuth = float(
-                self.hil_current_target['azimuth_degrees']) % 360
-            base_elevation = float(
-                self.hil_current_target['elevation_degrees'])
-        else:
-            base_azimuth = marker['azimuth_degrees'] % 360
-            base_elevation = marker['elevation_degrees']
+        # Accumulate only while an axis is traversing an unconfirmed backlash
+        # band. Once encoder motion proves that gear face is engaged, rebase
+        # every correction from the current encoder marker. Continuing to
+        # accumulate from the old target after engagement creates command
+        # wind-up and carries the mount through the optical aim point.
+        current = self.hil_current_target or {}
+        azimuth_engaged = bool(
+            self.hil_backlash_state['azimuth'].get('engaged'))
+        elevation_engaged = bool(
+            self.hil_backlash_state['elevation'].get('engaged'))
+        base_azimuth = (
+            marker['azimuth_degrees'] % 360
+            if azimuth_engaged or 'azimuth_degrees' not in current else
+            float(current['azimuth_degrees']) % 360)
+        base_elevation = (
+            marker['elevation_degrees']
+            if elevation_engaged or 'elevation_degrees' not in current else
+            float(current['elevation_degrees']))
         remaining_azimuth = (
             desired_azimuth - base_azimuth + 180) % 360 - 180
         remaining_elevation = desired_elevation - base_elevation
