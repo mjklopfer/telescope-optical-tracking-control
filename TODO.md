@@ -81,6 +81,14 @@ experiments remain in the investigation log, not in this queue.
   and application-managed backlash take-up. Record settling time, peak
   overshoot, reversal count and steady-state pixel error; retain the current
   values automatically when a candidate does not improve the closeout score.
+  Reproduced again in the November 30 **Encoder following error** plot: one
+  axis accumulated a smooth ramp, crossed the requested point with a sharp
+  braking reversal, overshot in the opposite direction, and then stopped with
+  a nonzero residual; the other axis showed repeated short reversal teeth
+  before flattening with its own offset. Treat this as a closed-loop response
+  defect, not graph noise. Acceptance requires bounded peak overshoot, no more
+  than one deliberate braking reversal per intercept, convergence into the
+  configured deadband, and near-zero steady residual without backlash chatter.
   Proposed implementation and operator workflow:
   1. Add **Tune Tracking Response** to the advanced-operation pull-down. Require
      a live target, fresh encoders and a valid measured/provisional 2x2 mapping;
@@ -129,6 +137,15 @@ experiments remain in the investigation log, not in this queue.
      without a matrix-sign change and improves or matches the baseline across
      all valid directions. Keep automatic tuning experimental until physically
      validated on both slow terrestrial and moving astronomical targets.
+- [ ] Physically validate **Independent Axis Candidate B - Dominant First**.
+  The implementation is complete and deployed: it compares calibrated
+  azimuth/elevation error in mount degrees, begins with the larger-error axis,
+  holds that choice until the other error exceeds it by a configurable
+  hysteresis ratio, and scales the secondary correction independently. The
+  initial experimental profile uses ratio `1.15` and secondary scale `0.0`.
+  Confirm acquisition time, axis-switch count, overshoot and target retention
+  against Candidate A. This is an optional independent-axis acquisition mode,
+  not a substitute for the coordinated-vector controller described below.
 - [ ] Physically validate the new default **Learn Azimuth only** operation. It
   must save the azimuth X/Y image vector plus positive/negative backlash,
   return to its starting encoder position, and stop without running elevation.
@@ -228,6 +245,17 @@ experiments remain in the investigation log, not in this queue.
 
 ## Camera and recording work
 
+- [ ] Replace the combined camera auto-control presentation with a
+  capability-driven exposure/gain state model. Where the selected driver
+  supports it, expose independent **Auto/Lock exposure** and **Auto/Lock gain**
+  controls, retain each last manual value, show the current camera-reported
+  value while automatic control is active, and make unsupported combinations
+  explicit rather than simulating hardware independence. Preserve the existing
+  working modes as named presets: fully automatic AE/AGC, lock both at current
+  values, and lock gain while software adjusts exposure. Add an exposure-only
+  lock with automatic gain only when the camera/SDK can provide it reliably.
+  A target-lock or learning freeze must snapshot and restore the exact prior
+  exposure/gain state, not collapse it into a single Boolean.
 - [ ] Replace Configuration B's incompatible OpenCV 3.2 AVI writer in Camera Capture
   Lab with a bounded FFmpeg recorder, then verify that the saved file decodes
   while preview and capture remain live.
@@ -386,6 +414,13 @@ experiments remain in the investigation log, not in this queue.
        Never infer the Sun or another celestial object from imagery alone. Solar
        selection must carry an explicit eye/equipment warning; this software
        cannot make unfiltered solar viewing safe.
+  - Put **Motion Coordination**, **Vector Output Method**, **Tracking
+    Behavior**, and the optional straight-vector/curved-arc model inside the
+    existing **Dynamic Tracking Parameters** menu. They are not implemented
+    controls today and must not appear as inert selectors. Once implemented,
+    include them in Dynamic Tracking named-profile save/load data, status
+    telemetry and audit logs so a recalled profile states exactly which motion
+    architecture produced its commands.
   - Present the active behavior, baseline source, confidence and commanded vector
     plus the Motion Coordination mode in the main tracking status. Changing
     either setting while motion is active must
@@ -407,6 +442,18 @@ experiments remain in the investigation log, not in this queue.
     credible samples. This **is** short-horizon prediction from observed motion;
     it is not an unlimited trajectory extrapolation, acceleration model, object
     classifier, or assumption that the path cannot change.
+  - Add an optional **observed curved-path / arc model** after the straight
+    moving-object vector is stable. Treat successive credible short vectors as
+    path segments and blend them with G-code-style look-ahead: fit a bounded
+    local circular arc or constant-turn-rate model, then command the tangent to
+    that path rather than repeatedly aiming at isolated segment endpoints. Use
+    a robust fit and compare it with the straight-vector residual; keep the
+    simpler straight vector unless the arc materially improves cross-track
+    error. Bound curvature, angular rate, look-ahead distance and confidence so
+    jitter or a lock jump cannot create a false turn. Fall back immediately to
+    the short-vector mode when support drops below the required sample count.
+    This spatial path arc is distinct from the controller's S-curve acceleration
+    ramp, which only smooths motor speed along whatever path was selected.
   - Use vector confidence and age to limit that bias. Reduce the horizon or blend
     toward Direct optical correction when recent samples curve, accelerate, disagree,
     become noisy, or approach the frame boundary. A credible new direction must
@@ -491,6 +538,18 @@ experiments remain in the investigation log, not in this queue.
     reversals, loss of Stop authority, encoder-gated dispatch or Bridge dropouts.
     A long-duration celestial run must still pass if optical corrections are
     temporarily absent but the bounded baseline remains valid.
+- [ ] Add durable Dynamic Tracking run capture and a first-pass parameter
+  estimator. The current browser graph histories disappear on reload, the live
+  `/api/status` and `/ws` payloads expose only the latest sample, and the existing
+  CSV omits synchronized encoder error, dispatched commands, backlash phase and
+  controller settings. Implement the rolling buffer, CSV/JSON download API,
+  deterministic offline analyzer, candidate-profile comparison and bounded A/B
+  validation specified in
+  [Dynamic Tracking System Identification](docs/DYNAMIC-TRACKING-SYSTEM-IDENTIFICATION.md).
+  Start with deadband/noise, delay, local axis gain, approach taper, braking and
+  directional backlash estimates. Never silently apply an estimate; display its
+  evidence/confidence, require operator confirmation and retain automatic
+  rollback to the previous named profile.
 - [ ] Make **Coordinated smooth two-axis motion** the default for optical and
   celestial tracking. Preserve the azimuth/elevation correction as one vector:
   scale both components by the same factor, dispatch both axes back-to-back

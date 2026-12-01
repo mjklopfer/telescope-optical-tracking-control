@@ -17,19 +17,20 @@ explicitly says so.
 
 | Request / defect | Status | Acceptance evidence or remaining work |
 | --- | --- | --- |
-| Distinguish a healthy Bridge heartbeat from a lost dashboard data client | Implemented; P0 soak pending | Reconnects only the dashboard client first, preserves target/ON intent, and escalates only if fresh encoders do not return. 124 dashboard tests and Pi deployment pass; a one-hour soak plus forced client, Bridge-process and telescope-network failures remains release-blocking. |
+| Distinguish a healthy Bridge heartbeat from a lost dashboard data client | Implemented; P0 soak pending | Reconnects only the dashboard client first, preserves target/ON intent, and escalates only if fresh encoders do not return. Current dashboard tests and Pi deployment pass; a one-hour soak plus forced client, Bridge-process and telescope-network failures remains release-blocking. |
 | Purple manual box | Implemented, live recheck pending | Hold freezes corrections; drag moves the manual point; release reseeds the feature tracker. Add explicit command/result status. |
 | Center selected point | Backend command exists; physical result unverified | Last command was accepted during a motor-link disruption. Add visible commanded/waiting/correcting/failure state and retest with fresh encoders. |
 | Finite mapped pixel-offset GoTo without continued feature recognition | Pending | Distinct from optical reseed/tracking; retain as an explicit future operation. |
 | Keep vibration, lost-lock and optional session-origin travel bound in mainline | Verified in code and deployed | UI controls, backend setters, filtering/reacquisition and travel clamp remain wired in the collapsed Dynamic Tracking Parameters menu. Physical tuning remains pending. |
 | Group image curve with candidate detector controls | Implemented | Consolidated under Detection and tracking image processing. |
-| Make Verify/Fine Tune behavior truthful | Implementing | Verify and ordinary Fine Tune use adaptive probe. Add separate known experimental six-trial Fine Tune choices. Tests pending. |
-| Load and verify saved calibration profiles | Implementing | Latest profile auto-load exists. Add explicit reload plus timestamped ten-day history selector. Tests pending. |
-| Retain calibration history for ten days | Implementing | Separate history file and snapshot loader in progress. Tests pending. |
-| Clarify Celestron slew levels 1–9 | Implemented | General Celestron scale; displayed degrees/second identified as COSMOS 90GT measured references. |
+| Make Verify/Fine Tune behavior truthful | Implemented UI/dispatch; physical acceptance pending | Verify and ordinary Fine Tune use the adaptive probe; the preserved six-trial refinement is explicitly experimental. The UI names missing prerequisites and tracking-active lockout instead of silently ignoring Run. |
+| Load and verify saved calibration profiles | Implemented; physical recheck pending | Latest profile auto-load and timestamped history selection exist. Verify does not silently replace the saved measurement. |
+| Retain calibration history for ten days | Implemented | Timestamped calibration snapshots are retained and exposed to the UI; expiry/history behavior remains covered by tests. |
+| Clarify Celestron slew levels 1–9 | Implemented | General Celestron scale; displayed degrees/second are labeled approximate implementation references that vary by mount and load. |
 | Separate motor-link status from optical correction authorization | Implemented and deployed | Tracking state now requires a current credible visible lock; the motor/encoder link remains independently supervised. |
 | Dynamic near-center response control | Implemented; physical tuning pending | Finite-target taper, ramps, PD/deadband, vibration and backlash-phase status are deployed. Native rate-band hybrid remains TODO. |
-| Save/load complete Dynamic Tracking parameter profiles | Implemented; physical comparison pending | Named JSON profiles round-trip controller, prediction, vibration, lost-lock, rate-limit and travel-bound settings. Loading an enabled bound rebases from fresh encoders. |
+| Save/load complete Dynamic Tracking parameter profiles | Implemented; physical comparison pending | Named JSON profiles round-trip controller, prediction, dominant-axis priority, vibration, lost-lock, rate-limit and travel-bound settings. Loading an enabled bound rebases from fresh encoders. |
+| Start independent-axis acquisition on the larger calibrated error | Implemented and deployed; physical A/B pending | Candidate B compares mount-space AZ/EL error, uses 1.15 switch hysteresis and initially suppresses the secondary axis. Current priority is exposed in telemetry. It is not coordinated-vector motion. |
 | Keep image and jog orientation semantics separate | Implemented | Image orientation changes preview/click/tracking coordinates and invalidates the current lock; jog-button reversal changes only operator controls. |
 | Make encoder-marker zero unambiguous | Implemented | The action is visual/session-relative only; it sends no motion and performs no telescope alignment. |
 | Verify feature reaches frame edge | Release blocker | Deployed 10-pixel outward feature-ROI Stop guard. Full virtual fixed-box/centroid behavior and four-edge physical acceptance remain open. |

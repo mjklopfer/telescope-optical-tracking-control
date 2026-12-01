@@ -50,7 +50,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("e.target.dataset.pending='1'", dashboard)
         self.assertIn("manualexposure').oninput", dashboard)
         self.assertIn("manualgain').oninput", dashboard)
-        self.assertIn('manual exposure to apply', dashboard)
+        self.assertIn('manual exposure request', dashboard)
         self.assertIn('editable settings, not readouts', dashboard)
         self.assertIn('low-light integration', dashboard)
         self.assertIn('maintain requested frame rate', dashboard)
@@ -59,11 +59,26 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('maximum tracking slew rate', dashboard)
         self.assertIn('rate 1 — approximately 0.0023°/s', dashboard)
         self.assertIn('rate 9 — approximately 2.91°/s', dashboard)
-        self.assertIn('zero encoder marker at center', dashboard)
+        self.assertIn('reset encoder marker to center', dashboard)
         self.assertIn('manual — center here', dashboard)
-        self.assertIn('common object overlay', dashboard)
+        self.assertIn('image overlay', dashboard)
         self.assertIn('function drawobjectidentityoverlay', dashboard)
-        self.assertIn('centroid cross = selected credible target', dashboard)
+        self.assertIn('selected target — box, id and centroid cross', dashboard)
+        self.assertIn("document.getelementbyid('gainlock').hidden=", dashboard)
+        self.assertIn('orientationprofilehistory=array.isarray(', dashboard)
+        self.assertNotIn(',history=array.isarray(data.orientation_profile_history)',
+                         dashboard)
+        self.assertIn('geometric error magnitude', dashboard)
+        self.assertIn('combined geometric rms', dashboard)
+        self.assertIn('static jitter — locked with no commanded or measured mount motion', dashboard)
+        self.assertIn("const staticjitter=data.state==='locked'", dashboard)
+        self.assertIn("staticsamples.reduce((sum,p)=>sum+p.x*p.x+p.y*p.y", dashboard)
+        self.assertIn('combined static-jitter rms', dashboard)
+        self.assertIn('x static-jitter rms', dashboard)
+        self.assertIn('y static-jitter rms', dashboard)
+        self.assertIn('tracking is active. click stop tracking before running verify or fine tune.', dashboard)
+        self.assertIn('needs a recent close/decent verify candidate', dashboard)
+        self.assertIn("learnorientation.disabled=boolean(operationblock)", dashboard)
         self.assertIn("rate:number(document.getelementbyid('manualjogspeed').value)", dashboard)
         self.assertIn('select the live camera', dashboard)
         self.assertIn('camera role', dashboard)
@@ -122,7 +137,10 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("action:'load_dynamic_tracking_profile'", dashboard)
         self.assertIn('slow finite target steps near center', dashboard)
         self.assertIn("action:'set_hil_approach_taper'", dashboard)
-        self.assertIn('align encoder marker to selected target — no motion', dashboard)
+        self.assertIn('start with the axis having the greatest calibrated error',
+                      dashboard)
+        self.assertIn("action:'set_hil_axis_priority'", dashboard)
+        self.assertIn('align encoder marker to target', dashboard)
         self.assertIn("action:'align_encoder_marker_to_selected_target'", dashboard)
         self.assertIn('recover telescope link', dashboard)
         self.assertIn("action:'recover_telescope_link'", dashboard)
@@ -729,6 +747,18 @@ class VisionDashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'integrate or frame-rate'):
             engine.set_camera_exposure(True, 0, 10000, 1, 'invalid')
 
+    def test_zwo_manual_gain_is_normalized_to_sdk_integer(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.source = 'zwoasi'
+        engine.device = 'zwoasi:0'
+        engine.camera_control_ranges = {
+            'ExposureValue': {'minimum': -4, 'maximum': 4},
+            'ExposureTime': {'minimum': 64, 'maximum': 2000000000},
+            'AnalogueGain': {'minimum': 0, 'maximum': 100},
+        }
+        engine.set_camera_exposure(False, 0, 10000, 1.6)
+        self.assertEqual(engine.camera_manual_gain, 2)
+
     def test_picamera_sensor_modes_and_exposure_strategies_are_normalized(self):
         settings = picamera_settings_from_modes([
             {'size': (640, 480), 'fps': 60.0},
@@ -937,12 +967,18 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('No telescope motion', engine.hil_error)
         self.assertFalse(engine.hil_reference_rebasing)
 
-    def test_align_encoder_marker_requires_tracking_stopped(self):
+    def test_align_encoder_marker_retains_active_tracking_request(self):
         engine = VisionDashboardEngine(source='synthetic', hil_host='127.0.0.1')
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.side_effect = [
+            {'connection': 'live', 'motion': 'idle'},
+            {'connection': 'live', 'motion': 'paused'}]
         engine.hil_enabled = True
         engine.last_selected = {'x': 320.0, 'y': 240.0}
-        with self.assertRaisesRegex(ValueError, 'Stop tracking'):
-            engine.align_encoder_marker_to_selected_target()
+        engine.align_encoder_marker_to_selected_target()
+        self.assertTrue(engine.hil_enabled)
+        engine.hil_controller.freeze.assert_called_once_with()
+        engine.hil_controller.reference.assert_called_once_with(180.0, 0.0)
 
     def test_feedback_interruption_retains_tracking_request(self):
         engine = VisionDashboardEngine(source='synthetic', hil_host='127.0.0.1')
@@ -1860,6 +1896,7 @@ class VisionDashboardTests(unittest.TestCase):
             engine.hil_controller.envelope = 2.5
             engine.set_hil_control_strategy('custom', .2, .4, .12, .03)
             engine.set_hil_approach_taper(True, 90, .2, 1.2, .5, .3)
+            engine.set_hil_axis_priority(True, 1.25, .10)
             engine.set_hil_max_tracking_slew(.272472)
             engine.set_vibration_filter(True, 4.5)
             engine.set_hil_loss_behavior('return-last-lock', 1)
@@ -1875,6 +1912,9 @@ class VisionDashboardTests(unittest.TestCase):
             self.assertEqual(engine.hil_control_preset, 'custom')
             self.assertAlmostEqual(engine.hil_proportional_lead, .4)
             self.assertAlmostEqual(engine.hil_max_tracking_slew_deg_s, .272472)
+            self.assertTrue(engine.hil_dominant_axis_priority_enabled)
+            self.assertAlmostEqual(engine.hil_dominant_axis_ratio, 1.25)
+            self.assertAlmostEqual(engine.hil_secondary_axis_scale, .10)
             self.assertAlmostEqual(engine.vibration_threshold_px, 4.5)
             self.assertEqual(engine.hil_loss_mode, 'return-last-lock')
             engine.hil_controller.set_travel_envelope.assert_called_with(True, 2.5)
@@ -2029,6 +2069,29 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertGreaterEqual(second[0], 0)
         self.assertLess(second[0], first[0])
         self.assertLessEqual(abs(second[1]), abs(first[1]))
+
+    def test_dominant_axis_priority_starts_larger_and_switches_with_hysteresis(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.set_hil_axis_priority(True, 1.15, 0.0)
+
+        first = engine._prioritize_independent_axis(.08, .04, .20, .10)
+        held = engine._prioritize_independent_axis(.05, .05, .10, .11)
+        switched = engine._prioritize_independent_axis(.03, .06, .05, .10)
+
+        self.assertEqual(first, (.08, 0.0))
+        self.assertEqual(held, (.05, 0.0))
+        self.assertEqual(switched, (0.0, .06))
+        self.assertEqual(engine.hil_axis_priority_state['active_axis'],
+                         'elevation')
+
+    def test_dominant_axis_priority_settings_require_tracking_off(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_enabled = True
+        with self.assertRaisesRegex(ValueError, 'Stop tracking'):
+            engine.set_hil_axis_priority(True)
+        engine.hil_enabled = False
+        with self.assertRaises(ValueError):
+            engine.set_hil_axis_priority(True, .5, 0)
 
     def test_agc_lock_freezes_current_camera_metadata_and_unlocks(self):
         engine = VisionDashboardEngine(source='synthetic')

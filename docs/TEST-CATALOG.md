@@ -13,9 +13,11 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
-November 30 closeout result: **175 tests passed, 2 optional OpenCV-contrib
-tracker tests skipped**. The skips cover unavailable CSRT symbols, not the
-built-in Template or threshold paths.
+November 30 closeout result: the full discovery set ran **178 tests in 87.531
+seconds: 176 passed and 2 optional OpenCV-contrib tracker tests skipped**. The
+focused dashboard module also passed all **127 dashboard tests** with those same
+2 optional skips. The skips cover unavailable CSRT symbols, not the built-in
+Template or threshold paths.
 
 The tests use fakes/synthetic frames unless a test explicitly says otherwise;
 they do not authorize or move physical hardware.
@@ -27,16 +29,30 @@ they do not authorize or move physical hardware.
 | `test_camera_sources.py` | ZWO inventory/capture/controls, auto-exposure strategy, legacy MMAL inventory/capture |
 | `test_camera_capture_lab.py` | producer/consumer decoupling, frame draining, recording, rate limiting |
 | `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
-| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls and complete named-profile round trips |
+| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls, dominant-axis priority/hysteresis and complete named-profile round trips |
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;
 the built-in template and threshold paths remain covered.
 
 The Dynamic Tracking profile round-trip test verifies that controller response,
-prediction, vibration, lost-lock, optical rate limit and optional travel-bound
-settings persist together. It also verifies that loading an enabled bound uses
-fresh encoder state rather than restoring an obsolete session origin.
+prediction, dominant-axis acquisition policy, vibration, lost-lock, optical
+rate limit and optional travel-bound settings persist together. It also verifies
+that loading an enabled bound uses fresh encoder state rather than restoring an
+obsolete session origin.
+
+## Retained tracking-tuning datasets
+
+The following deliberately retained JSONL files are versioned test evidence,
+not ordinary generated logs:
+
+| Dataset | Purpose |
+| --- | --- |
+| `artifacts/tracking-tuning/intercept-20261130T174520.jsonl` | Baseline diagonal intercept with synchronized optical, controller and encoder state |
+| `artifacts/tracking-tuning/candidate-a-tail-20261130T175505.jsonl` | Candidate A follow-up showing a one-frame optical lock jump without matching encoder/command displacement |
+
+Each dataset has a Markdown summary in the same directory. The camera was a ZWO
+ASI120MM Mini at 640x480 through an operator-reported 50 mm spotter scope.
 
 ## Runtime preflight
 

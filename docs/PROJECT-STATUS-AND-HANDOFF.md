@@ -2,6 +2,29 @@
 
 Status date: **November 30, 2026**
 
+## November 30 camera-control and vector clarification
+
+- The ZWO exposure range shown by the dashboard is capability data returned by
+  `python-zwoasi`/the ZWO SDK through `Camera.get_controls()`. The tested camera
+  advertised **64 to 2,000,000,000 microseconds**. Those are driver-reported
+  limits, not guessed UI constants and not a promise that the full range is
+  useful for real-time tracking. Requested frame rate, the selected integration
+  strategy and USB/processing throughput define the practical operating range.
+  For example, at a requested 30 FPS the frame-rate strategy applies an
+  approximately 33,000-microsecond ceiling; automatic exposure may legitimately
+  choose a much shorter current value such as 3,330 microseconds.
+- Automatic exposure/gain control is only partly independent today. The working
+  paths are full AE/AGC, lock both at the current values, and lock gain while a
+  software loop adjusts exposure. A capability-driven pair of independent
+  exposure and gain Auto/Lock controls is explicitly retained in `TODO.md`.
+- The current finite-position correction already converts the image error
+  through the measured 2x2 mapping and scales the resulting azimuth/elevation
+  components as one bounded vector. Selectable Vector Output Methods,
+  continuous native-rate/hybrid vector output, observed moving-object bias,
+  G-code-style short-vector-to-arc blending and celestial motion priors remain
+  documented implementation work; recent vector commits specified that design
+  but did not implement those selectors.
+
 This is the authoritative technical handoff for the repository. Read this file,
 [`../TODO.md`](../TODO.md), and [`TEST-CATALOG.md`](TEST-CATALOG.md) before
 changing behavior. Older dated sections in `DEVELOPMENT-RESUME.md` and the
@@ -14,7 +37,17 @@ The browser dashboard, camera abstraction, synthetic tracking modes, Celestron
 motion client, mapping learner, camera controls, recovery UI, and service files
 are implemented. The direct ZWO video path and all four bounded manual motor
 directions have worked together on the legacy Pi 3B+ deployment. The software
-test suite has passed locally.
+test suite has passed locally: 178 discovered tests, 176 passed and 2 expected
+optional OpenCV-contrib tracker cases skipped on November 30.
+
+The November 30 live **Encoder following error** graph independently confirms
+that target-acquisition direction is now correct but response tuning is not
+finished. Observed behavior includes a growing following-error ramp, abrupt
+braking reversal, opposite-side overshoot, repeated small reversal teeth and a
+nonzero settled residual. Existing Dynamic Tracking controls reduce this
+behavior but have not been physically tuned to an accepted response. See the
+explicit live-centering controller item in `TODO.md`; do not describe the
+overshoot/settling issue as resolved.
 
 This is **not yet a released unattended optical tracker**. A real optical target
 has not completed a sustained, non-zenith, two-axis closed-loop acceptance run.
@@ -40,6 +73,17 @@ tests pass; physical tuning/acceptance remains pending. The controls are now a
 collapsed, full-width menu. Named profiles persist the full dynamic-control
 set, including rate limit, prediction, vibration, lost-lock and optional travel
 boundary; loading a boundary intentionally rebases it from fresh encoders.
+
+The first instrumented diagonal intercept and its follow-up are retained under
+`artifacts/tracking-tuning/`. Candidate A reduced correction gain and began
+tapering sooner. Its follow-up contained a verified optical lock jump with no
+matching encoder or command displacement, so the post-jump portion is not valid
+overshoot evidence. Candidate B adds an experimental independent-axis
+acquisition policy: start with the larger calibrated mount-space error, retain
+that axis with 1.15 switch hysteresis, and initially suppress the smaller axis.
+It is deployed and saved on the Pi as `Independent Axis Candidate B - Dominant
+First`, but physical A/B acceptance remains open. It is not the future
+coordinated-vector controller.
 
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed
@@ -78,6 +122,13 @@ mean, median, standard deviation, min/max, dark/saturated fractions, a 16-bin
 luminance histogram, and exposure metadata once per second. `/api/status`
 reports the active audit path. Credential-like fields are redacted. Optional
 CSV target telemetry remains a separate operator-controlled recorder.
+Its current schema is optical-target oriented and does not reproduce the
+browser's encoder-following graph or the causal motor/controller state. The live
+`/api/status` and `/ws` payloads do expose those current values, so the next real
+tracking run can be observed and externally sampled, but durable synchronized
+capture and regression-based candidate tuning remain open. See
+[Dynamic Tracking System Identification](DYNAMIC-TRACKING-SYSTEM-IDENTIFICATION.md)
+for the exact schema, estimator, validation and rollback plan.
 
 ## Repository scope and companion project
 

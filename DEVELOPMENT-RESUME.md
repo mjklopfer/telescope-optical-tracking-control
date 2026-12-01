@@ -12,10 +12,13 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
-- Latest deployed checkpoint: 124 dashboard tests passed locally and on the Pi;
-  ZWO frames, Bridge identity, telescope upstream and both encoders were live,
-  with motor output disabled after restart. The HTML is served `no-store` so a
-  browser refresh cannot retain an obsolete control script after deployment.
+- Latest deployed checkpoint: all 127 focused dashboard tests passed locally;
+  embedded JavaScript parsed cleanly; the Pi file checksum matched the local
+  controller; ZWO frames, Bridge identity, telescope upstream and both encoders
+  were live after restart. The HTML is served `no-store` so a browser refresh
+  cannot retain an obsolete control script after deployment.
+- Full local discovery then ran 178 tests in 87.531 seconds: 176 passed and the
+  2 expected optional OpenCV-contrib tracker cases skipped.
 - Added a collapsible, full-width Dynamic Tracking Parameters menu and the first
   response-taper controller.
   It exposes PD terms, deadband, near-center taper, minimum step scale,
@@ -25,6 +28,16 @@ the current handoff.
   `dynamic-tracking-profiles.json`; loading a profile rebases any enabled travel
   boundary from fresh encoders. It presently scales finite encoder targets and
   Stops in the deadband; native continuous rate-band taper remains future work.
+- Added experimental `Independent Axis Candidate B - Dominant First`. It
+  compares calibrated AZ/EL errors in mount degrees, begins with the larger
+  error, uses 1.15 switch hysteresis, and initially scales the smaller axis to
+  zero. The policy and active axis are in status telemetry and saved Dynamic
+  Tracking profiles. This is independent-axis acquisition, not coordinated
+  vector control, and physical A/B acceptance remains pending.
+- Retained the baseline and Candidate A follow-up datasets under
+  `artifacts/tracking-tuning/`. Candidate A's follow-up reduced error before a
+  one-frame optical target jump; zero simultaneous encoder and command deltas
+  show that the discontinuity was not physical mount overshoot.
 - A real Verify run exposed feature-ROI boundary failure: the point was driven
   to the edge and the box/centroid no longer represented the original fixed
   selection. The deployed containment guard Stops an outward ROI at 10 pixels

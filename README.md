@@ -22,18 +22,23 @@ removed from it during this extraction.
   synthetic, camera, Bridge and physical-test path that should be retained.
 - [Runtime requirements](docs/RUNTIME-REQUIREMENTS.md) — human and
   machine-readable environment checks.
+- [Dynamic Tracking system identification](docs/DYNAMIC-TRACKING-SYSTEM-IDENTIFICATION.md)
+  — current graph/API availability, required synchronized telemetry, first-pass
+  parameter estimation, validation and rollback design.
 - [Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) and
   [ASI120MM investigation](docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md) —
   detailed implementation and historical evidence.
 
 Straight status as of **November 30, 2026**: the dashboard and its synthetic
 tracking/mapping tools work, ZWO video and bounded four-direction mount motion
-have worked together on the Pi, and 124 dashboard tests pass locally and on the
-Pi. A measured two-axis profile has driven a selected real feature in the correct
-direction and converged, but overshoot/reversal tuning and a sustained
-non-zenith acceptance run remain open. Verify still has an unresolved
-frame-boundary geometry defect; the deployed containment guard stops an outward
-feature-ROI probe before its fixed box is clipped.
+have worked together on the Pi, and all 127 focused dashboard tests pass
+locally. A measured two-axis profile has driven a selected real feature in the
+correct direction and converged, but overshoot/reversal tuning and a sustained
+non-zenith acceptance run remain open. Experimental Candidate B can begin with
+the larger calibrated axis error, but has not completed physical A/B acceptance.
+Verify still has an unresolved frame-boundary geometry defect; the deployed
+containment guard stops an outward feature-ROI probe before its fixed box is
+clipped.
 
 ## Current capabilities
 
@@ -152,8 +157,9 @@ feature-ROI probe before its fixed box is clipped.
 - **Dynamic Tracking Parameters** is a collapsible, full-width control menu that
   exposes proportional lead, derivative braking,
   deadband, approach-zone taper, minimum target-step scale, taper exponent,
-  acceleration/deceleration ramps, vibration filtering, lost-lock behavior,
-  live directional-backlash phase and the optional session-origin travel bound.
+  acceleration/deceleration ramps, an experimental **dominant axis first**
+  acquisition policy, vibration filtering, lost-lock behavior, live
+  directional-backlash phase and the optional session-origin travel bound.
   Complete named parameter sets can be saved and reloaded from
   `dynamic-tracking-profiles.json`; loading an enabled travel boundary rebases
   it from fresh encoders rather than restoring an obsolete origin. This first

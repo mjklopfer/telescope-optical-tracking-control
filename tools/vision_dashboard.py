@@ -932,6 +932,22 @@ class VisionDashboardEngine:
             'exponent': self.hil_approach_exponent,
             'ramp_up_seconds': self.hil_approach_ramp_up_seconds,
             'ramp_down_seconds': self.hil_approach_ramp_down_seconds}
+        # Optional independent-axis acquisition policy. It compares the two
+        # calibrated mount-space errors, starts with the larger error, and
+        # retains that axis until the other is larger by the hysteresis ratio.
+        # This is deliberately separate from the future coordinated-vector
+        # dispatcher: it changes axis priority, not the learned 2x2 mapping.
+        self.hil_dominant_axis_priority_enabled = False
+        self.hil_dominant_axis_ratio = 1.15
+        self.hil_secondary_axis_scale = 0.0
+        self.hil_dominant_axis = None
+        self.hil_axis_priority_state = {
+            'enabled': False, 'active_axis': None,
+            'switch_ratio': self.hil_dominant_axis_ratio,
+            'secondary_axis_scale': self.hil_secondary_axis_scale,
+            'raw_error_degrees': [0.0, 0.0],
+            'input_correction_degrees': [0.0, 0.0],
+            'output_correction_degrees': [0.0, 0.0]}
         self.hil_control_error_state = None
         self.hil_filtered_error_rate = (0.0, 0.0)
         self.hil_control_terms = None
@@ -2430,6 +2446,7 @@ class VisionDashboardEngine:
                 self.hil_controller.reference(180, 0)
             self.hil_controller.arm()
             self.hil_enabled = True
+            self.hil_dominant_axis = None
             self.hil_error = (
                 'PROVISIONAL CENTER MAPPING — Center tracking is available, but '
                 'camera rotation/cross-axis coupling has not been measured. Run '
@@ -2444,6 +2461,8 @@ class VisionDashboardEngine:
             self.orientation_cancel.set()
             self.hil_enabled = False
             self.hil_controller.pause()
+            self.hil_dominant_axis = None
+            self.hil_axis_priority_state['active_axis'] = None
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
             self.orientation_sanity = {'status': 'idle', 'message': None}
@@ -2527,12 +2546,10 @@ class VisionDashboardEngine:
         """Rebase the relative marker onto the selected optical centroid.
 
         This is display/session bookkeeping only. It neither writes the
-        telescope's raw encoders nor sends a movement command. Tracking must be
-        stopped so the next optical cycle cannot immediately interpret the
-        visual-only rebase as authority to move.
+        telescope's raw encoders nor sends a movement command. Active optical
+        correction is briefly frozen while the operator's tracking request and
+        warm Bridge link are retained.
         """
-        if self.hil_enabled:
-            raise ValueError('Stop tracking before aligning the encoder marker')
         if not self.last_selected:
             raise ValueError('Select and lock a live target first')
         if not self.hil_controller:
@@ -5192,6 +5209,11 @@ class VisionDashboardEngine:
         exposure_value = float(exposure_value)
         exposure_time_us = int(exposure_time_us)
         analogue_gain = float(analogue_gain)
+        # ASICamera2 exposes ASI_GAIN as an integer control.  Normalize here,
+        # before retaining/reporting the requested manual value, so the UI and
+        # audit trail cannot imply that a fractional ZWO gain was applied.
+        if self.source == 'zwoasi' or str(self.device).startswith('zwoasi:'):
+            analogue_gain = int(round(analogue_gain))
         if strategy is not None:
             if strategy not in ('integrate', 'frame-rate'):
                 raise ValueError('Exposure strategy must be integrate or frame-rate')
@@ -5515,6 +5537,9 @@ class VisionDashboardEngine:
             'approach_exponent': self.hil_approach_exponent,
             'approach_ramp_up_seconds': self.hil_approach_ramp_up_seconds,
             'approach_ramp_down_seconds': self.hil_approach_ramp_down_seconds,
+            'dominant_axis_priority_enabled': self.hil_dominant_axis_priority_enabled,
+            'dominant_axis_switch_ratio': self.hil_dominant_axis_ratio,
+            'secondary_axis_scale': self.hil_secondary_axis_scale,
             'vibration_filter_enabled': self.vibration_filter_enabled,
             'vibration_threshold_px': self.vibration_threshold_px,
             'loss_mode': self.hil_loss_mode,
@@ -5570,6 +5595,10 @@ class VisionDashboardEngine:
             settings['approach_taper_enabled'], settings['approach_zone_px'],
             settings['approach_minimum_scale'], settings['approach_exponent'],
             settings['approach_ramp_up_seconds'], settings['approach_ramp_down_seconds'])
+        self.set_hil_axis_priority(
+            settings.get('dominant_axis_priority_enabled', False),
+            settings.get('dominant_axis_switch_ratio', 1.15),
+            settings.get('secondary_axis_scale', 0.0))
         self.set_vibration_filter(settings['vibration_filter_enabled'],
                                   settings['vibration_threshold_px'])
         self.set_hil_loss_behavior(settings['loss_mode'], settings['coast_seconds'])
@@ -5653,6 +5682,77 @@ class VisionDashboardEngine:
             'deadband_degrees': self.hil_correction_deadband,
         }
         return correction
+
+    def set_hil_axis_priority(self, enabled, switch_ratio=1.15,
+                              secondary_axis_scale=0.0):
+        """Configure dominant-axis-first acquisition for independent axes."""
+        if self.hil_enabled:
+            raise ValueError('Stop tracking before changing axis-priority behavior')
+        switch_ratio = float(switch_ratio)
+        secondary_axis_scale = float(secondary_axis_scale)
+        if (not math.isfinite(switch_ratio) or not 1.0 <= switch_ratio <= 3.0
+                or not math.isfinite(secondary_axis_scale)
+                or not 0.0 <= secondary_axis_scale <= 1.0):
+            raise ValueError(
+                'Axis switch ratio must be 1.0–3.0 and secondary-axis scale '
+                'must be 0.0–1.0')
+        self.hil_dominant_axis_priority_enabled = bool(enabled)
+        self.hil_dominant_axis_ratio = switch_ratio
+        self.hil_secondary_axis_scale = secondary_axis_scale
+        self.hil_dominant_axis = None
+        self.hil_axis_priority_state = {
+            'enabled': bool(enabled), 'active_axis': None,
+            'switch_ratio': switch_ratio,
+            'secondary_axis_scale': secondary_axis_scale,
+            'raw_error_degrees': [0.0, 0.0],
+            'input_correction_degrees': [0.0, 0.0],
+            'output_correction_degrees': [0.0, 0.0]}
+
+    def _prioritize_independent_axis(self, azimuth_correction,
+                                     elevation_correction,
+                                     azimuth_error=None,
+                                     elevation_error=None):
+        """Apply dominant-axis-first policy with switch hysteresis.
+
+        Selection uses calibrated raw mount-space errors so derivative braking
+        cannot accidentally change which physical axis is farther away. The
+        returned values remain the already damped corrections.
+        """
+        corrections = [float(azimuth_correction), float(elevation_correction)]
+        errors = [
+            abs(float(azimuth_error if azimuth_error is not None
+                      else azimuth_correction)),
+            abs(float(elevation_error if elevation_error is not None
+                      else elevation_correction))]
+        active = self.hil_dominant_axis
+        if self.hil_dominant_axis_priority_enabled:
+            if max(errors) <= self.hil_correction_deadband:
+                active = None
+            elif active not in (0, 1) or errors[active] <= self.hil_correction_deadband:
+                active = 0 if errors[0] >= errors[1] else 1
+            else:
+                other = 1 - active
+                if errors[other] > errors[active] * self.hil_dominant_axis_ratio:
+                    active = other
+            self.hil_dominant_axis = active
+            if active in (0, 1):
+                other = 1 - active
+                corrections[other] *= self.hil_secondary_axis_scale
+        else:
+            active = None
+            self.hil_dominant_axis = None
+        self.hil_axis_priority_state = {
+            'enabled': self.hil_dominant_axis_priority_enabled,
+            'active_axis': ('azimuth' if active == 0 else
+                            'elevation' if active == 1 else None),
+            'switch_ratio': self.hil_dominant_axis_ratio,
+            'secondary_axis_scale': self.hil_secondary_axis_scale,
+            'raw_error_degrees': [float(azimuth_error or 0.0),
+                                  float(elevation_error or 0.0)],
+            'input_correction_degrees': [float(azimuth_correction),
+                                         float(elevation_correction)],
+            'output_correction_degrees': list(corrections)}
+        return tuple(corrections)
 
     def set_hil_max_tracking_slew(self, degrees_per_second):
         degrees_per_second = float(degrees_per_second)
@@ -6363,10 +6463,17 @@ class VisionDashboardEngine:
                                     error_x, error_y, self.orientation_calibration)
                             braking_stop = False
                             if self.ui_mode == 'live':
+                                raw_azimuth_error = delta_azimuth
+                                raw_elevation_error = delta_elevation
                                 delta_azimuth, delta_elevation = (
                                     self._damped_mount_correction(
                                         delta_azimuth, delta_elevation,
                                         target_now))
+                                delta_azimuth, delta_elevation = (
+                                    self._prioritize_independent_axis(
+                                        delta_azimuth, delta_elevation,
+                                        raw_azimuth_error,
+                                        raw_elevation_error))
                                 initial = self.hil_initial_trajectory
                                 if (self.hil_initial_trajectory_enabled and
                                         initial.get('valid')):
@@ -6530,6 +6637,7 @@ class VisionDashboardEngine:
                 'correction_deadband_degrees': self.hil_correction_deadband,
                 'control_terms': self.hil_control_terms,
                 'approach_taper': dict(self.hil_approach_taper_state),
+                'axis_priority': dict(self.hil_axis_priority_state),
                 'initial_trajectory': dict(self.hil_initial_trajectory,
                     enabled=self.hil_initial_trajectory_enabled,
                     configured_window_seconds=self.hil_initial_trajectory_window),
@@ -7442,6 +7550,11 @@ class VisionDashboardEngine:
                     message.get('exponent', 1.5),
                     message.get('ramp_up_seconds', .75),
                     message.get('ramp_down_seconds', .25))
+            elif action == 'set_hil_axis_priority':
+                self.set_hil_axis_priority(
+                    message.get('enabled', False),
+                    message.get('switch_ratio', 1.15),
+                    message.get('secondary_axis_scale', 0.0))
             elif action == 'save_dynamic_tracking_profile':
                 self.save_dynamic_tracking_profile(message.get('name'))
             elif action == 'load_dynamic_tracking_profile':
