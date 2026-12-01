@@ -146,6 +146,14 @@ experiments remain in the investigation log, not in this queue.
   Confirm acquisition time, axis-switch count, overshoot and target retention
   against Candidate A. This is an optional independent-axis acquisition mode,
   not a substitute for the coordinated-vector controller described below.
+- [x] Prevent Dynamic Tracking profile/travel-bound loading from invalidating
+  the measured 2x2 camera-to-mount matrix. The old travel-envelope setter
+  incorrectly discarded a valid matrix, causing TRACK to create and globally
+  reverse a provisional diagonal mapping. The setter now rebases only the
+  encoder travel origin and preserves the matrix exactly. Regression coverage
+  loads a complete Dynamic Tracking profile and asserts that the measured
+  matrix is unchanged. Pi verification confirmed Candidate B retains the saved
+  positive elevation row while tracking remains OFF.
 - [ ] Physically validate the new default **Learn Azimuth only** operation. It
   must save the azimuth X/Y image vector plus positive/negative backlash,
   return to its starting encoder position, and stop without running elevation.
@@ -619,6 +627,17 @@ experiments remain in the investigation log, not in this queue.
   applied twice.
 
 ## Completed in the current checkpoint
+
+- [x] Replace automatic whole-matrix reversal with a latched divergence Stop.
+  When optical error grows at least 25% from an 8-pixel-or-larger baseline over
+  1.2 seconds after at least 0.02 degrees of confirmed encoder motion, the
+  dashboard sends Stop, clears pending finite targets, rejects subsequent
+  optical submissions, preserves the measured/provisional 2x2 matrix and keeps
+  the Bridge plus encoder polling alive. The UI reports the observed growth and
+  requires explicit Stop Tracking plus a deliberate restart after the target or
+  mapping is corrected. Focused and dashboard regression tests cover the latch,
+  matrix preservation and command suppression; physical threshold validation
+  remains part of the bounded outdoor tracking gate.
 
 - [x] Added an authoritative AI handoff and reusable test/tool catalog. They
   separate current facts, historical evidence, assumptions and release gates.

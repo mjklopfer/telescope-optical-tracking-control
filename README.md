@@ -162,10 +162,20 @@ clipped.
   directional-backlash phase and the optional session-origin travel bound.
   Complete named parameter sets can be saved and reloaded from
   `dynamic-tracking-profiles.json`; loading an enabled travel boundary rebases
-  it from fresh encoders rather than restoring an obsolete origin. This first
+  it from fresh encoders rather than restoring an obsolete origin. Travel-bound
+  and Dynamic Tracking profile changes preserve the measured camera-to-mount
+  matrix; they cannot force a provisional mapping or change an axis sign. This first
   implementation tapers finite
   encoder targets and issues Stop in the deadband; native continuous rate-band
   control remains planned experimental work.
+- A live divergence monitor stops optical correction when total pixel error
+  grows by at least 25% from an initial error of at least 8 px over a 1.2-second
+  interval with at least 0.02 degrees of confirmed encoder motion. It sends Stop,
+  latches further optical targets, preserves the camera-to-mount matrix and keeps
+  the Bridge/encoder link alive. The dashboard reports the measured growth and
+  tells the operator to click **Stop Tracking**, correct/reload the mapping or
+  reacquire the target, and deliberately restart. It never guesses a new matrix
+  sign automatically.
 - Non-blocking camera discovery and recovery: the page and Bridge controls remain
   usable while a camera is absent or retrying.
 - ZWO full-frame saturation protection: automatic-exposure/control transitions

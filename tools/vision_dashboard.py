@@ -699,6 +699,12 @@ class VisionDashboardEngine:
         self.feature_samples = deque(maxlen=240)
         self.orientation_history = deque(maxlen=120)
         self.orientation_sanity = {'status': 'idle', 'message': None}
+        # A growing image error after confirmed encoder motion is treated as a
+        # control fault, not as permission to guess a new matrix sign.  The
+        # latch keeps the Bridge and encoder polling alive while preventing
+        # any further optical targets until the operator deliberately turns
+        # tracking OFF, corrects/reloads the mapping or target, and starts it.
+        self.orientation_divergence_latched = False
         self.orientation_auto_reversed = False
         self.orientation_calibration = {
             'status': 'not learned', 'valid': False,
@@ -2454,6 +2460,7 @@ class VisionDashboardEngine:
                 if self.orientation_calibration.get('provisional') else None)
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
+            self.orientation_divergence_latched = False
             self.orientation_sanity = {'status': 'monitoring', 'message': None}
         else:
             self.hil_link_action_cancel.set()
@@ -2465,6 +2472,7 @@ class VisionDashboardEngine:
             self.hil_axis_priority_state['active_axis'] = None
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
+            self.orientation_divergence_latched = False
             self.orientation_sanity = {'status': 'idle', 'message': None}
 
     def manual_jog(self, axis, direction, rate, gesture_id=None):
@@ -2696,8 +2704,13 @@ class VisionDashboardEngine:
             raise ValueError('Turn motor output OFF before changing the travel envelope')
         self.hil_controller.set_travel_envelope(bool(enabled), degrees)
         self.hil_envelope_degrees = self.hil_controller.envelope
-        self._invalidate_orientation(
-            'Travel-envelope setting changed; lock a feature and run soft start again.')
+        # A travel envelope changes only the allowed displacement from the
+        # controller's freshly rebased encoder origin. It does not change the
+        # camera, image orientation, resolution, telescope axes, or the learned
+        # pixel-to-mount transform. Invalidating the 2x2 mapping here caused a
+        # Dynamic Tracking profile load to fall back to a provisional diagonal
+        # matrix and could reverse a previously measured elevation correction.
+        # Preserve the measured mapping across envelope/profile changes.
 
     def set_hil_loss_behavior(self, mode, coast_seconds=.5):
         if self.hil_enabled:
@@ -6359,7 +6372,19 @@ class VisionDashboardEngine:
             feedback_live = status.get('connection') == 'live'
         self._update_initial_trajectory(selected, time.monotonic())
         if self.hil_enabled:
-            if self.hil_reference_rebasing:
+            if self.orientation_divergence_latched:
+                # _check_orientation_sanity() sent the first Stop when it
+                # latched.  Keep enforcing a stopped finite target here so a
+                # stale queued target or target reacquisition cannot restart
+                # motion behind the operator's back.
+                if status.get('motion') != 'paused':
+                    self.hil_controller.freeze()
+                self.hil_current_target = None
+                self.hil_previous_target = None
+                self.hil_target_rate = None
+                self.hil_commanded_target = None
+                self.hil_error = self.orientation_sanity.get('message')
+            elif self.hil_reference_rebasing:
                 self.hil_controller.freeze()
                 self.hil_error = ('Rebasing the relative encoder marker at the center cross; '
                                   'the motor link remains armed.')
@@ -6656,6 +6681,7 @@ class VisionDashboardEngine:
                      'saved_utc_epoch_s': settings.get('saved_utc_epoch_s')}
                     for name, settings in sorted(self.dynamic_tracking_profiles.items())],
                 'active_dynamic_tracking_profile': self.active_dynamic_tracking_profile,
+                'divergence_stop_latched': self.orientation_divergence_latched,
                 'rate_warning': status.get('rate_warning'),
                 'orientation_calibration': dict(self.orientation_calibration),
                 'soft_start_ramp_seconds_remaining': (max(
@@ -6692,6 +6718,9 @@ class VisionDashboardEngine:
 
     def _check_orientation_sanity(self, error_x, error_y, hil):
         marker = hil.get('marker')
+        if self.orientation_divergence_latched:
+            self.orientation_history.clear()
+            return
         if (self.ui_mode != 'live' or not self.hil_enabled or not marker
                 or error_x is None or error_y is None):
             self.orientation_history.clear()
@@ -6713,41 +6742,47 @@ class VisionDashboardEngine:
         mount_motion = math.hypot(az_motion, el_motion)
         if (old_error >= 8 and new_error >= old_error * 1.25
                 and mount_motion >= .02):
-            provisional = bool(
-                self.orientation_calibration.get('provisional'))
-            if provisional and not self.orientation_auto_reversed:
-                inverse = self.orientation_calibration.get('inverse_degrees_per_pixel')
-                if inverse:
-                    self.orientation_calibration['inverse_degrees_per_pixel'] = [
-                        [-float(value) for value in row] for row in inverse]
-                    self.orientation_auto_reversed = True
-                    message = ('Error increased after mount motion; correction direction was '
-                               'reversed automatically and tracking remains ON.')
-                    self.orientation_calibration.update(
-                        status='auto-corrected', valid=True, message=message)
-                    self.hil_error = message
-                    self.orientation_sanity = {'status': 'auto-corrected',
-                                               'message': message}
-            elif provisional:
-                message = ('Error is still increasing after automatic direction reversal; '
-                           'tracking remains ON. Use OFF if the feature leaves the frame.')
-                self.hil_error = message
-                self.orientation_sanity = {'status': 'warning', 'message': message}
-            else:
-                # A measured 2x2 mapping already contains both axis signs and
-                # camera rotation.  Backlash, target-lock movement, or delayed
-                # encoder feedback can temporarily increase image error; using
-                # that transient to negate the whole matrix corrupts an
-                # otherwise valid calibration and drives centering in exactly
-                # the wrong direction.  Preserve measured evidence and report
-                # the divergence for Verify/Fine Tune instead.
-                message = (
-                    'Tracking error increased after measured mount motion; the '
-                    'saved 2x2 mapping was preserved. Run Verify for the current '
-                    'camera orientation if the error continues to grow.')
-                self.hil_error = message
-                self.orientation_sanity = {
-                    'status': 'measured-mapping-warning', 'message': message}
+            if self.orientation_divergence_latched:
+                return
+            # Never negate either a provisional or measured matrix in response
+            # to one divergent interval.  The prior behavior could turn a
+            # correct elevation sign into sustained counter-tracking.  Stop
+            # finite motion, preserve all calibration evidence, and require a
+            # deliberate operator restart instead.
+            self.orientation_divergence_latched = True
+            self.hil_controller.freeze()
+            self.hil_current_target = None
+            self.hil_previous_target = None
+            self.hil_target_rate = None
+            self.hil_commanded_target = None
+            growth_percent = (new_error / max(old_error, 1e-9) - 1) * 100
+            message = (
+                'DIVERGENCE STOP — tracking error grew from '
+                f'{old_error:.1f} to {new_error:.1f} px ({growth_percent:.0f}%) '
+                f'after {mount_motion:.3f}° of confirmed encoder motion. '
+                'Motor correction is stopped; the Bridge and encoder link remain '
+                'connected. Click STOP TRACKING, reload/verify the camera-to-mount '
+                'mapping or reacquire the target, then deliberately start tracking.')
+            self.hil_error = message
+            self.orientation_sanity = {
+                'status': 'divergence-stopped',
+                'message': message,
+                'old_error_px': old_error,
+                'new_error_px': new_error,
+                'growth_ratio': new_error / max(old_error, 1e-9),
+                'mount_motion_degrees': mount_motion,
+                'thresholds': {
+                    'minimum_starting_error_px': 8.0,
+                    'growth_ratio': 1.25,
+                    'minimum_encoder_motion_degrees': .02,
+                    'observation_seconds': 1.2}}
+            self._audit(
+                'tracking_divergence_stopped', origin='orientation-sanity',
+                old_error_px=old_error, new_error_px=new_error,
+                growth_ratio=new_error / max(old_error, 1e-9),
+                mount_motion_degrees=mount_motion,
+                mapping_provisional=bool(
+                    self.orientation_calibration.get('provisional')))
             self.orientation_history.clear()
 
     def _record(self, telemetry, selected):

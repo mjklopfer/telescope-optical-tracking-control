@@ -31,6 +31,12 @@ they do not authorize or move physical hardware.
 | `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
 | `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls, dominant-axis priority/hysteresis and complete named-profile round trips |
 
+The dashboard suite also verifies the latched divergence safety: confirmed
+encoder motion plus sustained 25% optical-error growth sends Stop, leaves the
+2x2 mapping unchanged, suppresses subsequent target submissions, keeps the
+motor-link object alive, exposes the latch to the UI/API and clears it only
+after explicit Tracking OFF.
+
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;
 the built-in template and threshold paths remain covered.
@@ -39,7 +45,8 @@ The Dynamic Tracking profile round-trip test verifies that controller response,
 prediction, dominant-axis acquisition policy, vibration, lost-lock, optical
 rate limit and optional travel-bound settings persist together. It also verifies
 that loading an enabled bound uses fresh encoder state rather than restoring an
-obsolete session origin.
+obsolete session origin, and that loading the profile leaves the measured 2x2
+camera-to-mount matrix exactly unchanged.
 
 ## Retained tracking-tuning datasets
 

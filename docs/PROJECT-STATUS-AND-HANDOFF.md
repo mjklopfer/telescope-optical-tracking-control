@@ -85,6 +85,28 @@ It is deployed and saved on the Pi as `Independent Axis Candidate B - Dominant
 First`, but physical A/B acceptance remains open. It is not the future
 coordinated-vector controller.
 
+A Candidate B deployment exposed and fixed a profile-loading regression. The
+travel-envelope setter invalidated the camera mapping even though a travel bound
+does not alter camera/mount geometry. TRACK then substituted a provisional
+diagonal mapping whose sanity fallback globally reversed both axis rows; the
+elevation correction consequently counter-tracked. The setter now preserves the
+measured matrix. A regression test requires exact matrix equality across a
+Dynamic Tracking profile load. Live Pi verification showed the saved elevation
+inverse row remained `[+0.000640858, +0.005974419]` after Candidate B loaded,
+with the mapping valid/non-provisional and motor output OFF.
+
+The same correction removes the former provisional-mapping behavior that
+negated the complete inverse matrix when image error increased. The replacement
+is a latched divergence Stop: an error increase of at least 25% from an
+8-pixel-or-larger baseline over 1.2 seconds, together with at least 0.02 degrees
+of confirmed encoder motion, freezes the motor target and blocks additional
+optical submissions. It does not disconnect the Bridge, stop encoder polling or
+alter either row/sign of the 2x2 mapping. The alert includes old/new pixel error
+and encoder travel. Recovery is deliberately operator-mediated: click Stop
+Tracking, correct or reload the mapping/reacquire the feature, then start again.
+The event is also written to the verbose audit log as
+`tracking_divergence_stopped` with its measured evidence.
+
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed
 containment guard sends Stop when an outward fixed-size ROI reaches a 10-pixel

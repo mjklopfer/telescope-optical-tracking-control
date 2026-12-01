@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import tempfile
@@ -105,7 +106,9 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("liveselectionmode').onchange", dashboard)
         self.assertIn('emergency stop', dashboard)
         self.assertIn("send({action:'manual_stop'})", dashboard)
-        self.assertIn("hil.enabled?'tracking':'start tracking'", dashboard)
+        self.assertIn("hil.enabled&&!divergencestopped?'tracking':'start tracking'",
+                      dashboard)
+        self.assertIn('divergence stop — corrections stopped', dashboard)
         self.assertIn('topon.textcontent=liveon.textcontent', dashboard)
         self.assertIn('liveoff.disabled=!hil.available||!hil.enabled', dashboard)
         self.assertIn('countdown is an estimate', dashboard)
@@ -155,8 +158,9 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('dashboard motor client first',
                       engine.bridge_service_restart_result)
 
-    def test_measured_mapping_is_not_silently_reversed_by_sanity_monitor(self):
+    def test_divergence_stops_motion_without_reversing_measured_mapping(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_controller = MagicMock()
         measured_inverse = [[-0.0022, 0.0003], [0.0006, 0.0060]]
         engine.orientation_calibration = {
             'valid': True,
@@ -176,8 +180,34 @@ class VisionDashboardTests(unittest.TestCase):
             measured_inverse)
         self.assertEqual(
             engine.orientation_sanity['status'],
-            'measured-mapping-warning')
+            'divergence-stopped')
+        self.assertTrue(engine.orientation_divergence_latched)
+        engine.hil_controller.freeze.assert_called_once_with()
+        self.assertIn('DIVERGENCE STOP', engine.hil_error)
         self.assertFalse(engine.orientation_auto_reversed)
+
+    def test_divergence_stop_blocks_future_optical_targets_until_off(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.return_value = {
+            'connection': 'live', 'feedback_live': True, 'armed': True,
+            'motion': 'target_sent', 'local_reference_set': True,
+            'positions': {}}
+        engine.hil_enabled = True
+        engine.orientation_divergence_latched = True
+        engine.orientation_sanity = {
+            'status': 'divergence-stopped', 'message': 'DIVERGENCE STOP test'}
+
+        status = engine._hil_update({'x': 500, 'y': 300}, 640, 480)
+
+        engine.hil_controller.freeze.assert_called_once_with()
+        engine.hil_controller.submit.assert_not_called()
+        self.assertTrue(status['divergence_stop_latched'])
+        self.assertEqual(status['error'], 'DIVERGENCE STOP test')
+
+        engine.set_hil_enabled(False)
+        self.assertFalse(engine.orientation_divergence_latched)
+        self.assertEqual(engine.orientation_sanity['status'], 'idle')
 
     def test_clear_target_stops_corrections_but_retains_motor_link(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
@@ -1901,6 +1931,12 @@ class VisionDashboardTests(unittest.TestCase):
             engine.set_vibration_filter(True, 4.5)
             engine.set_hil_loss_behavior('return-last-lock', 1)
             engine.hil_envelope_degrees = 2.5
+            measured_mapping = {
+                'valid': True, 'status': 'loaded',
+                'inverse_degrees_per_pixel': [[.01, .002], [-.003, .02]],
+                'matrix_px_per_degree': [[97.1, -9.7], [14.6, 48.5]],
+            }
+            engine.orientation_calibration = copy.deepcopy(measured_mapping)
             engine.save_dynamic_tracking_profile('Gentle test')
 
             self.assertTrue(engine.dynamic_tracking_profile_path.exists())
@@ -1918,6 +1954,7 @@ class VisionDashboardTests(unittest.TestCase):
             self.assertAlmostEqual(engine.vibration_threshold_px, 4.5)
             self.assertEqual(engine.hil_loss_mode, 'return-last-lock')
             engine.hil_controller.set_travel_envelope.assert_called_with(True, 2.5)
+            self.assertEqual(engine.orientation_calibration, measured_mapping)
 
             restored = VisionDashboardEngine(source='synthetic', ui_mode='live')
             self.assertIn('Gentle test', restored.dynamic_tracking_profiles)
