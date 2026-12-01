@@ -255,6 +255,100 @@ experiments remain in the investigation log, not in this queue.
   optical loss while optical measurements remain authoritative. Define the
   required time/location/object inputs and acceptance tests before coding; do
   not silently infer a celestial profile from an unidentified target.
+  **Current behavior and verified building blocks:**
+  - The live loop continuously converts current pixel error through the measured
+    2x2 camera-to-mount mapping. It normally updates at the conservative 4 Hz
+    dispatch rate; it does not intentionally wait for a large error before
+    calculating another correction.
+  - Balanced response, prediction look-ahead, proportional correction,
+    derivative braking, near-center taper, acceleration/deceleration scale,
+    center deadband, vibration filtering, directional-backlash state and bounded
+    lost-lock coast exist. These reduce overshoot and blind hunting but are still
+    experimental on real celestial targets.
+  - The current correction output is a series of bounded finite encoder-position
+    targets. It is an optical error follower, not a sidereal, lunar, solar or
+    planetary rate generator. Mechanical backlash and the minimum useful mount
+    step can therefore still produce visible drift/correct/brake cycles.
+  - Initial slow-object trajectory estimation exists in the controller, and
+    bounded predictive coast exists for brief optical loss, but neither is a
+    complete user-selectable celestial tracking model.
+
+  **Desired operator behavior:**
+  - Add a clear **Target motion model** choice: Stellar/sidereal, Lunar, Solar,
+    Planetary/ephemeris, Slow optical object, Fast/unknown optical object, and
+    Optical-only/no prior. Never infer the Sun or another celestial object from
+    imagery alone. Solar selection must carry an explicit eye/equipment warning;
+    this software cannot make unfiltered solar viewing safe.
+  - For a known object, compute or accept its smooth baseline azimuth/elevation
+    rate from time, observing location and object identity/ephemeris. Start that
+    baseline only after the user deliberately enables tracking. The image loop
+    then supplies small residual corrections instead of repeatedly creating the
+    entire motion from accumulated pixel error.
+  - For an unidentified slow object, observe a configurable stable pre-motion
+    window, robustly fit image velocity, convert it through the measured 2x2
+    mapping, show confidence and proposed axis rates, and require explicit user
+    acceptance before applying the estimated baseline.
+  - When optical lock is credible, blend the measured residual smoothly into the
+    baseline. Reject one-frame jumps and implausible accelerations/reversals. If
+    lock is lost, continue only the last credible baseline for the configured
+    bounded coast interval, visibly report COASTING, then Stop or hold according
+    to policy. Reacquisition must reconcile gradually instead of applying the
+    full accumulated error in one correction.
+
+  **Controller work still required:**
+  - Separate `baseline_rate`, `optical_residual`, `backlash_takeup`, and final
+    `commanded_rate` in code and telemetry. Do not mix a celestial baseline with
+    target-loss prediction or encoder-loss continuity; they are different state
+    machines with different time limits.
+  - Implement true continuous/native Celestron rate-band output with a renewable
+    dead-man lease in the Bridge. The current finite-position fallback remains
+    available until native rate control and Stop/lease behavior pass physical
+    tests.
+  - Add bounded blending, acceleration and jerk limits so changing optical error
+    cannot abruptly replace the baseline rate. Derivative braking should reduce
+    only the residual closing component; it must not unnecessarily cancel the
+    expected celestial motion at intercept.
+  - Track positive/negative backlash position separately for each axis. A
+    baseline that keeps an axis loaded in one direction should not repeatedly
+    pay the full reversal take-up. If a genuine reversal is required, command
+    only the estimated remaining slack before resuming smooth residual guidance.
+  - Define behavior near the Alt-Az zenith keyhole, where smooth apparent motion
+    may require an impractically large azimuth rate. Report the condition and
+    degrade or Stop explicitly rather than allowing a violent correction.
+  - Save the selected motion model and controller values with the camera/mapping
+    profile, but require time, location and object identity to be refreshed for
+    each observing session. Do not silently reuse a stale ephemeris.
+
+  **Required telemetry and acceptance:**
+  - Display baseline AZ/EL rate, optical residual, final commanded AZ/EL rate,
+    measured encoder rate, pixel error, confidence, coast age, backlash phase,
+    dispatch timing, and whether output is finite-target or native-rate mode.
+  - Test synthetic sidereal/lunar/solar/planetary rates first, including injected
+    jitter, brief loss, false feature jumps and reversals. Compare RMS pixel error,
+    peak error, settling time, rate smoothness, reversal count and target loss
+    against optical-only control.
+  - Complete physical terrestrial and below-70-degree celestial runs. Acceptance
+    requires sustained smooth tracking without large catch-up moves, uncontrolled
+    reversals, loss of Stop authority, encoder-gated dispatch or Bridge dropouts.
+    A long-duration celestial run must still pass if optical corrections are
+    temporarily absent but the bounded baseline remains valid.
+- [ ] Make **Coordinated smooth two-axis motion** the default for optical and
+  celestial tracking. Preserve the azimuth/elevation correction as one vector:
+  scale both components by the same factor, dispatch both axes back-to-back
+  without synchronous encoder gating, and ramp both together so the shorter
+  axis does not complete while the longer axis repeatedly catches up. The
+  current finite-target path already vector-scales the two components and sends
+  changed axis targets consecutively, but the mount independently chooses each
+  axis's internal position profile and therefore does not guarantee simultaneous
+  arrival. Add a native-rate coordinated mode that selects per-axis rates from
+  the vector ratio, applies a common acceleration/deceleration envelope, tapers
+  both components near intercept, and preserves the baseline celestial motion
+  while optical feedback supplies only residual corrections. Fall back to the
+  current bounded finite-vector path when native rate control is unavailable.
+  Report commanded and measured rate for both axes, cross-track error, arrival
+  skew and reversal count. Acceptance requires diagonal and strongly unequal
+  axis moves without azimuth-then-elevation stair-stepping, target loss, or
+  synchronous encoder waits.
 
 - [x] Add a read-only dashboard MCP observer for live troubleshooting. The
   implemented facade calls the existing dashboard API and exposes complete

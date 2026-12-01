@@ -634,6 +634,17 @@ boundary is deliberately rebased from fresh encoders when loaded rather than
 restoring a stale session origin. The nearby encoder-marker zero control is a
 visual-only reference and never commands the mount.
 
+The current finite-target limiter treats azimuth and elevation as one vector:
+when the requested increment exceeds the configured correction limit, both
+components receive the same scale factor. The dispatcher then transmits changed
+axis targets consecutively, normally within one scheduler cycle, and never waits
+for one axis's encoder reply before sending the other. This avoids deliberate
+axis-by-axis stair-stepping. It does **not** guarantee simultaneous physical
+arrival because `MC_GOTO_FAST` leaves each motor controller to choose its own
+position trajectory. A future coordinated native-rate mode must preserve the
+vector ratio, ramp both axes together and layer optical residual correction over
+the selected celestial baseline rate.
+
 The outer loop also provides a **correction deadband** from 0 to 0.5 degrees.
 When an axis error is inside that threshold, the dashboard holds that axis at its
 reported encoder position instead of issuing another tiny reversal. This is a
