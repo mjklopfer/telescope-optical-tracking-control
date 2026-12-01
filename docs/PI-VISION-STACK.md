@@ -645,16 +645,35 @@ position trajectory. A future coordinated native-rate mode must preserve the
 vector ratio, ramp both axes together and layer optical residual correction over
 the selected celestial baseline rate.
 
-Two baseline-vector sources are planned and must not be conflated with the
-existing prediction-look-ahead control. **Direct observed vector** retains a
-robustly measured recent image-motion vector, converts it through the 2x2 map,
-and continues that constant AZ/EL rate while credible measurements support it.
-It does not predict acceleration or target class. **Celestial vector** computes
-the characteristic AZ/EL rate for an explicitly selected Sun, Moon, star or
-planet from session time/location/object data. Both feed the same coordinated
-two-axis actuator and accept only bounded optical residual corrections. The
-existing look-ahead setting merely offsets a finite target for estimated delay;
-it is not either baseline source.
+Two baseline-vector sources are planned. **Observed moving-object vector**
+robustly measures recent image direction and speed, converts them
+through the 2x2 map, and uses that history as a bounded constant-velocity
+prediction of near-future AZ/EL motion while credible measurements support it.
+It may adapt gradually to a new direction or speed, but it does not invent an
+unbounded trajectory, infer the object class, or continue after confidence/age
+expires. **Celestial vector** computes the characteristic AZ/EL rate for an
+explicitly selected Sun, Moon, star or planet from session time/location/object
+data. Both feed the same coordinated two-axis actuator and accept only bounded
+optical residual corrections. The existing controller look-ahead is a separate
+latency-compensation horizon layered onto the command; it is not the source of
+either baseline vector.
+
+The planned UI groups this under **Tracking Behavior**, not a vague
+"optical-only" toggle:
+
+1. **Direct optical correction — shortest vector** recomputes the current
+   image-to-aim-point vector every credible frame and commands the most direct
+   coordinated AZ/EL correction permitted by the configured limits. It has no
+   persistent baseline vector.
+2. **Observed moving-object vector** advances a bounded recent-motion baseline
+   and uses current image error as a residual trim.
+3. **Celestial-guided vector** advances the explicitly selected object's
+   sidereal/lunar/solar/planetary baseline and uses current image error as a
+   residual trim.
+
+All three must use the same vector-preserving two-axis actuator. The difference
+is the source and lifetime of the baseline, not whether one axis is allowed to
+move before the other.
 
 The outer loop also provides a **correction deadband** from 0 to 0.5 degrees.
 When an axis error is inside that threshold, the dashboard holds that axis at its

@@ -274,24 +274,52 @@ experiments remain in the investigation log, not in this queue.
     complete user-selectable celestial tracking model.
 
   **Desired operator behavior:**
-  - Add a clear **Target motion model** choice: Stellar/sidereal, Lunar, Solar,
-    Planetary/ephemeris, **Direct observed vector**, Fast/unknown optical object,
-    and Optical-only/no prior. Never infer the Sun or another celestial object
-    from imagery alone. Solar selection must carry an explicit eye/equipment
-    warning; this software cannot make unfiltered solar viewing safe.
-  - Treat **Direct observed vector** and the celestial modes as two sources for
-    the same coordinated AZ/EL baseline vector. Direct mode derives direction
-    and rate from recent accepted optical motion. Celestial modes derive their
-    characteristic vector from time, location and the selected object. Both then
-    add only a bounded optical residual correction and send one coordinated
-    two-axis command vector.
-  - Direct observed-vector mode is deliberately not an acceleration/trajectory
-    prediction model. It says: "the credible recent motion was this vector; keep
-    applying that vector while it remains consistent." Estimate it with a robust
-    time-window fit or filtered velocity average, retain its direction and
-    magnitude as the baseline, and update it gradually only from new credible
-    samples. Do not extrapolate changing acceleration or invent a curved path.
-    This is measured motion persistence, not target-class prediction.
+  - Add a clear **Tracking Behavior** selector with three primary modes:
+    1. **Direct optical correction — shortest vector:** no persistent baseline.
+       On every credible frame, calculate the current feature-to-aim-point error,
+       convert it through the 2x2 mapping, and command the most direct coordinated
+       AZ/EL vector toward the aim point. "Direct" does not mean one axis at a
+       time or unbounded motion: both axes preserve the vector ratio and still
+       obey the selected rate cap, approach taper, acceleration/deceleration
+       ramp, deadband, backlash state, travel boundary and Stop authority. This
+       is the former Optical-only concept renamed to describe its behavior.
+    2. **Observed moving-object vector:** estimate recent credible direction and
+       speed, continue that short-horizon vector as the baseline, and add the
+       direct optical error only as a bounded residual correction. This reduces
+       lag, catch-up bursts and overshoot for aircraft, satellites, rockets and
+       other distant objects with useful short-term directional continuity.
+    3. **Celestial-guided vector:** choose Stellar/sidereal, Lunar, Solar, or a
+       named Planet/ephemeris subtype. Generate its characteristic baseline
+       AZ/EL vector from time, observing location and explicit object identity,
+       then apply direct optical error only as a bounded residual correction.
+       Never infer the Sun or another celestial object from imagery alone. Solar
+       selection must carry an explicit eye/equipment warning; this software
+       cannot make unfiltered solar viewing safe.
+  - Present the active behavior, baseline source, confidence and commanded vector
+    in the main tracking status. Changing behavior while motion is active must
+    blend or Stop/re-arm explicitly; it must never silently retain an incompatible
+    baseline from the previous mode.
+  - Treat **Observed moving-object vector** and the celestial modes as
+    two sources for the same coordinated AZ/EL baseline vector. Moving-object
+    mode derives direction and rate from recent accepted optical motion.
+    Celestial modes derive their characteristic vector from time, location and
+    the selected object. Both then add only a bounded optical residual correction
+    and send one coordinated two-axis command vector.
+  - Moving-object vector mode uses past credible direction and speed to bias the
+    near future. Most distant aircraft, satellites, rockets and other moving
+    objects retain useful short-term directional continuity, so the controller
+    should keep advancing the recent vector instead of waiting for image error,
+    stopping, and rushing to catch up. Estimate the vector with a robust
+    time-window fit or filtered velocity average, propagate it with a bounded
+    constant-velocity horizon, and update direction/magnitude gradually from new
+    credible samples. This **is** short-horizon prediction from observed motion;
+    it is not an unlimited trajectory extrapolation, acceleration model, object
+    classifier, or assumption that the path cannot change.
+  - Use vector confidence and age to limit that bias. Reduce the horizon or blend
+    toward Direct optical correction when recent samples curve, accelerate, disagree,
+    become noisy, or approach the frame boundary. A credible new direction must
+    transition smoothly rather than causing an immediate reversal. Expired or
+    low-confidence history must never keep moving the telescope indefinitely.
   - For a known object, compute or accept its smooth baseline azimuth/elevation
     rate from time, observing location and object identity/ephemeris. Start that
     baseline only after the user deliberately enables tracking. The image loop
@@ -301,7 +329,7 @@ experiments remain in the investigation log, not in this queue.
     window, robustly fit image velocity, convert it through the measured 2x2
     mapping, show confidence and proposed axis rates, and require explicit user
     acceptance before applying the estimated baseline. Once accepted, prefer
-    that observed vector over repeated stop-and-catch-up position corrections.
+    that moving-object vector over repeated stop-and-catch-up position corrections.
     Optical error should trim the vector slowly; it should not replace the
     baseline on every frame.
   - When optical lock is credible, blend the measured residual smoothly into the
@@ -324,19 +352,21 @@ experiments remain in the investigation log, not in this queue.
     cannot abruptly replace the baseline rate. Derivative braking should reduce
     only the residual closing component; it must not unnecessarily cancel the
     expected celestial motion at intercept.
-  - Separate **prediction look-ahead** from **observed-vector persistence** in
-    both code and UI. Look-ahead offsets a finite target based on estimated delay;
-    observed-vector persistence continuously supplies the previously measured
-    two-axis rate. Turning prediction OFF must not disable an explicitly selected
-    Direct observed-vector or celestial baseline. Conversely, choosing
-    Optical-only must not silently retain an old baseline vector.
+  - Separate **controller latency look-ahead** from **moving-object vector
+    prediction** in both code and UI. Latency look-ahead offsets a command to
+    compensate for capture/processing/mount delay. Moving-object prediction
+    continuously advances the baseline using the recently measured two-axis
+    velocity and its own confidence/age limit. Turning latency compensation OFF
+    must not disable an explicitly selected Observed moving-object or
+    Celestial-guided baseline. Conversely, choosing Direct optical correction
+    must immediately retire the old persistent baseline vector.
   - Add a vector-validity state machine: `LEARNING`, `READY`, `ACTIVE`,
-    `QUESTIONABLE`, `COASTING`, and `EXPIRED`. Update the direct vector only from
+    `QUESTIONABLE`, `COASTING`, and `EXPIRED`. Update the moving-object vector only from
     credible locked samples; reject feature jumps, frame-edge geometry failure,
     exposure transients and mount-shake intervals. If new measurements disagree
     persistently, reduce confidence and blend toward the new vector rather than
     abruptly reversing both motors. When confidence expires, fall back to the
-    configured optical-only/Stop behavior.
+    configured Direct optical correction/Stop behavior.
   - Track positive/negative backlash position separately for each axis. A
     baseline that keeps an axis loaded in one direction should not repeatedly
     pay the full reversal take-up. If a genuine reversal is required, command
@@ -355,8 +385,8 @@ experiments remain in the investigation log, not in this queue.
   - Test synthetic sidereal/lunar/solar/planetary rates first, including injected
     jitter, brief loss, false feature jumps and reversals. Compare RMS pixel error,
     peak error, settling time, rate smoothness, reversal count and target loss
-    against optical-only control.
-  - Include synthetic straight-line Direct observed-vector tests with constant
+    against Direct optical correction.
+  - Include synthetic straight-line Moving-object vector tests with constant
     speed, diagonal motion, unequal AZ/EL components, mild noise, a short optical
     dropout, a real direction change and a false lock jump. The retained vector
     must reduce catch-up corrections without continuing indefinitely after its
@@ -380,8 +410,9 @@ experiments remain in the investigation log, not in this queue.
   while optical feedback supplies only residual corrections. Fall back to the
   current bounded finite-vector path when native rate control is unavailable.
   The baseline vector source is independent of this actuator layer: it can be
-  the retained Direct observed vector, a celestial object vector, or zero for
-  optical-only tracking. The actuator must consume all three identically and
+  the retained Observed moving-object vector, a Celestial-guided object vector,
+  or the instantaneous shortest error vector from Direct optical correction.
+  The actuator must consume all three identically and
   preserve the AZ/EL ratio rather than choosing an axis-first sequence.
   Report commanded and measured rate for both axes, cross-track error, arrival
   skew and reversal count. Acceptance requires diagonal and strongly unequal
