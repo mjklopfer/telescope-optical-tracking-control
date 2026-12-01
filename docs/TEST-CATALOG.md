@@ -36,6 +36,13 @@ encoder motion plus sustained 25% optical-error growth sends Stop, leaves the
 2x2 mapping unchanged, suppresses subsequent target submissions, keeps the
 motor-link object alive, exposes the latch to the UI/API and clears it only
 after explicit Tracking OFF.
+An adjacent regression constructs a correct-direction center crossing with an
+intermediate low-error sample and confirms it is classified as overshoot: no
+Stop is sent, no divergence latch is set, and a two-second settling grace period
+is started.
+The Dynamic Tracking round-trip additionally asserts that the active profile
+name survives construction of a new engine, guarding against silent fallback to
+default gain/braking/taper values after a service restart.
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;

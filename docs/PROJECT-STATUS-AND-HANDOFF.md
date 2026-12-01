@@ -107,6 +107,27 @@ Tracking, correct or reload the mapping/reacquire the feature, then start again.
 The event is also written to the verbose audit log as
 `tracking_divergence_stopped` with its measured evidence.
 
+The first physical run exposed a nuisance case in that initial detector: a
+correctly signed correction crossed the selected point, overshot, and therefore
+ended with a larger error magnitude. Magnitude alone cannot distinguish that
+from wrong-way motion. The monitor now searches the full observation interval.
+If error improved at least 30% before growing, or the old/new error vectors lie
+on opposite sides of the aim point, it reports `overshoot-observed`, logs
+`tracking_overshoot_observed`, leaves braking active and suppresses divergence
+evaluation for a two-second settling interval. The mapping remains unchanged in
+both paths.
+
+That run also exposed a separate persistence defect: named Dynamic Tracking
+profiles survived restart, but the active profile name did not, so the service
+silently resumed baseline gain/braking/taper values. The profile document now
+stores `active_profile`; a live dashboard reapplies the complete selected
+profile immediately after `start()` creates the PositionController; applying it
+inside the constructor is too early because the motor controller does not exist
+yet. Display-only/test engines retain the selection without attempting hardware
+configuration. Restart validation must compare the
+active name and every control term, not merely confirm that the profile appears
+in the dropdown.
+
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed
 containment guard sends Stop when an outward fixed-size ROI reaches a 10-pixel

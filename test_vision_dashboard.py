@@ -209,6 +209,29 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertFalse(engine.orientation_divergence_latched)
         self.assertEqual(engine.orientation_sanity['status'], 'idle')
 
+    def test_correct_direction_overshoot_does_not_latch_divergence_stop(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_controller = MagicMock()
+        engine.hil_enabled = True
+        now = time.monotonic()
+        engine.orientation_history.extend([
+            (now - 2.0, 20.0, 0.0, 180.0, 0.0),
+            (now - 0.8, 3.0, 0.0, 180.02, 0.0),
+        ])
+
+        with patch('tools.vision_dashboard.time.monotonic', return_value=now):
+            engine._check_orientation_sanity(
+                -30.0, 0.0,
+                {'marker': {'azimuth_degrees': 180.05,
+                            'elevation_degrees': 0.0}})
+
+        self.assertFalse(engine.orientation_divergence_latched)
+        self.assertEqual(engine.orientation_sanity['status'],
+                         'overshoot-observed')
+        self.assertTrue(engine.orientation_sanity['crossed_aim_point'])
+        engine.hil_controller.freeze.assert_not_called()
+        self.assertGreater(engine.orientation_overshoot_grace_until, now)
+
     def test_clear_target_stops_corrections_but_retains_motor_link(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_controller = MagicMock()
@@ -1958,6 +1981,14 @@ class VisionDashboardTests(unittest.TestCase):
 
             restored = VisionDashboardEngine(source='synthetic', ui_mode='live')
             self.assertIn('Gentle test', restored.dynamic_tracking_profiles)
+            self.assertEqual(restored.active_dynamic_tracking_profile,
+                             'Gentle test')
+            restored.hil_controller = MagicMock()
+            restored.hil_controller.envelope = 2.5
+            restored._restore_active_dynamic_tracking_profile()
+            self.assertEqual(restored.hil_control_preset, 'custom')
+            self.assertAlmostEqual(restored.hil_proportional_lead, .4)
+            self.assertTrue(restored.hil_dominant_axis_priority_enabled)
 
     def test_live_backlash_takeup_tracks_direction_and_encoder_onset(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')

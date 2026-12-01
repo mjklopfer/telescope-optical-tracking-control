@@ -14,7 +14,11 @@ experiments remain in the investigation log, not in this queue.
   the fractional position inside the known backlash band, and deliberately
   leave each axis at a documented position in that band so the next tracking
   correction starts from a known hysteresis state. Preserve partial phase
-  across reversals and do not count slack take-up as optical displacement.
+  across reversals, braking Stops, deadband pauses and target changes; continue
+  observing encoder coast while no new correction is commanded, and do not
+  count slack take-up as optical displacement. Mark the phase unknown after an
+  unobserved hand-controller move, encoder outage, process restart or telescope
+  power cycle instead of restoring a possibly stale gear face.
   Disable or clearly reject this operation when Celestron firmware owns
   backlash compensation so native and application compensation cannot be
   applied together accidentally.
@@ -25,6 +29,9 @@ experiments remain in the investigation log, not in this queue.
   write of zero to all four native values; never combine native and application
   compensation silently. Verify AUX reads `0x40/0x41`, writes `0x10/0x11`,
   readback, power-cycle persistence and rollback on the physical mount.
+  Firmware-managed backlash is preferred if those tests pass because the motor
+  controller observes the mechanism continuously; application phase estimation
+  then becomes verification telemetry rather than competing compensation.
 - [ ] Convert measured optical backlash in degrees to Celestron controller
   units only through a rate-specific empirical calibration. The mount values
   are unitless 0–99 compensation settings, not degrees, and Celestron notes
@@ -638,6 +645,16 @@ experiments remain in the investigation log, not in this queue.
   mapping is corrected. Focused and dashboard regression tests cover the latch,
   matrix preservation and command suppression; physical threshold validation
   remains part of the bounded outdoor tracking gate.
+- [x] Prevent correctly directed interception overshoot from producing a
+  nuisance divergence alarm. The monitor now examines the complete observation
+  interval: a 30% or greater intervening approach or an error-vector crossing
+  of the aim point is recorded as `overshoot-observed`, leaves dynamic braking
+  active and starts a two-second settling grace period. Only sustained growth
+  without prior approach/crossing can latch Divergence Stop.
+- [x] Persist and automatically restore the selected Dynamic Tracking profile
+  at dashboard startup. This closes the November 30 failure where a service
+  restart retained the saved Candidate profiles but silently ran the aggressive
+  default response until the operator manually loaded Candidate B again.
 
 - [x] Added an authoritative AI handoff and reusable test/tool catalog. They
   separate current facts, historical evidence, assumptions and release gates.
@@ -716,7 +733,14 @@ experiments remain in the investigation log, not in this queue.
   models. This backend sends only bounded N/S/E/W tracking-correction pulses;
   it does not provide GoTo, manual slewing, encoder feedback, or replace the
   Celestron AUX/Wi-Fi control path. Enumerate the capability from the selected
-  camera/driver and hide or disable it when unavailable. Before enabling live
+  camera/driver and hide or disable it when unavailable. Define it as **ST-4 /
+  firmware-managed correction**: the dashboard emits
+  only correction pulses while Celestron firmware remains authoritative for
+  motor timing, native tracking and anti-backlash across the hand controller
+  and every other motion source. Application backlash take-up and phase-driven
+  correction must be disabled in this mode; never stack both compensation
+  layers. Keep **Bridge/AUX application-managed motion** as a separate explicit
+  ownership mode. Before enabling live
   use, verify the exact connector/pinout, electrical compatibility, axis and
   direction mapping, pulse-duration limits, interaction with an Alt-Az mount,
   simultaneous camera streaming, Stop behavior, and whether the ZWO SDK or

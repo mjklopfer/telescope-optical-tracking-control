@@ -162,7 +162,9 @@ clipped.
   directional-backlash phase and the optional session-origin travel bound.
   Complete named parameter sets can be saved and reloaded from
   `dynamic-tracking-profiles.json`; loading an enabled travel boundary rebases
-  it from fresh encoders rather than restoring an obsolete origin. Travel-bound
+  it from fresh encoders rather than restoring an obsolete origin. The selected
+  active profile name is persisted and reapplied at dashboard startup so a
+  restart cannot silently revert to the default controller. Travel-bound
   and Dynamic Tracking profile changes preserve the measured camera-to-mount
   matrix; they cannot force a provisional mapping or change an axis sign. This first
   implementation tapers finite
@@ -175,7 +177,9 @@ clipped.
   the Bridge/encoder link alive. The dashboard reports the measured growth and
   tells the operator to click **Stop Tracking**, correct/reload the mapping or
   reacquire the target, and deliberately restart. It never guesses a new matrix
-  sign automatically.
+  sign automatically. Correctly directed motion that substantially approaches
+  or crosses the aim point is classified separately as overshoot, receives a
+  two-second braking/settling interval and does not latch the divergence alarm.
 - Non-blocking camera discovery and recovery: the page and Bridge controls remain
   usable while a camera is absent or retrying.
 - ZWO full-frame saturation protection: automatic-exposure/control transitions

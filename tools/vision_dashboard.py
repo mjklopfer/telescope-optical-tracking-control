@@ -705,6 +705,7 @@ class VisionDashboardEngine:
         # any further optical targets until the operator deliberately turns
         # tracking OFF, corrects/reloads the mapping or target, and starts it.
         self.orientation_divergence_latched = False
+        self.orientation_overshoot_grace_until = 0.0
         self.orientation_auto_reversed = False
         self.orientation_calibration = {
             'status': 'not learned', 'valid': False,
@@ -1082,6 +1083,7 @@ class VisionDashboardEngine:
         # an active Recover Camera action.
         if self.hil_host and not self.hil_controller:
             self.hil_controller = self._new_position_controller()
+            self._restore_active_dynamic_tracking_profile()
         if self.hil_host and not (self.bridge_monitor_thread and
                                   self.bridge_monitor_thread.is_alive()):
             self.bridge_monitor_thread = threading.Thread(
@@ -2461,6 +2463,7 @@ class VisionDashboardEngine:
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
             self.orientation_divergence_latched = False
+            self.orientation_overshoot_grace_until = 0.0
             self.orientation_sanity = {'status': 'monitoring', 'message': None}
         else:
             self.hil_link_action_cancel.set()
@@ -2473,6 +2476,7 @@ class VisionDashboardEngine:
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
             self.orientation_divergence_latched = False
+            self.orientation_overshoot_grace_until = 0.0
             self.orientation_sanity = {'status': 'idle', 'message': None}
 
     def manual_jog(self, axis, direction, rate, gesture_id=None):
@@ -5568,14 +5572,36 @@ class VisionDashboardEngine:
                 self.dynamic_tracking_profiles = {
                     str(name): dict(settings) for name, settings in profiles.items()
                     if isinstance(settings, dict)}
+            active_name = (payload.get('active_profile')
+                           if isinstance(payload, dict) else None)
+            if active_name in self.dynamic_tracking_profiles:
+                self.active_dynamic_tracking_profile = str(active_name)
         except (FileNotFoundError, OSError, ValueError, TypeError):
             self.dynamic_tracking_profiles = {}
+            self.active_dynamic_tracking_profile = None
+
+    def _restore_active_dynamic_tracking_profile(self):
+        """Apply the persisted selection after the motor controller exists."""
+        name = self.active_dynamic_tracking_profile
+        if not name or name not in self.dynamic_tracking_profiles:
+            return
+        try:
+            self.load_dynamic_tracking_profile(name)
+        except (KeyError, RuntimeError, TypeError, ValueError) as error:
+            self.active_dynamic_tracking_profile = None
+            self.hil_error = (
+                f'Saved Dynamic Tracking profile {name!r} could not be restored: '
+                f'{error}. Tracking remains OFF with default controller values.')
+            self._audit(
+                'dynamic_tracking_profile_restore_failed',
+                profile=name, error=str(error))
 
     def _write_dynamic_tracking_profiles(self):
         self.dynamic_tracking_profile_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.dynamic_tracking_profile_path.with_suffix('.tmp')
         temporary.write_text(json.dumps({
             'version': 1,
+            'active_profile': self.active_dynamic_tracking_profile,
             'profiles': self.dynamic_tracking_profiles,
         }, indent=2, sort_keys=True) + '\n', encoding='utf-8')
         temporary.replace(self.dynamic_tracking_profile_path)
@@ -5618,6 +5644,7 @@ class VisionDashboardEngine:
         self.set_hil_travel_envelope(settings['travel_envelope_enabled'],
                                      settings['travel_envelope_degrees'])
         self.active_dynamic_tracking_profile = name
+        self._write_dynamic_tracking_profiles()
 
     def set_hil_control_strategy(self, preset, horizon=.05, proportional=.55,
                                  derivative=.10, deadband=.02):
@@ -6726,6 +6753,9 @@ class VisionDashboardEngine:
             self.orientation_history.clear()
             return
         now = time.monotonic()
+        if now < self.orientation_overshoot_grace_until:
+            self.orientation_history.clear()
+            return
         sample = (now, float(error_x), float(error_y),
                   marker['azimuth_degrees'], marker['elevation_degrees'])
         self.orientation_history.append(sample)
@@ -6743,6 +6773,43 @@ class VisionDashboardEngine:
         if (old_error >= 8 and new_error >= old_error * 1.25
                 and mount_motion >= .02):
             if self.orientation_divergence_latched:
+                return
+            interval = [item for item in self.orientation_history
+                        if item[0] >= oldest[0]]
+            minimum_error = min(
+                math.hypot(item[1], item[2]) for item in interval)
+            crossed_aim_point = old_x * new_x + old_y * new_y < 0
+            approached_substantially = minimum_error <= old_error * .70
+            if crossed_aim_point or approached_substantially:
+                # Correctly directed motion can pass the aim point and produce
+                # a larger error on the opposite side. Magnitude-only logic
+                # called that divergence even though it was ordinary
+                # overshoot. Leave control active so braking/reversal can
+                # settle it, and give that response two seconds before
+                # evaluating a fresh wrong-way interval.
+                self.orientation_overshoot_grace_until = now + 2.0
+                message = (
+                    'OVERSHOOT OBSERVED — tracking approached or crossed the '
+                    f'aim point (minimum {minimum_error:.1f} px) before error '
+                    f'grew to {new_error:.1f} px. Direction is not classified '
+                    'as divergent; dynamic braking remains active.')
+                self.orientation_sanity = {
+                    'status': 'overshoot-observed',
+                    'message': message,
+                    'old_error_px': old_error,
+                    'minimum_error_px': minimum_error,
+                    'new_error_px': new_error,
+                    'crossed_aim_point': crossed_aim_point,
+                    'grace_seconds': 2.0}
+                self._audit(
+                    'tracking_overshoot_observed',
+                    origin='orientation-sanity',
+                    old_error_px=old_error,
+                    minimum_error_px=minimum_error,
+                    new_error_px=new_error,
+                    crossed_aim_point=crossed_aim_point,
+                    mount_motion_degrees=mount_motion)
+                self.orientation_history.clear()
                 return
             # Never negate either a provisional or measured matrix in response
             # to one divergent interval.  The prior behavior could turn a
