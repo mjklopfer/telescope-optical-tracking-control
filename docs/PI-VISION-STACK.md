@@ -509,14 +509,17 @@ The common **Control Bridge and motor link** panel reads the bridge's dedicated 
 management endpoint on port 3000 in a background thread, outside the video and
 motor loop. It reports verified proxy identity, bridge readiness, dashboard data
 connection, manual/automatic reconnect counts, cached motor-feedback age and the
-current connection error. **Reconnect Motor Link** pauses optical output if needed,
-closes and recreates this dashboard's port-2000 client, then requires both encoders
-to become fresh again. **Restart Bridge & Reconnect Motors** restarts the Pi user
-service, waits for its verified management endpoint, recreates the client and
-reports whether fresh replies returned from both axes. Neither action restarts the
-telescope Wi-Fi adapter or another control application. If the adapter itself is
-offline or refuses connections, the service continues retrying and the page states
-that telescope-side condition explicitly.
+current connection error. The primary **Recover Telescope Link** action first
+closes and recreates only this dashboard's port-2000 client, preserving the target
+and ON request while motion remains stopped. If both encoder streams do not become
+fresh, it escalates to restarting the Pi Bridge user service, waits for the verified
+management endpoint, recreates the client and reports the layer that failed.
+Advanced diagnostics retain separate client-only and Bridge-restart actions.
+Neither path restarts the telescope Wi-Fi adapter or another control application.
+If the adapter itself is offline or refuses connections, the service continues
+retrying and the page states that telescope-side condition explicitly. Sustained
+stability is not yet accepted: a one-hour soak plus forced client, Bridge-process
+and telescope-network interruptions remains a P0 release gate.
 
 Verified on 2026-11-22 on the Pi: the UVC camera produced live 640x480 frames,
 the bridge management identity reported Ready, cached replies for both axes were
@@ -617,11 +620,19 @@ through short dark intervals and do not deliberately substitute another flash.
 Crossing targets inside one gate can still be ambiguous. The synthetic blink test
 provides adjustable fade-out, hidden, fade-in and repeat timing for testing this.
 
-Outer-loop prediction is Off by default. Conservative, Balanced, Aggressive,
+Outer-loop prediction uses **Balanced** by default. Off, Conservative, Aggressive,
 Auto-estimate and Custom modes add bounded velocity feed-forward and proportional
 lead. There is no external integral term: the mount already has an internal
 position servo, and integral windup through backlash could fight it. All corrected
 targets are clamped inside 95% of the hard envelope.
+
+The current dashboard groups these controls in a collapsed, full-width **Dynamic
+Tracking Parameters** menu. It also contains vibration, lost-lock, maximum optical
+correction rate and optional session-origin travel-bound controls. Named profiles
+persist the complete menu in `dynamic-tracking-profiles.json`; an enabled travel
+boundary is deliberately rebased from fresh encoders when loaded rather than
+restoring a stale session origin. The nearby encoder-marker zero control is a
+visual-only reference and never commands the mount.
 
 The outer loop also provides a **correction deadband** from 0 to 0.5 degrees.
 When an axis error is inside that threshold, the dashboard holds that axis at its

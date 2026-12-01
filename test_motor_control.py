@@ -73,7 +73,10 @@ class MotorServiceTests(unittest.TestCase):
         self.controller.thread.join(3)
         self.assertFalse(self.controller.thread.is_alive())
 
-    def wait_event(self, kind, timeout=3):
+    def wait_event(self, kind, timeout=8):
+        # A Pi 3B+ can be simultaneously serving ZWO video, Bridge polling and
+        # this in-memory suite. The controller behavior is unchanged; allow a
+        # slower scheduler enough wall time to deliver the first fake event.
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             try:

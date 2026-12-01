@@ -31,6 +31,22 @@ correctly stayed unarmed. Repeatable return-to-start and Verify remain open.
 The dashboard still owns a separate client connection to the Bridge data port;
 the planned single-owner Bridge management/control API is not complete.
 
+The corrected measured 2x2 mapping has since moved a selected real feature in
+the correct direction and converged toward center. It overshoots and reverses
+near intercept, so the new Dynamic Tracking Parameters controller adds finite
+target-step taper, acceleration/deceleration ramps, derivative braking,
+deadband, vibration filtering and backlash-phase telemetry. Software and Pi
+tests pass; physical tuning/acceptance remains pending. The controls are now a
+collapsed, full-width menu. Named profiles persist the full dynamic-control
+set, including rate limit, prediction, vibration, lost-lock and optional travel
+boundary; loading a boundary intentionally rebases it from fresh encoders.
+
+The latest Verify exposed a separate release blocker: a feature-ROI approaching
+the frame boundary could clamp visually and shift its centroid. The deployed
+containment guard sends Stop when an outward fixed-size ROI reaches a 10-pixel
+edge clearance. Full virtual partial-patch geometry is not complete. Do not
+describe Verify as accepted until all four edges pass a physical test.
+
 A November 30 follow-up made the transport problem more specific: the camera
 remained live near 12 FPS, the Bridge heartbeat briefly received both encoder
 positions, then the telescope stopped replying after the dashboard data client
@@ -42,6 +58,12 @@ failure, not evidence that azimuth optics or mapping stopped working.
 The optical dashboard exposes HTTP/WebSocket integration points: `GET
 /api/status`, compact `GET /api/learning-status`, `GET /api/camera-controls`,
 `POST /api/command`, `/ws`, `/video_feed`, and one-shot raw/annotated JPEGs.
+`/video_feed` is the low-resource, low-latency MJPEG endpoint intended for a
+browser or simple network viewer. It is JPEG-compressed rather than raw sensor
+data. `/api/frame/raw.jpg` is a one-shot unannotated processed tracking image;
+`/api/frame/annotated.jpg` adds the server-side tracking overlays. The camera
+worker uses RAW8/NumPy frames internally, but no public raw-byte stream is
+currently exposed.
 `vision_dashboard_mcp.py` is a read-only MCP observer over those APIs. It reports
 the learning phase, reference/current centroid, dx/dy, pixel magnitude, encoder
 travel, command direction/slew, accepted count, and retained rejection history;
@@ -96,6 +118,30 @@ the Bridge the sole persistent telescope-session owner and adds a local command
 and telemetry API for dashboard clients. Until that refactor is complete,
 encoder freshness and Bridge status must not be confused: management can be
 Ready while the dashboard motor client has stale or absent encoder replies.
+The dashboard now reconnects its client first and escalates to a Bridge restart
+only when fresh replies from both axes do not return. `Recover Telescope Link`
+invokes this whole chain. On November 30, `.231` temporarily produced TCP
+timeouts and `ARP INCOMPLETE`, then rejoined at the same address without a
+physical reset; the companion discovery verified the RN-171 and both motors.
+Automatic discovery-driven recovery remains open.
+
+The recovery state machine is implemented but not accepted as durable. A live
+November 30 interruption recovered after the dashboard client, Bridge process
+and telescope upstream temporarily diverged. A one-hour soak plus forced
+dashboard-client, Bridge-process and telescope-network interruptions is a P0
+release gate. Acceptance requires automatic recovery, truthful layer-specific
+status, preserved target/profile intent and no latched motor motion.
+
+Current UI semantics are intentionally separate:
+
+- motor/encoder-link readiness reports whether fresh encoder replies exist;
+- tracking actions say **SELECT TARGET FIRST**, **START TRACKING**, **STOP
+  TRACKING**, or **CLEAR TARGET**;
+- image orientation transforms preview, click and tracking coordinates and
+  clears the current lock;
+- jog-button reversal changes only the operator's manual direction buttons;
+- the encoder-marker zero action is visual/session-relative only and sends no
+  motion or alignment command.
 
 ## Current deployment snapshot
 
@@ -107,6 +153,13 @@ be rediscovered. The checkout was:
 ```text
 ~/telescope-optical-tracking-control
 ```
+
+The Buster hardware/backend deployment was tested with its historical pinned
+Python 3.7 environment. That does not make Python 3.7 a supported current
+runtime. The application metadata requires Python 3.10 or newer. Keep Buster's
+system Python 3.7 intact and build a separate Python 3.10 interpreter and
+application-only virtual environment. Migration of the services to that venv
+and a complete regression test are open work, not a completed verification.
 
 User services:
 
@@ -152,12 +205,13 @@ camera participated. A blank cell is intentionally not a claim.
 | Immediate four-direction jog/Stop | yes | yes | yes | Real bounded rate-5 jogs passed all four directions |
 | Async dispatch; encoder polls do not gate commands | yes | yes | yes | Required for higher command rates; physical rate limit not established |
 | Adjustable command loop 1-20 Hz | yes | yes | yes | 4 Hz conservative default; above 4 Hz remains experimental |
-| Camera-to-mount 2x2 mapping | yes | yes | partial | A prior pass completed; latest mapping retained azimuth but elevation failed after stale feedback |
-| Per-axis partial mapping/resume | yes | yes | partial | Azimuth can be retained while elevation is retried |
+| Camera-to-mount 2x2 mapping | yes | yes | partial | Latest restored adaptive run saved both physical axis vectors, but the final elevation return failed and the combined profile remained unarmed |
+| Per-axis partial mapping/resume | yes | yes | partial | Either completed axis survives failure/abort of the other; both latest vectors were retained independently |
 | Directional backlash/hysteresis | yes | yes | partial | Az +0.161/-0.197 degrees measured; elevation +/-0.200 degrees are provisional priors |
 | Return to starting encoders | yes | yes | partial | Attempts on success/failure/abort; not always confirmed during stale feedback |
 | Dashboard HTTP/WebSocket API | yes | yes | yes | Status, camera controls, commands, WebSocket and MJPEG are available; schema/auth hardening remains |
 | Dashboard-local MCP observer | yes | Local tests; Pi API live | `vision_dashboard_mcp.py` | Read-only facade over existing API; never owns another telescope socket |
+| Dynamic Tracking named profiles | yes | yes | yes | Complete parameter set round-trips; physical comparison/tuning remains pending |
 | Exposure freeze during mapping/lock | yes | yes | yes | Restores prior state; camera-reported values are used |
 | Bridge and dashboard boot services | yes |  | yes | Returned ports/video/feedback within about one minute in one reboot test; pre-login startup is not verified |
 | Sustained real optical closed loop | yes | partial | partial | **Not accepted**; needs a below-zenith terrestrial/celestial run |

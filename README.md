@@ -28,10 +28,12 @@ removed from it during this extraction.
 
 Straight status as of **November 30, 2026**: the dashboard and its synthetic
 tracking/mapping tools work, ZWO video and bounded four-direction mount motion
-have worked together on the Pi, and the automated suite passes. A sustained
-real-target, non-zenith, two-axis closed-loop run has **not** passed. The latest
-physical learning attempt retained azimuth information but stopped when both
-encoder reply streams became stale; elevation mapping remains incomplete.
+have worked together on the Pi, and 124 dashboard tests pass locally and on the
+Pi. A measured two-axis profile has driven a selected real feature in the correct
+direction and converged, but overshoot/reversal tuning and a sustained
+non-zenith acceptance run remain open. Verify still has an unresolved
+frame-boundary geometry defect; the deployed containment guard stops an outward
+feature-ROI probe before its fixed box is clipped.
 
 ## Current capabilities
 
@@ -96,7 +98,7 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   the stored profile after warning that partial axes are included. **Abort
   learning** sends Stop but retains completed axes. Measured positive/negative
   backlash and median/spread are
-  shown beside each axis. In both normal threshold-object tracking and learning,
+  shown beside each axis. In threshold-object tracking and threshold-object learning,
   a selected target keeps its selection-time box size when one side leaves the
   image. The still-visible opposite side is the anchor: left hidden uses the
   visible right edge, right hidden uses the visible left edge, top hidden uses
@@ -110,6 +112,10 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   healthy. A target spanning both opposing edges uses selected-centroid
   continuity instead of aborting. This return does not rewrite encoder zero or
   perform sky alignment.
+- Feature-ROI Learn/Verify uses a fixed-size image patch rather than a contour.
+  The deployed boundary guard stops an outward probe within 10 pixels of the
+  frame edge before the box can clamp or shift its centroid. Full virtual
+  partial-patch traversal is not implemented and remains a release blocker.
 - Encoder feedback, tracking-error graphs and adjustable 1–20 Hz command loop;
   4 Hz remains the conservative default.
 - Runtime Picamera2 hardware-control enumeration and camera-specific exposure,
@@ -121,8 +127,13 @@ encoder reply streams became stale; elevation mapping remains incomplete.
 - Automatic stale-feedback recovery distinguishes a running Bridge process, a
   live dashboard data socket, and fresh telescope motor replies. If a live
   socket remains stale for another monitor pass after the feedback watchdog,
-  the dashboard disarms motion and runs the full Bridge/motor-link recovery,
-  with a 60-second retry cooldown and visible stage/countdown reporting.
+  the dashboard reconnects only its motor client first and escalates to a Bridge
+  restart only if both encoders do not return. The operator-facing **Recover
+  Telescope Link** button runs that same least-disruptive chain. A 60-second
+  cooldown prevents restart loops and the UI reports the active layer/countdown.
+  Existing companion discovery verified that a temporarily absent RN-171 can
+  rejoin at the same IP without a physical reset; automatic discovery-driven
+  retargeting remains open.
 - A persistent **EMERGENCY STOP** cancels learning, tracking and manual motion,
   clears queued targets, and requests redundant Stops on both axes. Every new
   or recovered motor connection also sends Stops as its first AUX motor traffic,
@@ -134,8 +145,21 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   is cleanup, not prevention. Bridge-owned lease expiry (or a truly finite
   learning command path) is a release blocker and is distinct from tolerating
   delayed encoder feedback or bounded feed-forward.
-- Manual press-and-hold target placement, point-centering, nine measured COSMOS
-  tracking-rate caps, immediate jog controls and a relative encoder marker.
+- Manual press-and-hold target placement, point-centering, all nine general
+  Celestron native slew levels, immediate jog controls and a relative encoder
+  marker. Approximate angular rates shown by this deployment are measured
+  implementation references, not universal Celestron specifications.
+- **Dynamic Tracking Parameters** is a collapsible, full-width control menu that
+  exposes proportional lead, derivative braking,
+  deadband, approach-zone taper, minimum target-step scale, taper exponent,
+  acceleration/deceleration ramps, vibration filtering, lost-lock behavior,
+  live directional-backlash phase and the optional session-origin travel bound.
+  Complete named parameter sets can be saved and reloaded from
+  `dynamic-tracking-profiles.json`; loading an enabled travel boundary rebases
+  it from fresh encoders rather than restoring an obsolete origin. This first
+  implementation tapers finite
+  encoder targets and issues Stop in the deadband; native continuous rate-band
+  control remains planned experimental work.
 - Non-blocking camera discovery and recovery: the page and Bridge controls remain
   usable while a camera is absent or retrying.
 - ZWO full-frame saturation protection: automatic-exposure/control transitions
@@ -148,6 +172,12 @@ encoder reply streams became stale; elevation mapping remains incomplete.
   at `GET /api/learning-status`, `GET /api/camera-controls`, `POST
   /api/command`, `/ws`, `/video_feed`, and one-shot raw/annotated JPEGs at
   `/api/frame/raw.jpg` and `/api/frame/annotated.jpg`.
+  `/video_feed` is the lightweight, low-latency browser feed: a directly served
+  MJPEG stream with no dashboard HTML or chart rendering. It is JPEG-compressed,
+  not a raw sensor-byte interface. `/api/frame/raw.jpg` returns one unannotated
+  processed tracking frame and `/api/frame/annotated.jpg` returns the same frame
+  with server-side tracking overlays. RAW8/NumPy sensor frames remain internal
+  to the camera worker unless a dedicated binary transport is added later.
   `vision_dashboard_mcp.py` is a read-only MCP observer over these endpoints.
   Its `learning_status`, `wait_for_learning_update`, and `capture_frame` tools
   let an AI follow pixel/encoder motion and exact per-trial rejection reasons
@@ -199,13 +229,18 @@ Two Raspberry Pi 3B+ environments have been tested:
 | Host | Environment | Verified result |
 | --- | --- | --- |
 | Configuration A | Raspberry Pi OS Trixie 32-bit, kernel 6.18, Python 3.13.5 | CSI/V4L2 dashboard and individual ZWO/INDI exposures work; ZWO continuous video remains host-incompatible. |
-| Configuration B | Raspbian Buster 32-bit, kernel 5.10.103-v7+, Python 3.7.3 | Direct ZWO video, full dashboard and LAN MJPEG preview work. |
+| Configuration B | Raspbian Buster 32-bit, kernel 5.10.103-v7+; system Python 3.7.3 | Direct ZWO video, full dashboard and LAN MJPEG preview were verified with the historical pinned Python 3.7 environment. Supported continued use requires a private side-by-side Python 3.10 runtime for this application. |
 
 The project metadata targets Python 3.10 or newer for supported installations.
-The Configuration B result is a verified legacy compatibility deployment using its
-existing Python 3.7 virtual environment and pinned older web dependencies; it
-is evidence for this hardware path, not a general recommendation to install a
-new system on Buster/Python 3.7.
+Configuration B proves that the Buster kernel, ZWO SDK, legacy MMAL camera and
+dashboard hardware path work. That historical verification used Python 3.7 and
+pinned older web dependencies, but Python 3.7 is not the supported application
+runtime. On Buster, build Python 3.10 side-by-side under an application-owned
+prefix and create this application's virtual environment from that interpreter.
+Do **not** replace `/usr/bin/python3`, because Buster operating-system tools rely
+on the distribution Python. Building Python 3.10 on a Pi 3B+ is slow and adds a
+maintenance obligation; the completed side-by-side build and full application
+retest remain pending and must not be reported as verified yet.
 
 On the current Trixie host, use the operating system's OpenCV/NumPy packages
 plus a virtual environment created with system site packages:
@@ -408,12 +443,14 @@ Latest mapping/control checkpoint:
   normal path has therefore returned to the older bounded adaptive mapping
   probe, now seeded by separate positive/negative backlash priors. Physical
   acceptance of that restored path remains pending.
-- The existing Recover Bridge & Motor Link operation restored fresh replies
+- The **Recover Telescope Link** operation restored fresh replies
   from both encoders without restarting camera capture. The UI now treats a
   live socket with stale replies as unavailable for Learn/jog and tells the
   operator that recovery is required. Persistent staleness now starts the same
-  full recovery automatically after a second monitor pass; recovery disarms
-  motion and does not silently resume the previous learning or tracking run.
+  least-disruptive recovery automatically after another monitor pass: reconnect
+  the dashboard motor client first, then restart the Bridge only if both encoder
+  streams do not return. Selected target and ON intent are retained, but motion
+  remains stopped until the recovered link is confirmed.
 - The fast optical-onset learner and exhaustive six-trial breakpoint learner
   remain in the source for later evaluation but are disabled in the normal UI.
   Their observed long runtime, target-loss sensitivity and false no-motion
@@ -425,9 +462,16 @@ Latest mapping/control checkpoint:
 - The four 2x2 transform coefficients are not yet editable in Live Mode. Verify
   and Fine Tune actions exist for measured axes, but imported-profile numerical
   tolerances and comparison remain cataloged in `TODO.md`.
-- OFF and RESUME / ON now render as distinct non-wrapping rocker buttons on
-  narrow/mobile layouts. A synchronized copy beside the live image keeps the
-  tracking arm visible while aiming; the lower detailed control remains.
+- Tracking uses distinct non-wrapping **STOP TRACKING**, **START TRACKING**,
+  **SELECT TARGET FIRST**, and **CLEAR TARGET** states on narrow/mobile layouts.
+  A synchronized copy beside the live image keeps the tracking action visible
+  while aiming; it is separate from motor-link readiness.
+- Image orientation is immediately above the preview because it transforms the
+  preview, click coordinates and tracking coordinates. Applying it clears the
+  current lock, and saved mappings remain orientation-specific. Manual jog-button
+  reversal is a separate operator convenience and never changes tracking math.
+- The relative encoder marker is explicitly visual-only. **Zero encoder marker
+  at center** moves no hardware and performs no sky alignment.
 - Mapping provenance is displayed per axis: learner method, save time,
   prior-assisted versus measured backlash, Verify result and Fine Tune result.
   A retained two-axis pair whose final return failed is labeled unarmed rather
@@ -435,6 +479,11 @@ Latest mapping/control checkpoint:
 - The full local test result for this checkpoint is recorded in the release
   commit and [test catalog](docs/TEST-CATALOG.md); optional contrib-tracker
   cases can skip when those OpenCV symbols are absent.
+- A November 30 interruption proved that Bridge process health, dashboard-client
+  health and telescope upstream feedback can diverge. The current UI reports all
+  three layers and can self-recover, but sustained one-hour operation plus forced
+  client, Bridge-process and telescope-network failures is still a P0 release
+  gate. The project does not claim that link instability is solved.
 
 Configuration B full-stack run:
 

@@ -5,8 +5,130 @@ Status date: **November 30, 2026**
 This is the authoritative list of unfinished work. Completed ZWO transport
 experiments remain in the investigation log, not in this queue.
 
+## Backlash ownership and known-position initialization
+
+- [ ] Add an **Establish Backlash Position** option to the advanced-operation
+  pull-down for application-managed backlash mode. This is a quick
+  initialization/check, not a full Learn run: use a short bounded probe to
+  confirm encoder onset and the current positive/negative gear face, estimate
+  the fractional position inside the known backlash band, and deliberately
+  leave each axis at a documented position in that band so the next tracking
+  correction starts from a known hysteresis state. Preserve partial phase
+  across reversals and do not count slack take-up as optical displacement.
+  Disable or clearly reject this operation when Celestron firmware owns
+  backlash compensation so native and application compensation cannot be
+  applied together accidentally.
+- [ ] Add explicit backlash ownership modes: **Celestron firmware managed**,
+  **application managed**, and **restore saved mount values**. Before any
+  write, read and durably archive azimuth/elevation positive and negative
+  controller values. Application-managed mode may offer an explicit confirmed
+  write of zero to all four native values; never combine native and application
+  compensation silently. Verify AUX reads `0x40/0x41`, writes `0x10/0x11`,
+  readback, power-cycle persistence and rollback on the physical mount.
+- [ ] Convert measured optical backlash in degrees to Celestron controller
+  units only through a rate-specific empirical calibration. The mount values
+  are unitless 0–99 compensation settings, not degrees, and Celestron notes
+  that useful values change with slew rate.
+
 ## Next release gates
 
+- [ ] **P0 — make the motor/encoder link stable and self-healing for sustained
+  tracking.** This remains unresolved and release-blocking. On November 30 the
+  dashboard again accumulated repeated manual reconnects, socket reconnects,
+  stale-feedback recoveries and Bridge restarts, then displayed no encoder
+  packets while the telescope endpoint was temporarily absent from the LAN.
+  Recovery must keep a healthy dashboard-to-Bridge client warm, distinguish
+  dashboard-client loss from Bridge-process loss and upstream telescope silence,
+  use the companion application's bounded discovery when the module disappears,
+  and automatically resume polling when it rejoins. Acceptance requires at least
+  a one-hour tracking/encoder soak plus forced client-socket, Bridge-process and
+  telescope-network interruptions, with automatic recovery, truthful actionable
+  status, preserved target/profile state and no latched motor motion.
+- [ ] **Block release until Verify/Learn preserves selected geometry at every
+  frame edge.** The November 30 physical Verify run drove the point of interest
+  to the frame boundary; the visible box then compressed and its reported
+  centroid shifted. Preserve the selection-time width/height and continue the
+  hidden edges virtually from the opposite visible edge for both threshold and
+  feature-ROI tracking. Verify must stop before the target becomes
+  unreconstructable, retain the last credible centroid, return toward the
+  starting encoder position when feedback is live, and report the exact edge
+  condition. Acceptance requires left/right/top/bottom tests plus a physical
+  Verify in which neither the box dimensions nor centroid jump at the boundary.
+- [ ] **Block release until calibration/Stop cannot strand the dashboard motor
+  client.** During the November 30 Verify run the dashboard lost current
+  encoder values and entered repeated recovery while the Bridge service cycled
+  through inactive/activating states. Correlate dashboard audit events, Bridge
+  reports and systemd restarts; distinguish dashboard-client loss, Bridge
+  process loss and silent telescope upstream. Automatic recovery must reconnect
+  the dashboard client first, escalate once to Bridge restart if necessary,
+  preserve the selected target/partial mapping, and either restore both fresh
+  encoder streams or present one specific user action. It must not sit in an
+  indefinite generic Recovering/Pending state or enter a restart loop.
+- [ ] Integrate the companion application's existing bounded module discovery
+  into telescope-link recovery. The November 30 incident produced TCP timeout
+  and `ARP INCOMPLETE` for `192.168.1.231`, then the module rejoined at that same
+  address without a physical reset and discovery verified both motors. Report
+  this first as **temporarily unreachable**, keep bounded Bridge/discovery
+  retries running, and escalate to power/Wi-Fi guidance only after the recovery
+  window expires. Do not build another scanner in this repository.
+
+- [ ] Tune the live centering controller against the physically verified
+  November 30 baseline: the corrected measured 2x2 mapping now converges on the
+  selected target in the proper direction, but it overshoots and applies one
+  or more corrective reversals near center. Preserve the measured matrix signs
+  and current working profile while separately evaluating proportional lead,
+  derivative braking/damping, near-center slew reduction, correction deadband,
+  and application-managed backlash take-up. Record settling time, peak
+  overshoot, reversal count and steady-state pixel error; retain the current
+  values automatically when a candidate does not improve the closeout score.
+  Proposed implementation and operator workflow:
+  1. Add **Tune Tracking Response** to the advanced-operation pull-down. Require
+     a live target, fresh encoders and a valid measured/provisional 2x2 mapping;
+     tuning may read the mapping but must never change its vectors or signs.
+  2. Save an immutable baseline snapshot containing the mapping/profile ID,
+     camera orientation, controller terms, directional backlash state, target
+     location and starting encoders. Provide **Abort Tuning** at every stage;
+     Abort sends Stop and restores the baseline controller values.
+  3. Run a short baseline centering response from a bounded pixel offset. Log
+     time-series pixel error, encoder motion, requested/achieved target rate,
+     backlash phase and every direction reversal. Do not synchronously gate
+     motor dispatch on encoder polling.
+  4. Implement a hybrid approach controller. The present optical path sends
+     finite `MC_GOTO_FAST` encoder targets; shortening the target increment
+     bounds travel but does **not** directly reduce the velocity selected by
+     the mount. Use bounded finite targets only outside a configurable
+     approach zone. Inside that zone, switch to closed-loop native rate
+     commands (`0x24/0x25`) and select progressively lower Celestron slew
+     levels as pixel/encoder error falls. Stop and reevaluate each axis at the
+     normal asynchronous control cadence; never wait synchronously for an
+     encoder reply before dispatching the other axis. Add hysteresis between
+     rate bands so jitter cannot chatter between adjacent rates.
+  5. Adjust derivative braking/damping to step down or Stop the native rate
+     before crossing the aim point. Then tune the deadband just above observed
+     stationary centroid jitter so vibration does not cause repeated
+     reversals. Keep the target lock/exposure frozen during each comparable
+     trial. Treat rate 1–9 as discrete implementation choices, not a promise of
+     an exact angular velocity; record the observed rate for the active mount.
+  6. Treat a reversal as two separate effects: controller overshoot and
+     mechanical slack take-up. Use the tracked backlash-band position to issue
+     only the remaining take-up, then resume the rate-tapered optical
+     correction. Never alter the 2x2 matrix to compensate for backlash or a
+     delayed encoder reply.
+  7. Score every candidate against the baseline using peak pixel overshoot,
+     settling time inside the deadband, correction/reversal count,
+     steady-state RMS error, target-loss events and encoder/Bridge dropouts.
+     Reject and roll back candidates that lose the target, exceed the bounded
+     move, worsen the score or lack enough valid samples.
+  8. Present the old and proposed values plus measured score changes. Allow
+     **Keep Improved Values**, **Restore Baseline**, or another bounded trial.
+     Save accepted tuning with the camera/mapping profile and provenance; do
+     not silently make it a universal setting for another camera orientation,
+     optical train or mount load.
+  9. Finish with a longer Verify Tracking Response run using small offsets in
+     several image directions. Mark tuning verified only when it converges
+     without a matrix-sign change and improves or matches the baseline across
+     all valid directions. Keep automatic tuning experimental until physically
+     validated on both slow terrestrial and moving astronomical targets.
 - [ ] Physically validate the new default **Learn Azimuth only** operation. It
   must save the azimuth X/Y image vector plus positive/negative backlash,
   return to its starting encoder position, and stop without running elevation.
@@ -201,8 +323,9 @@ experiments remain in the investigation log, not in this queue.
   transitions, including one-second image statistics/histograms, brightness
   transient events and credential redaction.
 - [x] Make stale-feedback behavior actionable in the UI: Learn and jog report
-  the Bridge recovery requirement; OFF and RESUME / ON no longer wrap into a
-  broken mobile label.
+  the telescope-link recovery requirement; tracking now uses distinct **SELECT
+  TARGET FIRST**, **START TRACKING**, **STOP TRACKING**, and **CLEAR TARGET**
+  actions rather than a broken mobile rocker label.
 - [x] Preserve selected threshold-object geometry at all four frame edges by
   anchoring the hidden side from the opposite visible edge. Overlay, centroid,
   motor error, telemetry and learning now share that reconstructed geometry.
@@ -243,6 +366,21 @@ experiments remain in the investigation log, not in this queue.
 - [x] Live-test the Buster OV5647 backend in the complete dashboard: 640x480
   frames, ZWO-to-CSI-to-ZWO switching, frame-budget exposure and long integration
   all passed without restarting the service.
+- [ ] Build Python 3.10 side-by-side on the Buster Pi 3B+, create a private venv
+  for this application, migrate only the dashboard/Bridge application services,
+  and run the complete regression, boot recovery, ZWO, MMAL and bounded-motion
+  tests. Do not replace Buster's system Python 3.7. The hardware/backend path is
+  tested; the supported Python 3.10 Buster runtime remains pending validation.
+- [ ] Add an optional camera guide-port correction backend for cameras that
+  actually expose an ST-4-compatible guide output, including applicable ZWO
+  models. This backend sends only bounded N/S/E/W tracking-correction pulses;
+  it does not provide GoTo, manual slewing, encoder feedback, or replace the
+  Celestron AUX/Wi-Fi control path. Enumerate the capability from the selected
+  camera/driver and hide or disable it when unavailable. Before enabling live
+  use, verify the exact connector/pinout, electrical compatibility, axis and
+  direction mapping, pulse-duration limits, interaction with an Alt-Az mount,
+  simultaneous camera streaming, Stop behavior, and whether the ZWO SDK or
+  INDI guide interface is the appropriate transport.
 - [x] Retained Camera Capture Lab as a separate port-8010 diagnostic. It does
   not auto-launch and must not compete with the full dashboard for camera
   ownership.

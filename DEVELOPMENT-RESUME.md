@@ -12,6 +12,32 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
+- Latest deployed checkpoint: 124 dashboard tests passed locally and on the Pi;
+  ZWO frames, Bridge identity, telescope upstream and both encoders were live,
+  with motor output disabled after restart. The HTML is served `no-store` so a
+  browser refresh cannot retain an obsolete control script after deployment.
+- Added a collapsible, full-width Dynamic Tracking Parameters menu and the first
+  response-taper controller.
+  It exposes PD terms, deadband, near-center taper, minimum step scale,
+  acceleration/deceleration ramps, vibration filtering, lost-lock policy and
+  directional-backlash phase plus the optional session-origin travel bound. Named
+  parameter profiles now persist all menu values in
+  `dynamic-tracking-profiles.json`; loading a profile rebases any enabled travel
+  boundary from fresh encoders. It presently scales finite encoder targets and
+  Stops in the deadband; native continuous rate-band taper remains future work.
+- A real Verify run exposed feature-ROI boundary failure: the point was driven
+  to the edge and the box/centroid no longer represented the original fixed
+  selection. The deployed containment guard Stops an outward ROI at 10 pixels
+  clearance. Full virtual partial-patch geometry remains unresolved and is a
+  release blocker.
+- During that run, the telescope endpoint at `192.168.1.231` temporarily timed
+  out with `ARP INCOMPLETE`. It later rejoined at the same address without a
+  physical reset; the companion repository's existing discovery verified the
+  RN-171 identity and both motor firmware replies. The Bridge and dashboard
+  client recovered. UI text now separates temporary telescope absence from
+  dashboard/Bridge failure; discovery-driven automatic retarget/recovery is
+  still open.
+
 - Replaced the brittle default combined learner with isolated axis operations:
   Learn Azimuth, Learn Elevation, Learn Both, and matching Verify choices.
   Azimuth is the UI default and each completed axis persists independently.
@@ -70,12 +96,19 @@ the current handoff.
   The final elevation return made no progress with `0.200°` remaining at slew
   level 5, so the combined profile correctly remained unarmed even though both
   measurements were retained. A backlash-aware return and Verify run remain.
-- Persistent staleness now starts full Bridge/motor-link recovery automatically
-  after another two-second monitor pass. A 60-second cooldown prevents restart
-  loops. Recovery is accepted only after a live data socket and fresh replies
-  from both axes; an open socket with stale encoder ages is not success.
-- The mobile OFF / RESUME / ON control is no longer a wrapping label; it is a
-  non-wrapping two-button rocker.
+- Persistent staleness now starts least-disruptive recovery automatically after
+  another two-second monitor pass: reconnect the dashboard motor client first,
+  then restart the Bridge only if both encoders do not return. A 60-second
+  cooldown prevents restart loops. Recovery is accepted only after a live data
+  socket and fresh replies from both axes; an open socket with stale ages is not
+  success. A one-hour soak and forced failure matrix remain a P0 release gate.
+- Mobile tracking control now uses non-wrapping **STOP TRACKING**, **START
+  TRACKING**, **SELECT TARGET FIRST**, and **CLEAR TARGET** actions. Motor-link
+  readiness is reported separately from optical tracking authorization.
+- Image orientation now sits immediately above the preview and explicitly
+  transforms preview, click and tracking coordinates; applying it clears the
+  current lock. Jog-button reversal remains a separate user-only convenience.
+- The encoder-marker zero action is labeled visual-only and moves no hardware.
 - Live Mode now chooses KCF at startup only when the running OpenCV exposes it;
   otherwise it selects the built-in Template tracker. This prevents a restart
   on the legacy Pi from turning the first arbitrary feature click into a
@@ -163,6 +196,10 @@ the current handoff.
   enabling camera support. Switching ZWO to legacy CSI, back to ZWO and back to
   CSI worked without a service restart. Frame-budget mode held approximately
   33.2 ms exposure at a 30 FPS request; integration restored approximately 63 ms.
+  These results were obtained with the historical pinned Python 3.7 environment.
+  For maintained Buster use, leave the operating-system Python 3.7 untouched and
+  build Python 3.10 side-by-side for an application-only virtual environment.
+  That Python 3.10 build and full service/regression validation are still open.
   The authoritative queue is [TODO.md](TODO.md).
 
 The sections below preserve earlier Configuration A and optical-control evidence.
@@ -183,7 +220,7 @@ Addresses are historical and must be rediscovered before reuse.
 - Deferred opening the endless MJPEG request until after the document load event.
   The dashboard and Bridge recovery controls now load when a camera provides no
   bytes instead of leaving the browser document perpetually pending.
-- RESUME / ON now reports why it is unavailable when there is no advancing
+- The tracking-start action now reports why it is unavailable when there is no advancing
   camera frame or selected live target instead of appearing inert.
 - The OV5647 initially blocked testing: both the dashboard and an independent
   `rpicam-still` probe repeatedly reported `Camera frontend has timed out`. After

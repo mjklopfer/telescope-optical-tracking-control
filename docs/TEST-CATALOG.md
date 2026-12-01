@@ -13,7 +13,7 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
-November 30 closeout result: **153 tests passed, 2 optional OpenCV-contrib
+November 30 closeout result: **175 tests passed, 2 optional OpenCV-contrib
 tracker tests skipped**. The skips cover unavailable CSRT symbols, not the
 built-in Template or threshold paths.
 
@@ -27,11 +27,16 @@ they do not authorize or move physical hardware.
 | `test_camera_sources.py` | ZWO inventory/capture/controls, auto-exposure strategy, legacy MMAL inventory/capture |
 | `test_camera_capture_lab.py` | producer/consumer decoupling, frame draining, recording, rate limiting |
 | `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
-| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects and control presets |
+| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls and complete named-profile round trips |
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;
 the built-in template and threshold paths remain covered.
+
+The Dynamic Tracking profile round-trip test verifies that controller response,
+prediction, vibration, lost-lock, optical rate limit and optional travel-bound
+settings persist together. It also verifies that loading an enabled bound uses
+fresh encoder state rather than restoring an obsolete session origin.
 
 ## Runtime preflight
 
@@ -171,7 +176,7 @@ Port 8010 should normally be absent when the dashboard is using ZWO.
 - The full ZWO dashboard previously processed approximately 24-25 FPS at
   640x480; a throttled later run fell to approximately 9.4 FPS.
 - A 60-second Hybrid run held both axes and about 4 Hz without reconnects.
-- The latest real mapping attempt retained azimuth but stopped after stale
+- An earlier real mapping attempt retained azimuth but stopped after stale
   encoder replies before elevation/return could be accepted.
 - A November 30 repeat failed earlier: ZWO frames stayed live near 12 FPS, the
   Bridge heartbeat briefly received both encoders, and replies then stopped

@@ -83,7 +83,10 @@ class TrackingStream:
                     elapsed = utc - old['utc']
                     velocities = (abs(az_delta(az, old['azimuth_deg'])) / elapsed,
                                   abs(el - old['elevation_deg']) / elapsed)
-                    if any(v > cap for v, cap in zip(velocities, self.max_rates, strict=True)):
+                    # Both tuples are fixed two-axis values. Avoid Python
+                    # 3.10-only zip(strict=...) so the supported Buster/
+                    # Python 3.7 Raspberry Pi stack can run this path.
+                    if any(v > cap for v, cap in zip(velocities, self.max_rates)):
                         raise ValueError('Requested trajectory exceeds configured slew rate')
                 if self.controller:
                     self.controller.submit(az, el, seq, utc, ttl=self.stale_seconds)
@@ -132,7 +135,8 @@ class TrackingStream:
             errors = [az_delta(target[0], self.position[0]), target[1] - self.position[1]]
             self.state = 'SIMULATED_CATCH_UP' if max(abs(x) for x in errors) > .2 else 'SIMULATED_TRACKING'
             self.rates = [max(-cap, min(cap, speed + 2 * error))
-                          for cap, speed, error in zip(self.max_rates, velocity, errors, strict=True)]
+                          for cap, speed, error in zip(
+                              self.max_rates, velocity, errors)]
             elapsed = max(0, min(.1, elapsed))  # never leap over a missed scheduler interval
             self.position[0] = (self.position[0] + self.rates[0] * elapsed) % 360
             self.position[1] = max(self.min_el, min(self.max_el, self.position[1] + self.rates[1] * elapsed))

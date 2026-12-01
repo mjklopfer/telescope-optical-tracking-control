@@ -41,8 +41,28 @@ automatic fallback when a requested contrib tracker is unavailable.
 - **Modern Raspberry Pi CSI:** Picamera2 and libcamera packages.
 - **Buster CSI compatibility:** legacy `picamera` and enabled MMAL camera
   support. This is compatibility-only, not the supported new-install profile.
+  Buster's system Python 3.7 must remain installed and unchanged. Run this
+  application from a separately built Python 3.10 interpreter and a private
+  application virtual environment. Do not repoint `/usr/bin/python3` or install
+  replacement Python packages into the operating-system interpreter.
 - **USB/UVC:** a driver-created `/dev/video*` device accessible to the service
   user.
+
+## Buster runtime constraint
+
+The Buster Pi 3B+ hardware path was tested successfully: ZWO continuous video,
+legacy MMAL CSI capture, camera switching, dashboard service, Bridge service and
+bounded motor motion all ran on that host. The historical deployment used a
+pinned Python 3.7 environment, which is evidence for the hardware and backend
+path only. The maintained application now requires Python 3.10 or newer.
+
+For continued Buster use, install Python 3.10 side-by-side from source (or from
+an equivalently isolated trusted package), then create only this application's
+virtual environment with that interpreter. Preserve the system Python 3.7 for
+Buster utilities. The Pi 3B+ source build is expected to be slow. The Python
+3.10 Buster build, service migration and full regression run are still pending
+physical validation; until they pass, describe Buster support as experimentally
+validated hardware with a pending supported-runtime migration.
 
 ## Verify an installation
 
@@ -59,3 +79,12 @@ Require full feature tracking instead of accepting the threshold fallback:
 The managed Pi launcher runs the non-blocking preflight at every start and
 writes `logs/runtime-preflight.json`. A degraded report permits a documented
 fallback. A blocked report is printed before the dashboard attempts startup.
+
+## Persistent application state
+
+The dashboard data directory defaults to
+`~/.telescope-optical-tracking-control` unless the service overrides it. Named
+Dynamic Tracking parameter profiles are stored in
+`dynamic-tracking-profiles.json` beneath that directory. Calibration/mapping,
+camera and audit files remain separate. A missing profile file is not fatal; it
+means no named dynamic-control profiles have been saved yet.
