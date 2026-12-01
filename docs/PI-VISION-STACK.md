@@ -206,6 +206,16 @@ sensor-bounded presets.
   640x480 and approximately 24-25 processed FPS with a 30 FPS requested cap.
   A persistent vendor-scoped udev rule fixes the reboot-time USB permission;
   the separate port-8010 Camera Capture Lab remains stopped during normal use.
+- A later full-stack run with feature tracking, image statistics, JPEG preview,
+  motor telemetry and per-frame SDK metadata enabled measured approximately
+  5-7 processed FPS even though the requested rate was 30 FPS and the live ZWO
+  exposure was only about 3.9 ms. The dashboard now displays actual frame
+  interval, requested frame budget, exposure duration, integrated cycle time
+  and the evidence-based limiting category. This does not overturn the isolated
+  54 FPS camera result; it identifies the synchronous integrated loop as the
+  optimization target. The planned fix is a bounded asynchronous latest-frame
+  buffer for every camera backend, with acquisition, tracking, preview and
+  recording rates reported separately.
 - A native Allsky `capture_ZWO` recovery process returns real frames at only
   approximately 0.25 FPS. It is diagnostic, not tracking-ready.
 - The authoritative test matrix, suspected causes, remaining experiments,
@@ -433,25 +443,27 @@ native rate.
 
 An open dashboard socket with stale encoder ages is not considered healthy.
 After the configured feedback watchdog expires and staleness survives another
-monitor pass, the dashboard automatically starts the existing full Bridge and
-motor-link recovery. The UI disables Jog, Learn and optical output, shows the
-current recovery stage and an estimated remaining-time countdown, and reports
-the number of automatic recoveries. A 60-second attempt cooldown prevents an
-unpowered or broken telescope from causing an uncontrolled restart loop.
+monitor pass, recovery is selected by layer. Fresh Bridge-cached upstream
+encoders cause a dashboard-client-only reconnect. A verified persistent Bridge
+whose upstream is Connecting/Unreachable is left running to retry the telescope.
+Only an absent management process permits service restart escalation. The UI
+disables Jog, Learn and optical output while feedback is unavailable and reports
+the exact layer and retry state.
 The status panel deliberately reports three separate layers: verified Bridge
 process, dashboard-to-Bridge data socket, and **Telescope upstream feedback**.
 Only a fresh pair of azimuth/elevation replies is labeled upstream Confirmed;
 aged replies are labeled Stale even when the first two layers remain Ready/live.
-The current Bridge API supplies cached reply ages rather than a native upstream
-boolean, so the dashboard derives and acts on this state. A future Bridge API
-revision should publish the same upstream state directly.
+The schema-2 Bridge API publishes native upstream state, endpoint, last error,
+retry count and next retry delay in addition to cached encoder ages. The
+dashboard still validates fresh position ages independently before enabling
+motion.
 
-Automatic recovery is not a transparent continuation of the old request. It
-calls Stop/disarm, cancels learning and optical output, restarts the Bridge,
-sends the first-traffic Stop interlock, and waits for `connection=live`,
+Automatic recovery is not permission to continue unverified motion. It sends or
+queues the first-traffic Stop interlock and waits for `connection=live`,
 `feedback_live=true`, and fresh encoder values from both axes. A live socket
-with stale feedback is not accepted. The operator must deliberately restart the
-interrupted learning or tracking action afterward.
+with stale feedback is not accepted. Target/ON intent may be retained across a
+dashboard-client repair, but learning is not resumed mid-trial and actual motor
+correction remains unavailable until the encoder pair is current.
 
 With **Freeze exposure during training** enabled (the default), the learner
 freezes automatic exposure, exposure time, and gain at their current reported
@@ -499,21 +511,64 @@ position plus the calibrated pixel error, rather than treating image coordinates
 as absolute celestial coordinates. The display-span value is the assumed camera
 field width used to convert pixels to degrees; an incorrect value produces an
 incorrect correction magnitude. Tracking output defaults OFF. A direction sanity
-monitor compares sustained pixel error with actual encoder motion. If an axis
-repeatedly moves opposite the required correction for at least about 1.2 seconds,
-with meaningful encoder displacement and no improvement, output is frozen and
-the page reports that the measured mapping must be relearned. It never silently
-guesses or reverses an axis.
+monitor compares sustained pixel error with actual encoder motion. It reports
+error growth as diagnostic evidence but does not stop a moving-target run merely
+because the target temporarily outruns the correction. It never silently guesses
+or reverses a matrix axis.
+
+The **Maximum tracking slew rate** control is a speed ceiling, not a request to
+move at that rate and not a position-step size. The controller begins a new or
+reversed correction from the demonstrated level-5 reference, approaches the
+selected ceiling over roughly 0.75 seconds when a large error persists, calculates braking
+from remaining mapped distance, and cancels the old finite target before a
+reversal or live ceiling change. Levels 6–9 therefore remain available to catch
+faster targets without forcing every correction to use that speed. The status
+line reports both the requested ceiling and the currently selected profile
+speed/phase. A field-of-view guard also maps each proposed increment back into
+predicted image pixels and limits a single dispatch to the smaller of 80 pixels
+or 35% of the current image error. It does not lower the selected maximum:
+sustained large error may use repeated fast pulses, while the permitted pulse
+distance contracts automatically near interception.
+
+Application-managed backlash now keeps a fused fractional position inside each
+directional hysteresis band. Command history predicts intended loading, fresh
+encoder deltas dominate the motor-side progress estimate, and coherent
+whole-frame translation confirms that the optical output actually moved. Weak
+or textureless frames lower confidence instead of inventing confirmation; the
+controller uses only the bounded estimated remainder and never adds an
+unbounded blind high-rate probe. This online estimator complements, but does not
+replace, the planned Celestron-firmware backlash ownership mode.
+
+Calibration profiles record camera identity, measurement resolution, image
+mirror/flip state, the two measured pixel vectors and the complete 2x2
+transform. Camera resolution is treated as field geometry rather than blindly
+as image resizing. When the same camera/orientation changes between
+equal-aspect-ratio native-pixel modes, the measured plate-scale coefficients
+are retained, the new field dimensions and field-of-view factors are recorded,
+and the dashboard labels the derived mode **Verify recommended**. A backend may
+apply pixel scaling only when it explicitly identifies binning/resampling
+geometry. Live Mode never invents a diagonal provisional mapping: it loads the
+latest compatible measured profile, reconstructs one from two retained measured
+axes, or reports that Learn/profile selection is required.
 
 The common **Control Bridge and motor link** panel reads the bridge's dedicated read-only
 management endpoint on port 3000 in a background thread, outside the video and
 motor loop. It reports verified proxy identity, bridge readiness, dashboard data
 connection, manual/automatic reconnect counts, cached motor-feedback age and the
 current connection error. The primary **Recover Telescope Link** action first
-closes and recreates only this dashboard's port-2000 client, preserving the target
-and ON request while motion remains stopped. If both encoder streams do not become
-fresh, it escalates to restarting the Pi Bridge user service, waits for the verified
-management endpoint, recreates the client and reports the layer that failed.
+closes and recreates only this dashboard's port-2000 client, preserving target/
+ON intent while motion remains stopped. If the persistent supervisor is alive
+but upstream is Connecting/Unreachable, the dashboard leaves it running.
+Service restart is a fallback only when management itself is absent.
+
+The installed Bridge service now keeps that management endpoint alive
+independently of the telescope socket. If the telescope endpoint cannot answer,
+the Bridge reports its process as live and the upstream as `connecting` or
+`unreachable`, including endpoint, last error, retry count and next retry delay.
+It retries the existing AUX relay without relying on a systemd restart loop and
+does not expose the local motor-data listener until the upstream connection and
+both encoder replies have been verified. The dashboard therefore distinguishes
+**Bridge unavailable** from **Bridge live — telescope endpoint unreachable**.
 Advanced diagnostics retain separate client-only and Bridge-restart actions.
 Neither path restarts the telescope Wi-Fi adapter or another control application.
 If the adapter itself is offline or refuses connections, the service continues

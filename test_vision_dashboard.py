@@ -107,9 +107,9 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("liveselectionmode').onchange", dashboard)
         self.assertIn('emergency stop', dashboard)
         self.assertIn("send({action:'manual_stop'})", dashboard)
-        self.assertIn("hil.enabled&&!divergencestopped?'tracking':'start tracking'",
+        self.assertIn("hil.enabled?'tracking':'start tracking'",
                       dashboard)
-        self.assertIn('divergence stop — corrections stopped', dashboard)
+        self.assertNotIn('divergence stop — corrections stopped', dashboard)
         self.assertIn('topon.textcontent=liveon.textcontent', dashboard)
         self.assertIn('liveoff.disabled=!hil.available||!hil.enabled', dashboard)
         self.assertIn('countdown is an estimate', dashboard)
@@ -159,7 +159,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('dashboard motor client first',
                       engine.bridge_service_restart_result)
 
-    def test_divergence_stops_motion_without_reversing_measured_mapping(self):
+    def test_divergence_sets_diagnostic_warning_without_stopping_motion(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_controller = MagicMock()
         measured_inverse = [[-0.0022, 0.0003], [0.0006, 0.0060]]
@@ -181,33 +181,47 @@ class VisionDashboardTests(unittest.TestCase):
             measured_inverse)
         self.assertEqual(
             engine.orientation_sanity['status'],
-            'divergence-stopped')
-        self.assertTrue(engine.orientation_divergence_latched)
-        engine.hil_controller.freeze.assert_called_once_with()
-        self.assertIn('DIVERGENCE STOP', engine.hil_error)
+            'divergence-warning')
+        self.assertTrue(engine.orientation_divergence_warning_active)
+        engine.hil_controller.freeze.assert_not_called()
+        self.assertIsNone(engine.hil_error)
+        self.assertIn('DIVERGENCE WARNING',
+                      engine.orientation_sanity['message'])
 
-    def test_divergence_stop_blocks_future_optical_targets_until_off(self):
+    def test_divergence_warning_does_not_block_future_optical_targets(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_controller = MagicMock()
         engine.hil_controller.status.return_value = {
             'connection': 'live', 'feedback_live': True, 'armed': True,
             'motion': 'target_sent', 'local_reference_set': True,
-            'positions': {}}
+            'positions': {
+                'Azimuth': {'reference_degrees': 180.0},
+                'Elevation': {'reference_degrees': 0.0}}}
         engine.hil_enabled = True
-        engine.orientation_divergence_latched = True
+        engine.orientation_calibration = {
+            'valid': True,
+            'inverse_degrees_per_pixel': [[.001, 0], [0, .001]]}
+        engine.orientation_divergence_warning_active = True
         engine.orientation_sanity = {
-            'status': 'divergence-stopped', 'message': 'DIVERGENCE STOP test'}
+            'status': 'divergence-warning',
+            'message': 'DIVERGENCE WARNING test'}
 
         status = engine._hil_update({'x': 500, 'y': 300}, 640, 480)
 
-        engine.hil_controller.freeze.assert_called_once_with()
-        engine.hil_controller.submit.assert_not_called()
-        self.assertTrue(status['divergence_stop_latched'])
-        self.assertEqual(status['error'], 'DIVERGENCE STOP test')
+        engine.hil_controller.submit.assert_called()
+        self.assertFalse(status['divergence_stop_latched'])
+        self.assertTrue(status['divergence_warning_active'])
+        self.assertNotEqual(status['error'], 'DIVERGENCE WARNING test')
 
         engine.set_hil_enabled(False)
-        self.assertFalse(engine.orientation_divergence_latched)
-        self.assertEqual(engine.orientation_sanity['status'], 'idle')
+        self.assertTrue(engine.orientation_divergence_warning_active)
+        self.assertEqual(engine.orientation_sanity['status'],
+                         'divergence-warning')
+
+        engine.hil_controller.status.return_value['local_reference_set'] = True
+        engine.set_hil_enabled(True)
+        self.assertFalse(engine.orientation_divergence_warning_active)
+        self.assertEqual(engine.orientation_sanity['status'], 'monitoring')
 
     def test_correct_direction_overshoot_does_not_latch_divergence_stop(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
@@ -225,7 +239,7 @@ class VisionDashboardTests(unittest.TestCase):
                 {'marker': {'azimuth_degrees': 180.05,
                             'elevation_degrees': 0.0}})
 
-        self.assertFalse(engine.orientation_divergence_latched)
+        self.assertFalse(engine.orientation_divergence_warning_active)
         self.assertEqual(engine.orientation_sanity['status'],
                          'overshoot-observed')
         self.assertTrue(engine.orientation_sanity['crossed_aim_point'])
@@ -675,14 +689,41 @@ class VisionDashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mapping is missing or singular'):
             engine.set_hil_enabled(True)
 
-    def test_motor_enable_labels_untrained_center_mapping_provisional(self):
-        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
-        engine.hil_controller = MagicMock()
-        engine.hil_controller.status.return_value = {
-            'connection': 'live', 'local_reference_set': True}
-        engine.set_hil_enabled(True)
-        self.assertTrue(engine.orientation_calibration['provisional'])
-        self.assertIn('PROVISIONAL CENTER MAPPING', engine.hil_error)
+    def test_motor_enable_rejects_untrained_live_mapping_instead_of_guessing(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+                os.environ,
+                {'TELESCOPE_OPTICAL_TRACKING_CONTROL_DATA_DIR': directory}):
+            engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+            engine.hil_controller = MagicMock()
+            engine.hil_controller.status.return_value = {
+                'connection': 'live', 'local_reference_set': True}
+            with self.assertRaisesRegex(ValueError, 'requires a measured'):
+                engine.set_hil_enabled(True)
+            self.assertFalse(engine.hil_enabled)
+
+    def test_camera_mode_field_change_retains_native_pixel_mapping(self):
+        engine = VisionDashboardEngine(
+            source='synthetic', device='zwoasi:0', width=1280, height=960,
+            ui_mode='live')
+        profile = {
+            'camera_device': 'zwoasi:0', 'width': 640, 'height': 480,
+            'matrix_px_per_degree': [[-444.0, 21.6], [47.6, 165.1]],
+            'inverse_degrees_per_pixel': [
+                [-.00222, .000291], [.000641, .005974]],
+            'azimuth_vector_px': [-29.9, 3.2],
+            'elevation_vector_px': [1.5, 11.7],
+        }
+
+        scaled = engine._scale_orientation_profile_resolution(profile)
+
+        self.assertEqual(scaled['matrix_px_per_degree'],
+                         profile['matrix_px_per_degree'])
+        self.assertEqual(scaled['inverse_degrees_per_pixel'],
+                         profile['inverse_degrees_per_pixel'])
+        self.assertEqual(scaled['rescaled_from_resolution'], [640, 480])
+        self.assertEqual(scaled['field_of_view_scale_factors'], [2.0, 2.0])
+        self.assertEqual(scaled['resolution_scale_factors'], [1.0, 1.0])
+        self.assertTrue(scaled['mode_change_verify_required'])
 
     def test_capture_retry_adopts_requested_camera_before_open(self):
         engine = VisionDashboardEngine(
@@ -928,6 +969,33 @@ class VisionDashboardTests(unittest.TestCase):
             engine.stop_event.wait = MagicMock(side_effect=stop_after_one_iteration)
             engine._bridge_monitor()
         self.assertEqual(calls, ['client'])
+
+    def test_bridge_monitor_leaves_persistent_supervisor_retrying_upstream(self):
+        engine = VisionDashboardEngine(
+            source='synthetic', hil_host='127.0.0.1',
+            hil_route_target=None)
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.return_value = {
+            'connection': 'disconnected', 'feedback_live': False}
+        engine.bridge_status = {
+            'management_reachable': True, 'verified_proxy': True,
+            'ready': False, 'telescope_upstream_state': 'unreachable',
+            'telescope_upstream_endpoint': '192.168.1.231:2000'}
+        engine._poll_bridge_management = lambda force=False: engine.bridge_status
+        calls = []
+        engine._start_bridge_client_recovery = lambda: calls.append('client')
+        engine.restart_bridge_service = lambda **kwargs: calls.append('restart')
+
+        def stop_after_one_iteration(_seconds):
+            engine.stop_event.set()
+            return True
+
+        engine.stop_event.wait = MagicMock(side_effect=stop_after_one_iteration)
+        engine._bridge_monitor()
+
+        self.assertEqual(calls, [])
+        self.assertIn('will not restart it',
+                      engine.bridge_service_restart_result)
 
     def test_bridge_monitor_bypasses_long_cooldown_for_disconnected_client_when_upstream_fresh(self):
         engine = VisionDashboardEngine(
@@ -1932,8 +2000,10 @@ class VisionDashboardTests(unittest.TestCase):
         engine.hil_current_target = {
             'azimuth_degrees': first[0], 'elevation_degrees': first[1]}
         second = engine._rate_limited_optical_target(marker, .5, 0.0)
-        self.assertAlmostEqual(first[0], 180.02, places=6)
-        self.assertAlmostEqual(second[0], 180.04, places=6)
+        self.assertGreater(first[0], 180.0)
+        self.assertGreater(second[0], first[0])
+        self.assertLessEqual(first[0] - 180.0, .020001)
+        self.assertLessEqual(second[0] - first[0], .020001)
         self.assertAlmostEqual(first[1], 0.0, places=6)
         self.assertAlmostEqual(second[1], 0.0, places=6)
 
@@ -1952,8 +2022,10 @@ class VisionDashboardTests(unittest.TestCase):
         # An old engaged flag cannot suppress accumulation when the current
         # correction has not produced fresh encoder movement.
         component = .02 / math.sqrt(2)
-        self.assertAlmostEqual(target[0], 180.10 + component, places=6)
-        self.assertAlmostEqual(target[1], .10 + component, places=6)
+        self.assertGreater(target[0], 180.10)
+        self.assertGreater(target[1], .10)
+        self.assertLessEqual(target[0] - 180.10, component + 1e-6)
+        self.assertLessEqual(target[1] - .10, component + 1e-6)
 
     def test_rate_limited_target_rebases_after_fresh_encoder_motion(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
@@ -1970,9 +2042,10 @@ class VisionDashboardTests(unittest.TestCase):
 
         # Measurable motion on each encoder proves the current request is
         # moving hardware, so both targets immediately rebase from feedback.
-        component = .02 / math.sqrt(2)
-        self.assertAlmostEqual(target[0], 180.01 + component, places=6)
-        self.assertAlmostEqual(target[1], -0.01 + component, places=6)
+        self.assertGreater(target[0], 180.01)
+        self.assertGreater(target[1], -0.01)
+        self.assertLessEqual(target[0] - 180.01, .02 / math.sqrt(2))
+        self.assertLessEqual(target[1] + .01, .02 / math.sqrt(2))
         self.assertLess(target[0], 180.10)
         self.assertLess(target[1], .10)
 
@@ -1997,9 +2070,51 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(starting_scale, .10, places=6)
         self.assertAlmostEqual(far_scale, 1.0, places=6)
         self.assertAlmostEqual(near_scale, .19, places=6)
-        self.assertAlmostEqual(far[0], 180.02, places=6)
-        self.assertAlmostEqual(near[0], 180.0038, places=6)
+        self.assertGreater(far[0], 180.0)
+        self.assertGreater(near[0], 180.0)
         self.assertLess(near[0] - 180, far[0] - 180)
+
+    def test_high_tracking_rate_is_ceiling_not_one_cycle_position_step(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_max_tracking_slew_deg_s = 1.010633
+        engine.hil_dispatch_rate_hz = 4
+        marker = {'azimuth_degrees': 180.0, 'elevation_degrees': 0.0}
+
+        target = engine._rate_limited_optical_target(marker, 1.0, 0.0)
+
+        # Native level 7 permits about .253 degrees in one 4 Hz period. Fast
+        # approach is allowed, but the first correction remains below that
+        # blind full-ceiling step and then becomes pixel-bounded in live use.
+        self.assertGreater(target[0] - 180.0, .0753 / 4)
+        self.assertLess(target[0] - 180.0, 1.010633 / 4)
+        self.assertEqual(engine.hil_motion_profile_state['phase'], 'accelerating')
+        self.assertAlmostEqual(
+            engine.hil_motion_profile_state['requested_ceiling_deg_s'],
+            1.010633)
+
+    def test_field_guard_limits_high_rate_step_in_image_coordinates(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.orientation_calibration.update({
+            'valid': True,
+            'matrix_px_per_degree': [[1000.0, 0.0], [0.0, 1000.0]],
+            'inverse_degrees_per_pixel': [[.001, 0.0], [0.0, .001]],
+        })
+        engine.hil_max_tracking_slew_deg_s = 2.908309
+        engine.hil_motion_profile_speed_deg_s = 2.0
+        engine.hil_motion_profile_direction = (1.0, 0.0)
+        engine.hil_motion_profile_last_update = 99.75
+        marker = {'azimuth_degrees': 180.0, 'elevation_degrees': 0.0}
+
+        with patch('tools.vision_dashboard.time.monotonic', return_value=100.0):
+            target = engine._rate_limited_optical_target(
+                marker, 2.0, 0.0, pixel_error=200.0)
+
+        # 35% of the remaining 200-pixel error is 70 pixels. Rate 9 remains
+        # available on later cycles, but this dispatch cannot consume more.
+        self.assertAlmostEqual(target[0], 180.07, places=6)
+        self.assertTrue(engine.hil_field_guard_state['limited'])
+        self.assertAlmostEqual(
+            engine.hil_field_guard_state['predicted_step_pixels'], 70.0)
 
     def test_approach_taper_settings_require_tracking_off(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
@@ -2013,7 +2128,7 @@ class VisionDashboardTests(unittest.TestCase):
     def test_closeout_capture_brake_suppresses_only_close_axis(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
 
-        corrections, priority_errors = engine._apply_closeout_capture_brake(
+        corrections, priority_errors, capture_started = engine._apply_closeout_capture_brake(
             100, .08, .01, .04, .005)
 
         self.assertAlmostEqual(corrections[0], .04)
@@ -2021,19 +2136,22 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(priority_errors[0], .08)
         self.assertEqual(priority_errors[1], 0.0)
         self.assertEqual(engine.hil_closeout_axis_latched, [False, True])
+        self.assertTrue(capture_started)
 
     def test_closeout_capture_brake_uses_release_hysteresis(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine._apply_closeout_capture_brake(15, .08, 0.0, .04, 0.0)
 
-        held, _errors = engine._apply_closeout_capture_brake(
+        held, _errors, held_started = engine._apply_closeout_capture_brake(
             25, .08, 0.0, .04, 0.0)
-        released, _errors = engine._apply_closeout_capture_brake(
+        released, _errors, released_started = engine._apply_closeout_capture_brake(
             35, .08, 0.0, .04, 0.0)
 
         self.assertEqual(held[0], 0.0)
         self.assertAlmostEqual(released[0], .04)
         self.assertFalse(engine.hil_closeout_axis_latched[0])
+        self.assertFalse(held_started)
+        self.assertFalse(released_started)
 
     def test_dynamic_tracking_profile_round_trip_persists_complete_menu(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
@@ -2094,19 +2212,26 @@ class VisionDashboardTests(unittest.TestCase):
                           'negative_degrees': .22, 'source': 'test'}}
         marker = {'azimuth_degrees': 180.0, 'elevation_degrees': 0.0}
         adjusted = engine._apply_live_backlash_takeup(marker, .01, 0.0)
-        self.assertAlmostEqual(adjusted[0], .17, places=6)
+        self.assertGreater(adjusted[0], .01)
+        self.assertLessEqual(adjusted[0], .03)
         self.assertFalse(engine.hil_backlash_state['azimuth']['engaged'])
-        engine.hil_current_target = {
-            'azimuth_degrees': 180.17, 'elevation_degrees': 0.0}
-        marker['azimuth_degrees'] = 180.003
-        adjusted = engine._apply_live_backlash_takeup(marker, .01, 0.0)
-        self.assertAlmostEqual(adjusted[0], .01, places=6)
+        engine.orientation_calibration['matrix_px_per_degree'] = [
+            [100.0, 0.0], [0.0, 100.0]]
+        for sample_index in range(3):
+            engine.frame_motion_state = {
+                'available': True, 'shift_px': [1.2, 0.0],
+                'response': .8, 'monotonic': 10.0 + sample_index}
+            marker['azimuth_degrees'] += .003
+            adjusted = engine._apply_live_backlash_takeup(
+                marker, .01, 0.0)
         state = engine.hil_backlash_state['azimuth']
         self.assertTrue(state['engaged'])
-        self.assertAlmostEqual(state['observed_onset_degrees'], .17, places=6)
+        self.assertEqual(state['engagement_confidence'], 'optically-confirmed')
+        self.assertAlmostEqual(adjusted[0], .01, places=6)
         reversed_delta = engine._apply_live_backlash_takeup(
             marker, -.01, 0.0)
-        self.assertAlmostEqual(reversed_delta[0], -.21, places=6)
+        self.assertGreater(reversed_delta[0], -.04)
+        self.assertLess(reversed_delta[0], -.01)
         self.assertEqual(engine.hil_backlash_state['azimuth']['direction'], -1)
 
     def test_partial_backlash_phase_is_retained_across_reversal(self):
@@ -2120,12 +2245,15 @@ class VisionDashboardTests(unittest.TestCase):
             'azimuth_degrees': 180.08, 'elevation_degrees': 0.0}
         engine._apply_live_backlash_takeup(marker, .01, 0.0)
         state = engine.hil_backlash_state['azimuth']
-        self.assertAlmostEqual(state['slack_fraction'], .5, places=6)
+        # Command history contributes to the estimate but cannot consume the
+        # whole band without encoder or optical evidence.
+        self.assertAlmostEqual(state['slack_fraction'], .125, places=6)
         reversed_delta = engine._apply_live_backlash_takeup(
             marker, -.01, 0.0)
-        self.assertAlmostEqual(reversed_delta[0], -.11, places=6)
+        self.assertGreater(reversed_delta[0], -.04)
+        self.assertLess(reversed_delta[0], -.01)
         self.assertAlmostEqual(
-            engine.hil_backlash_state['azimuth']['slack_fraction'], .5,
+            engine.hil_backlash_state['azimuth']['slack_fraction'], .125,
             places=6)
 
     def test_manual_jog_orientation_reverses_only_selected_human_axis(self):

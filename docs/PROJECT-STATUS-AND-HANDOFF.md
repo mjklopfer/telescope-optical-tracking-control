@@ -37,9 +37,9 @@ The browser dashboard, camera abstraction, synthetic tracking modes, Celestron
 motion client, mapping learner, camera controls, recovery UI, and service files
 are implemented. The direct ZWO video path and all four bounded manual motor
 directions have worked together on the legacy Pi 3B+ deployment. The software
-test suite has passed locally: 185 discovered tests, 183 passed and 2 expected
-optional OpenCV-contrib tracker cases skipped on November 30. The focused
-dashboard module discovered 134 tests: 132 passed with the same 2 skips.
+test suite has passed on the deployed Pi: 189 discovered tests, 187 passed and 2
+expected optional OpenCV-contrib tracker cases skipped on November 30. The
+focused dashboard module discovered 138 tests: 136 passed with the same 2 skips.
 
 The November 30 live **Encoder following error** graph independently confirms
 that target-acquisition direction is now correct but response tuning is not
@@ -64,7 +64,9 @@ code. The restored path then saved both physical axis vectors: Azimuth `Left
 elevation return stalled with `0.200°` remaining, so the combined profile
 correctly stayed unarmed. Repeatable return-to-start and Verify remain open.
 The dashboard still owns a separate client connection to the Bridge data port;
-the planned single-owner Bridge management/control API is not complete.
+the planned single-owner Bridge command API is not complete. The companion
+Bridge now owns a persistent supervised upstream session and a management API
+that remains reachable while the telescope is offline.
 
 The corrected measured 2x2 mapping has since moved a selected real feature in
 the correct direction, but recent intercepts have not achieved accepted
@@ -105,26 +107,21 @@ inverse row remained `[+0.000640858, +0.005974419]` after Candidate B loaded,
 with the mapping valid/non-provisional and motor output OFF.
 
 The same correction removes the former provisional-mapping behavior that
-negated the complete inverse matrix when image error increased. The replacement
-is a latched divergence Stop: an error increase of at least 25% from an
-8-pixel-or-larger baseline over 1.2 seconds, together with at least 0.02 degrees
-of confirmed encoder motion, freezes the motor target and blocks additional
-optical submissions. It does not disconnect the Bridge, stop encoder polling or
-alter either row/sign of the 2x2 mapping. The alert includes old/new pixel error
-and encoder travel. Recovery is deliberately operator-mediated: click Stop
-Tracking, correct or reload the mapping/reacquire the feature, then start again.
-The event is also written to the verbose audit log as
-`tracking_divergence_stopped` with its measured evidence.
+negated the complete inverse matrix when image error increased. Divergence is
+now diagnostic-only: an error increase of at least 25% from an 8-pixel-or-larger
+baseline together with confirmed encoder motion remains visible in telemetry
+and audit evidence, but it does not freeze output, discard a moving target or
+rewrite either row/sign of the measured 2x2 matrix. This avoids nuisance stops
+when a real target simply outruns the current correction. Explicit Stop
+Tracking and Emergency Stop remain authoritative.
 
 The first physical run exposed a nuisance case in that initial detector: a
 correctly signed correction crossed the selected point, overshot, and therefore
 ended with a larger error magnitude. Magnitude alone cannot distinguish that
 from wrong-way motion. The monitor now searches the full observation interval.
 If error improved at least 30% before growing, or the old/new error vectors lie
-on opposite sides of the aim point, it reports `overshoot-observed`, logs
-`tracking_overshoot_observed`, leaves braking active and suppresses divergence
-evaluation for a two-second settling interval. The mapping remains unchanged in
-both paths.
+on opposite sides of the aim point, it reports `overshoot-observed` and logs
+`tracking_overshoot_observed`. The mapping remains unchanged in all cases.
 
 That run also exposed a separate persistence defect: named Dynamic Tracking
 profiles survived restart, but the active profile name did not, so the service
@@ -256,26 +253,46 @@ Important limitation: the UI inventories several camera families and assigns
 roles, but one capture worker opens one selected camera at a time. The intended
 concurrent Primary/Preview/Imaging workers do not exist yet.
 
-The dashboard currently sends Celestron-compatible traffic to the Bridge data
-port and independently polls encoders. The desired final architecture makes
-the Bridge the sole persistent telescope-session owner and adds a local command
-and telemetry API for dashboard clients. Until that refactor is complete,
-encoder freshness and Bridge status must not be confused: management can be
-Ready while the dashboard motor client has stale or absent encoder replies.
-The dashboard now reconnects its client first and escalates to a Bridge restart
-only when fresh replies from both axes do not return. `Recover Telescope Link`
-invokes this whole chain. On November 30, `.231` temporarily produced TCP
-timeouts and `ARP INCOMPLETE`, then rejoined at the same address without a
-physical reset; the companion discovery verified the RN-171 and both motors.
-Automatic discovery-driven recovery remains open.
+Calibration profiles record camera identity, orientation and field geometry.
+Equal-aspect native-pixel field/ROI changes reuse the measured 2x2 coefficients
+in either direction and require Verify; a backend must explicitly report
+binning/resampling before coefficients are scaled. Never infer plate scale from
+frame width alone.
+
+The dashboard currently launches with one configured mount endpoint. The
+planned discovery-backed Telescope Connection Profile popup will consume the
+companion control project's existing discovery/profile API and list legacy
+Bridge, modern Celestron Wi-Fi, future USB/AUX or ESP32, and named multi-scope
+instances. One dashboard owns one selected mount; simultaneous scopes require
+separate service instances and local ports.
+
+The dashboard sends Celestron-compatible traffic to the Bridge data port and
+independently polls encoders. The Bridge is now the persistent supervised owner
+of the telescope-side session: its management endpoint remains live while the
+existing AUX relay retries an unavailable upstream. The desired final
+architecture still adds a local command API so dashboard clients no longer need
+their own Celestron-compatible data connection. Until that refactor is complete,
+encoder freshness and Bridge status remain separate: management can be live
+while the dashboard motor client has stale or absent replies.
+
+Recovery is layer-specific. If Bridge management and upstream encoders are
+healthy, the dashboard reconnects only its client. If the supervisor reports
+upstream Connecting/Unreachable, the dashboard leaves it running and displays
+the endpoint/error/retry state. A service restart is reserved for loss of the
+management process itself. Two November 30 telescope resets retained the same
+supervisor process; companion discovery re-verified the RN-171 2.40-CEL and
+both 5.24 motor controllers, and fresh encoders returned. Automatic bounded
+discovery retargeting to a changed telescope address remains open.
 
 The dashboard-client-only recovery is physically verified. On November 30 a
 controlled local socket reset left the Bridge ready and its telescope encoder
 cache fresh. The dashboard recognized that exact combination, bypassed the
 60-second full-failure cooldown, rebuilt only its motor client and restored both
 live encoder streams in about three seconds; neither the dashboard Bridge-restart
-counter nor systemd's Bridge restart count changed. A one-hour soak plus forced
-Bridge-process and telescope-network interruptions remains a P0 release gate.
+counter nor systemd's Bridge restart count changed. The subsequent reset test
+also retained the persistent management endpoint while upstream recovered. A
+one-hour soak plus forced Bridge-process and telescope-network interruptions
+remains a P0 release gate.
 Acceptance still requires truthful layer-specific status, preserved
 target/profile intent and no latched motor motion.
 
@@ -352,7 +369,7 @@ camera participated. A blank cell is intentionally not a claim.
 | Immediate four-direction jog/Stop | yes | yes | yes | Real bounded rate-5 jogs passed all four directions |
 | Async dispatch; encoder polls do not gate commands | yes | yes | yes | Required for higher command rates; physical rate limit not established |
 | Adjustable command loop 1-20 Hz | yes | yes | yes | 4 Hz conservative default; above 4 Hz remains experimental |
-| Camera-to-mount 2x2 mapping | yes | yes | partial | Latest restored adaptive run saved both physical axis vectors, but the final elevation return failed and the combined profile remained unarmed |
+| Camera-to-mount 2x2 mapping | yes | yes | yes | Measured axes have driven a real feature in the correct direction; convergence tuning remains. Equal-aspect native-pixel field modes reuse coefficients with Verify recommended |
 | Per-axis partial mapping/resume | yes | yes | partial | Either completed axis survives failure/abort of the other; both latest vectors were retained independently |
 | Directional backlash/hysteresis | yes | yes | partial | Az +0.161/-0.197 degrees measured; elevation +/-0.200 degrees are provisional priors |
 | Return to starting encoders | yes | yes | partial | Attempts on success/failure/abort; not always confirmed during stale feedback |
@@ -360,7 +377,8 @@ camera participated. A blank cell is intentionally not a claim.
 | Dashboard-local MCP observer | yes | Local tests; Pi API live | `vision_dashboard_mcp.py` | Read-only facade over existing API; never owns another telescope socket |
 | Dynamic Tracking named profiles | yes | yes | yes | Complete parameter set round-trips; physical comparison/tuning remains pending |
 | Exposure freeze during mapping/lock | yes | yes | yes | Restores prior state; camera-reported values are used |
-| Bridge and dashboard boot services | yes |  | yes | Returned ports/video/feedback within about one minute in one reboot test; pre-login startup is not verified |
+| Persistent Bridge and dashboard boot services | yes | yes | yes | Management remains live through upstream loss; two telescope resets reacquired the RN-171 and fresh encoders. One-hour soak and pre-login startup remain open |
+| Multiple-scope/profile selector | planned |  |  | Companion discovery/profile API must populate a friendly popup; one active mount per dashboard session |
 | Sustained real optical closed loop | yes | partial | partial | **Not accepted**; needs a below-zenith terrestrial/celestial run |
 
 ## Mapping and backlash facts

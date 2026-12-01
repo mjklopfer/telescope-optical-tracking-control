@@ -12,18 +12,31 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
-- Latest deployed checkpoint: 134 focused dashboard tests were discovered;
-  132 passed and 2 optional OpenCV-contrib cases skipped;
+- Latest deployed checkpoint: 138 focused dashboard tests were discovered;
+  136 passed and 2 optional OpenCV-contrib cases skipped;
   embedded JavaScript parsed cleanly; the Pi file checksum matched the local
   controller; ZWO frames, Bridge identity, telescope upstream and both encoders
   were live after restart. The HTML is served `no-store` so a browser refresh
   cannot retain an obsolete control script after deployment.
-- Full local discovery then ran 185 tests: 183 passed and the
+- Full Pi discovery then ran 189 tests: 187 passed and the
   2 expected optional OpenCV-contrib tracker cases skipped.
 - Forced dashboard-client failure now passes physically: with Bridge management
   ready and both cached upstream encoders fresh, automatic recovery bypassed the
   60-second full-failure cooldown, restored the live client/encoder streams in
   about three seconds and did not restart the Bridge.
+- The companion Bridge now runs under a persistent supervisor. Management TCP
+  3000 stays available while the existing AUX relay retries an unavailable
+  telescope; schema-2 status reports the upstream endpoint, connecting/
+  unreachable/connected state, last error and retry data. The dashboard does
+  not restart a healthy supervisor merely because upstream is offline. Two
+  telescope resets retained the same supervisor, rediscovered the RN-171
+  2.40-CEL, verified both 5.24 motor controllers and restored fresh encoders.
+  The one-hour forced-failure soak remains open.
+- Live Mode no longer invents a provisional diagonal mapping. It loads a
+  compatible measured profile or blocks tracking. Equal-aspect native-pixel
+  camera field/ROI changes retain the 2x2 coefficients in both directions,
+  record source/current field dimensions and require Verify; backend-declared
+  binning/resampling remains to be validated.
 - Added a collapsible, full-width Dynamic Tracking Parameters menu and the first
   response-taper controller.
   It exposes PD terms, deadband, near-center taper, minimum step scale,
@@ -124,7 +137,9 @@ the current handoff.
 - The latest physical learner retained a successful azimuth axis, then stopped
   when both encoder streams became stale while the socket remained open.
   Elevation and the final return were not accepted. This is a Bridge/polling
-  failure to resolve, not evidence that the elevation axis completed.
+  upstream-feedback failure from that historical run, not evidence that the
+  elevation axis completed. The later persistent-supervisor work resolves the
+  invisible restart loop; calibration still requires fresh encoders.
 - The existing full Bridge recovery restored fresh replies on both axes. The
   web UI now disables Learn/jog on stale replies with an explicit recovery
   message instead of allowing a button press that the backend rejects.
@@ -136,10 +151,11 @@ the current handoff.
   level 5, so the combined profile correctly remained unarmed even though both
   measurements were retained. A backlash-aware return and Verify run remain.
 - Persistent staleness now starts least-disruptive recovery automatically after
-  another two-second monitor pass: reconnect the dashboard motor client first,
-  then restart the Bridge only if both encoders do not return. A 60-second
-  cooldown prevents restart loops. Recovery is accepted only after a live data
-  socket and fresh replies from both axes; an open socket with stale ages is not
+  another monitor pass. A healthy Bridge/upstream pair triggers dashboard-client
+  recovery only. A live supervisor with Connecting/Unreachable upstream is left
+  running to retry the telescope. Only loss of management itself permits a
+  Bridge service restart. Recovery is accepted only after a live data socket
+  and fresh replies from both axes; an open socket with stale ages is not
   success. A one-hour soak and forced failure matrix remain a P0 release gate.
 - Mobile tracking control now uses non-wrapping **STOP TRACKING**, **START
   TRACKING**, **SELECT TARGET FIRST**, and **CLEAR TARGET** actions. Motor-link

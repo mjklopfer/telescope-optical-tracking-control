@@ -37,5 +37,5 @@ explicitly says so.
 | Keep image and jog orientation semantics separate | Implemented | Image orientation changes preview/click/tracking coordinates and invalidates the current lock; jog-button reversal changes only operator controls. |
 | Make encoder-marker zero unambiguous | Implemented | The action is visual/session-relative only; it sends no motion and performs no telescope alignment. |
 | Verify feature reaches frame edge | Release blocker | Deployed 10-pixel outward feature-ROI Stop guard. Full virtual fixed-box/centroid behavior and four-edge physical acceptance remain open. |
-| Telescope temporarily leaves LAN | Partial recovery; release blocker | Systemd/Bridge retry and dashboard client recovery work; existing discovery confirmed same-IP return without reset. Integrating bounded discovery into the recovery state machine remains open. |
+| Telescope temporarily leaves LAN | Persistent recovery implemented; soak remains release-blocking | The Bridge supervisor keeps management port 3000 alive, reports upstream endpoint/error/retry state and retries the existing AUX relay without a systemd loop. Two telescope resets restored the same RN-171 and both fresh encoders while the supervisor remained live. Integrating the companion bounded discovery results into the dashboard scope selector and completing the one-hour forced-failure soak remain open. |
 

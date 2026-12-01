@@ -7,6 +7,17 @@ experiments remain in the investigation log, not in this queue.
 
 ## Backlash ownership and known-position initialization
 
+- [ ] Physically validate the new fused live backlash-band estimator. The
+  November 30 Rate-6/7 incident showed that the previous implementation could
+  treat one large cumulative finite target as if it had consumed the band
+  before fresh output-side evidence arrived. The local replacement retains
+  separate command-history and encoder-progress fractions, gives encoder travel
+  the larger weight, and uses coherent whole-frame translation to confirm that
+  motion has reached the optical axis. Acceptance requires positive and negative
+  reversals on both axes, truthful `taking-up-slack` / `estimated-at-face` /
+  `optically-confirmed` telemetry, bounded behavior when the frame has too
+  little texture for phase correlation, and no large blind probe at levels 6–9.
+
 - [ ] Add an **Establish Backlash Position** option to the advanced-operation
   pull-down for application-managed backlash mode. This is a quick
   initialization/check, not a full Learn run: use a short bounded probe to
@@ -39,8 +50,58 @@ experiments remain in the investigation log, not in this queue.
 
 ## Next release gates
 
-- [ ] **P0 — make the motor/encoder link stable and self-healing for sustained
-  tracking.** This remains unresolved and release-blocking. On November 30 the
+- [ ] Add named **Telescope Connection Profiles** and an operator-visible scope
+  selector implemented as a popup menu populated from the companion telescope-
+  control discovery/profile API. The normal menu shows friendly scope name,
+  adapter generation/transport, Ready/Connecting/Offline/Busy state and the
+  selected connection path; raw IP addresses, ports and manual overrides belong
+  under Advanced. Include conventional Celestron paths: Gen-1 SkyQLink through
+  the supervised infrastructure Bridge, supported direct/access-point routing,
+  modern Celestron Wi-Fi direct or infrastructure control, and future USB/AUX or
+  ESP32 bridge services. Each profile must record a stable human name, discovered hardware
+  identity/MAC when available, adapter generation, telescope data endpoint,
+  optional management/discovery endpoints, local route/interface, transport
+  mode, and last verified status. Import discovery/profile information from
+  Celestron Telescope Network Control rather than duplicating its probing code.
+  A legacy SkyQLink profile uses the supervised local Bridge; a modern
+  Celestron Wi-Fi profile uses its directly supported AUX/control transport and
+  management capabilities without pretending it is a legacy RN-171. The
+  optical camera, orientation matrix, field geometry, backlash evidence and
+  dynamic-control tuning must be paired with the selected physical mount/camera
+  profile so calibration from one telescope is never silently applied to
+  another.
+
+- [ ] Define multiple-scope ownership explicitly. The dashboard may discover
+  and display several scopes, but one dashboard control session selects and
+  owns only one active motor endpoint at a time. Switching scopes must stop
+  output, release the old client, load the selected scope/camera calibration,
+  verify both encoders and require an explicit new Track action. Simultaneous
+  independent scopes require separate named Bridge/control-service instances
+  with unique local data/management ports and independent dashboard sessions;
+  never multiplex two mounts through one AUX stream. Show Busy/owned-by-other,
+  offline, connecting and ready states in the selector.
+
+- [ ] Verify camera-mode/FOV profile reuse on every backend. The November 30
+  1280x960 ZWO run exposed an automatic fallback to a guessed diagonal mapping
+  after the only measured profile had been taken at 640x480; the guessed
+  azimuth sign was wrong and high slew levels amplified the error. Live Mode
+  now refuses guessed-axis correction and reuses the latest compatible measured
+  native-pixel mapping while recording source/current field dimensions. Confirm
+  ZWO ROI, CSI sensor modes and representative UVC modes; where a driver uses
+  binning/resampling rather than native-pixel crop, expose that geometry and
+  transform the matrix explicitly. Never infer pixel scale from width alone.
+
+- [ ] **P0 — validate the now-persistent motor/encoder recovery path under
+  sustained tracking.** The November 30 implementation added a Bridge
+  supervisor whose TCP 3000 management endpoint remains available while the
+  existing AUX relay retries an unavailable telescope in the background. It
+  reports Bridge-live separately from upstream connecting/unreachable, carries
+  endpoint/error/retry details downstream, and does not expose TCP 2000 until
+  upstream plus both encoders are verified. The dashboard now leaves that
+  healthy supervisor running instead of restarting it while upstream retries.
+  This materially resolves the earlier invisible systemd restart loop, but the
+  release gate remains open pending the soak and forced-failure tests below.
+  Earlier on November 30 the
   dashboard again accumulated repeated manual reconnects, socket reconnects,
   stale-feedback recoveries and Bridge restarts, then displayed no encoder
   packets while the telescope endpoint was temporarily absent from the LAN.
@@ -51,6 +112,12 @@ experiments remain in the investigation log, not in this queue.
   a one-hour tracking/encoder soak plus forced client-socket, Bridge-process and
   telescope-network interruptions, with automatic recovery, truthful actionable
   status, preserved target/profile state and no latched motor motion.
+  Latest November 30 evidence: after a telescope reset the Bridge management
+  endpoint stayed live, reported `192.168.1.231:2000` connecting/refused, then
+  the AUX relay re-established itself and both encoder streams became fresh.
+  Repeat this without manual Bridge intervention and complete the one-hour soak.
+  Preserve the Bridge startup log directory and surface this exact upstream
+  state through the dashboard while bounded automatic retries continue.
 - [ ] **Block release until Verify/Learn preserves selected geometry at every
   frame edge.** The November 30 physical Verify run drove the point of interest
   to the frame boundary; the visible box then compressed and its reported
@@ -161,6 +228,26 @@ experiments remain in the investigation log, not in this queue.
      all valid directions. Keep automatic tuning experimental until physically
      validated on both slow terrestrial and moving astronomical targets.
   10. Distinguish static jitter from coherent target drift automatically.
+  A November 30 live test exposed a separate high-rate interpretation defect:
+  selecting Celestron reference level 6 (`~0.272°/s`) or 7 (`~1.01°/s`)
+  allowed that ceiling to become an oversized finite-target advance and the
+  selected feature ran away. The local correction now treats the selection as
+  a velocity ceiling only: a new correction begins from a level-5 baseline,
+  approaches the requested ceiling over roughly 0.75 seconds only while
+  substantial mapped error persists, limits
+  catch-up after delayed camera frames, derives braking speed from remaining
+  distance, and cancels the previous finite target on a reversal or live rate
+  change. Unit coverage proves level 7 no longer becomes a one-cycle `~0.253°`
+  target at a 4 Hz dispatcher. Physical Rate-6/7 moving-target acceptance is
+  still required before calling the high-rate path complete. A subsequent
+  field-of-view guard converts each proposed mount increment back through the
+  active plant/mapping and caps one dispatch to the smaller of 80 pixels or
+  35% of the remaining image error (with a 3-pixel minimum). This preserves
+  repeated Rate-8/9 pulses for sustained large error while preventing one
+  high-rate dispatch from consuming the whole visible intercept. Physically
+  validate all four high levels against stationary and moving targets and tune
+  the pixel fraction/cap from recorded settling data rather than assuming the
+  initial values are universal.
       Static residuals should remain held inside the capture radius. Consistent
       multi-frame motion should establish an observed mount-space velocity
       vector and keep a low baseline rate active, with optical error trimming
@@ -259,6 +346,18 @@ experiments remain in the investigation log, not in this queue.
 - [ ] Run a 30-minute ASI120MM Mini camera-only soak on Configuration B at 640x480.
   Record achieved processing FPS, SDK dropped frames, stale-frame events and
   recovery count.
+- [ ] Profile the current synchronous full-dashboard camera cycle before the
+  ring-buffer rewrite. The November 30 live sample requested 30 FPS at 640x480
+  with frame-rate-preserving AE selected and reported exposure near 3.9 ms,
+  safely below the 33.33 ms 30-FPS budget (and the 33.39 ms budget at
+  29.95 FPS), yet delivered only about 4-7 processed FPS while the integrated
+  capture/metadata/tracking/statistics/JPEG cycle reported roughly 124-303 ms.
+  Instrument separate durations for SDK frame wait, exposure/gain/dropped-frame
+  reads, software AE, feature tracking/detection, image statistics, motor
+  telemetry, JPEG encoding and publication. Run the same scene with preview
+  disconnected, tracking OFF, telemetry reads throttled and feature tracking
+  disabled one variable at a time. Do not label this a CPU, USB, SDK or setting
+  bottleneck until these stage timings identify it.
 - [ ] Unplug/reconnect the ZWO camera during a supervised test and verify the
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
@@ -295,12 +394,37 @@ experiments remain in the investigation log, not in this queue.
   lock with automatic gain only when the camera/SDK can provide it reliably.
   A target-lock or learning freeze must snapshot and restore the exact prior
   exposure/gain state, not collapse it into a single Boolean.
+- [ ] Persist the selected camera exposure strategy and applicable manual/lock
+  state per camera profile. The Apply action is verified to change the running
+  ZWO session, but the November 30 dashboard service restart restored the
+  default `integrate` strategy until `frame-rate` was applied again. Startup
+  must restore the last valid strategy only for the same camera identity and
+  clamp it to that backend's currently reported capabilities and limits.
 - [ ] Replace Configuration B's incompatible OpenCV 3.2 AVI writer in Camera Capture
   Lab with a bounded FFmpeg recorder, then verify that the saved file decodes
   while preview and capture remain live.
 - [ ] Give each enabled camera role an independently supervised capture worker
   so ZWO Primary tracking can run concurrently with CSI or V4L2 preview/imaging.
   A failure in one backend must not stop the others.
+- [ ] Implement one backend-neutral asynchronous acquisition/ring-buffer
+  architecture for **all** supported camera families: ZWO ASI SDK,
+  Picamera2/CSI, legacy Picamera/MMAL and generic UVC/V4L2. Each enabled camera
+  gets a dedicated worker that continuously drains hardware into a small,
+  bounded latest-frame buffer. Tracking consumes the newest available frame
+  without gating acquisition; browser preview/JPEG encoding and recording run
+  as independent consumers at their own rates; stale intermediate frames may
+  be overwritten rather than building latency. Move camera control and SDK
+  metadata reads to a slower scheduled cadence instead of querying exposure,
+  gain and dropped-frame counters on every frame. Report native acquisition
+  FPS, tracking FPS, preview FPS, frame age/latency, overwritten/dropped frames
+  and per-worker recovery independently. Preserve camera-role isolation: one
+  failed worker must not stop any other camera or the motor/Bridge path.
+  Acceptance on Configuration B at 640x480: ZWO exposure remains at or below
+  the selected frame budget (33.39 ms for 29.95 FPS), acquisition approaches
+  the already demonstrated isolated SDK rate, tracking sustains at least
+  20 FPS without an increasing queue, and preview load does not reduce native
+  acquisition FPS. Apply the same contract and telemetry to every backend even
+  when its hardware-native maximum is lower.
 - [ ] Preserve the current direct SDK path as the normal ZWO backend. Keep
   Allsky opt-in and diagnostic only.
 - [ ] Retest Configuration A only if that setup must use the ZWO
@@ -659,22 +783,21 @@ experiments remain in the investigation log, not in this queue.
 
 ## Completed in the current checkpoint
 
-- [x] Replace automatic whole-matrix reversal with a latched divergence Stop.
-  When optical error grows at least 25% from an 8-pixel-or-larger baseline over
-  1.2 seconds after at least 0.02 degrees of confirmed encoder motion, the
-  dashboard sends Stop, clears pending finite targets, rejects subsequent
-  optical submissions, preserves the measured/provisional 2x2 matrix and keeps
-  the Bridge plus encoder polling alive. The UI reports the observed growth and
-  requires explicit Stop Tracking plus a deliberate restart after the target or
-  mapping is corrected. Focused and dashboard regression tests cover the latch,
-  matrix preservation and command suppression; physical threshold validation
-  remains part of the bounded outdoor tracking gate.
-- [x] Prevent correctly directed interception overshoot from producing a
-  nuisance divergence alarm. The monitor now examines the complete observation
-  interval: a 30% or greater intervening approach or an error-vector crossing
-  of the aim point is recorded as `overshoot-observed`, leaves dynamic braking
-  active and starts a two-second settling grace period. Only sustained growth
-  without prior approach/crossing can latch Divergence Stop.
+- [x] Replace automatic whole-matrix reversal and the later latched Divergence
+  Stop with a **diagnostic-only divergence flag**. Error growth is ambiguous for
+  a moving object: it can mean an incorrect mapping, but it can also mean the
+  target is simply outrunning the current correction. The monitor still records
+  the 25% growth / encoder-motion evidence in API telemetry and the audit log,
+  preserves the measured/provisional 2x2 matrix and clears the flag on the next
+  deliberate tracking restart. It does not freeze motion, clear finite targets,
+  suppress later optical commands, change the tracking pilot or display an
+  operator warning. Explicit Stop Tracking and Emergency Stop are unchanged.
+  Correctly directed aim-point crossings remain separately recorded as
+  `overshoot-observed` for controller analysis.
+- [x] Add live camera-rate diagnostics to the dashboard: actual FPS and frame
+  interval, requested FPS and frame budget, current exposure duration,
+  integrated capture/processing cycle time and an evidence-based preliminary
+  limiter classification. This is diagnostic wording, not a root-cause claim.
 - [x] Persist and automatically restore the selected Dynamic Tracking profile
   at dashboard startup. This closes the November 30 failure where a service
   restart retained the saved Candidate profiles but silently ran the aggressive

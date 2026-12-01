@@ -1,0 +1,33 @@
+{
+  "camera|example-telescope|zwoasi:0|640x480|hrev0|vrev0": {
+    "backlash_seed": {
+      "azimuth": {
+        "negative_degrees": 0.197,
+        "positive_degrees": 0.161,
+        "source": "measured"
+      },
+      "elevation": {
+        "negative_degrees": 0.2,
+        "positive_degrees": 0.2,
+        "source": "preliminary real-world estimate"
+      }
+    },
+    "camera_device": "zwoasi:0",
+    "camera_note": "ZWO ASI120MM Mini with operator-reported 50 mm spotter scope",
+    "height": 480,
+    "image_horizontal_reversed": false,
+    "image_vertical_reversed": false,
+    "inverse_degrees_per_pixel": [
+      [-0.00222077945050164, 0.00029091726444001987],
+      [0.0006408583677618215, 0.005974419095603977]
+    ],
+    "matrix_px_per_degree": [
+      [-444.0526341143164, 21.622617281565585],
+      [47.63222026192145, 165.06089529403937]
+    ],
+    "profile_source": "camera",
+    "sample_only": true,
+    "telescope_host": "example-telescope",
+    "width": 640
+  }
+}

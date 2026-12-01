@@ -704,7 +704,12 @@ class VisionDashboardEngine:
         # latch keeps the Bridge and encoder polling alive while preventing
         # any further optical targets until the operator deliberately turns
         # tracking OFF, corrects/reloads the mapping or target, and starts it.
-        self.orientation_divergence_latched = False
+        # Diagnostic only: this warning never gates or stops tracking.  A
+        # moving target can legitimately outrun the current correction, so
+        # error growth plus encoder motion is not proof of a reversed map.
+        # It remains visible for the run and clears on the next deliberate
+        # OFF -> ON tracking restart.
+        self.orientation_divergence_warning_active = False
         self.orientation_overshoot_grace_until = 0.0
         self.orientation_calibration = {
             'status': 'not learned', 'valid': False,
@@ -854,6 +859,14 @@ class VisionDashboardEngine:
         self.camera_transient_candidate_count = 0
         self.camera_transient_rejected_count = 0
         self.camera_transient_last = None
+        # Independent whole-frame translation is the output-side evidence for
+        # backlash engagement. Motor encoders can move while gears consume
+        # slack; coherent image translation proves the optical axis moved.
+        self.frame_motion_reference = None
+        self.frame_motion_state = {
+            'available': False, 'shift_px': [0.0, 0.0],
+            'response': 0.0, 'monotonic': None,
+        }
         self.target_selection_generation = 0
         # Keep the first WebSocket snapshot schema complete even when camera
         # discovery or CSI recovery has not produced a frame yet.  The browser
@@ -937,6 +950,21 @@ class VisionDashboardEngine:
         self.hil_approach_current_scale = self.hil_approach_minimum_scale
         self.hil_approach_last_update = None
         self.hil_approach_last_direction = (0, 0)
+        # The selected tracking slew is a velocity ceiling, never a requested
+        # position step. This state accelerates toward that ceiling and brakes
+        # from the remaining mapped distance.
+        self.hil_motion_profile_speed_deg_s = 0.0
+        self.hil_motion_profile_direction = (0.0, 0.0)
+        self.hil_motion_profile_last_update = None
+        self.hil_motion_profile_state = {
+            'requested_ceiling_deg_s': self.hil_max_tracking_slew_deg_s,
+            'effective_speed_deg_s': 0.0,
+            'phase': 'idle',
+        }
+        self.hil_field_guard_state = {
+            'enabled': True, 'limited': False,
+            'maximum_step_pixels': None, 'predicted_step_pixels': 0.0,
+        }
         self.hil_approach_taper_state = {
             'enabled': True, 'error_px': None, 'scale': 1.0,
             'zone_px': self.hil_approach_zone_px,
@@ -1246,6 +1274,67 @@ class VisionDashboardEngine:
                 f'hrev{int(self.image_horizontal_reversed)}|'
                 f'vrev{int(self.image_vertical_reversed)}')
 
+    def _scale_orientation_profile_resolution(self, profile):
+        """Scale a measured pixel-space mapping to the active resolution.
+
+        Camera rotation and mount geometry do not change when the same sensor
+        switches between equal-aspect-ratio modes. Resampled modes scale pixel
+        vectors; native ZWO ROI modes change field of view while retaining the
+        same pixels-per-degree plate scale.
+        """
+        profile = json.loads(json.dumps(profile))
+        old_width = float(profile.get('width') or 0)
+        old_height = float(profile.get('height') or 0)
+        if old_width <= 0 or old_height <= 0:
+            return profile
+        frame_scale_x = float(self.width) / old_width
+        frame_scale_y = float(self.height) / old_height
+        if abs(frame_scale_x - frame_scale_y) > max(
+                frame_scale_x, frame_scale_y) * .02:
+            raise ValueError(
+                'Saved mapping has a different image aspect ratio; run Learn')
+        if (abs(frame_scale_x - 1.0) < 1e-9 and
+                abs(frame_scale_y - 1.0) < 1e-9):
+            return profile
+        # Camera resolution is modeled as field geometry, not an automatic
+        # image resize. Until a backend explicitly advertises binning or
+        # resampling metadata, retain the measured native-pixel plate scale and
+        # mark the mode-derived profile Verify-required. This is correct for
+        # ZWO ROI and avoids silently inventing a scale for CSI/UVC modes.
+        native_field_change = True
+        scale_x = 1.0
+        scale_y = 1.0
+        matrix = profile.get('matrix_px_per_degree')
+        inverse = profile.get('inverse_degrees_per_pixel')
+        if matrix:
+            profile['matrix_px_per_degree'] = [
+                [float(value) * scale_x for value in matrix[0]],
+                [float(value) * scale_y for value in matrix[1]],
+            ]
+        if inverse:
+            profile['inverse_degrees_per_pixel'] = [
+                [float(row[0]) / scale_x, float(row[1]) / scale_y]
+                for row in inverse]
+        for vector_name in ('azimuth_vector_px', 'elevation_vector_px'):
+            vector = profile.get(vector_name)
+            if vector:
+                profile[vector_name] = [float(vector[0]) * scale_x,
+                                        float(vector[1]) * scale_y]
+        for measurement in (profile.get('axis_measurements') or {}).values():
+            vector = measurement.get('vector_px')
+            if vector:
+                measurement['vector_px'] = [float(vector[0]) * scale_x,
+                                            float(vector[1]) * scale_y]
+        profile['rescaled_from_resolution'] = [int(old_width), int(old_height)]
+        profile['resolution_scale_factors'] = [scale_x, scale_y]
+        profile['resolution_mapping_kind'] = (
+            'native-pixel-field-change-unverified')
+        profile['field_of_view_scale_factors'] = [frame_scale_x, frame_scale_y]
+        profile['mode_change_verify_required'] = bool(native_field_change)
+        profile['width'] = self.width
+        profile['height'] = self.height
+        return profile
+
     def _load_orientation_profile(self):
         try:
             profile_path = self.orientation_profile_path
@@ -1261,8 +1350,11 @@ class VisionDashboardEngine:
                 # so do not strand a measured mapping under an old bridge IP.
                 profile = next((candidate for candidate in payload.values()
                                 if candidate.get('camera_device') == self.device
-                                and candidate.get('width') == self.width
-                                and candidate.get('height') == self.height
+                                and candidate.get('width')
+                                and candidate.get('height')
+                                and abs((float(candidate.get('width')) /
+                                         float(candidate.get('height'))) -
+                                        (float(self.width) / float(self.height))) < .02
                                 and bool(candidate.get(
                                     'image_horizontal_reversed', False)) ==
                                     self.image_horizontal_reversed
@@ -1305,24 +1397,41 @@ class VisionDashboardEngine:
                                           for row in inverse))
                     except (KeyError, TypeError, ValueError):
                         usable = False
+                if usable:
+                    profile = self._scale_orientation_profile_resolution(profile)
+                    inverse = profile.get('inverse_degrees_per_pixel')
                 partial = bool(measured_axes) and not usable
+                if usable and profile.get('reconstructed_from_retained_axes'):
+                    loaded_message = (
+                        'Saved azimuth and elevation measurements were combined '
+                        'into a working 2x2 mapping. Verify is recommended before '
+                        'precision tracking.')
+                elif usable and profile.get('rescaled_from_resolution'):
+                    source_resolution = 'x'.join(map(
+                        str, profile['rescaled_from_resolution']))
+                    loaded_message = (
+                        'Saved measured camera-to-mount mapping loaded for the '
+                        f'current field from {source_resolution}; Verify is '
+                        'recommended after a camera-mode change.')
+                elif usable:
+                    loaded_message = (
+                        'Saved measured camera-to-mount mapping loaded and ready.')
+                elif partial:
+                    loaded_message = (
+                        'Saved both axis measurements retained, but the combined '
+                        'inverse mapping is not armed. Run Verify or relearn an '
+                        'axis to rebuild/validate the profile.'
+                        if len(measured_axes) == 2 else
+                        'Saved ' + ', '.join(measured_axes) +
+                        ' axis measurement retained; Learn will measure only the '
+                        'missing axis.')
+                else:
+                    loaded_message = (
+                        'Saved camera-to-mount mapping is incomplete; run Learn once.')
                 profile.update(status=('loaded' if usable else
                                        'partial' if partial else 'invalid'), valid=usable,
                                warm_profile=True,
-                               message=(('Saved azimuth and elevation measurements were '
-                                         'combined into a working 2x2 mapping. Verify is '
-                                         'recommended before precision tracking.'
-                                         if profile.get('reconstructed_from_retained_axes') else
-                                         'Saved measured camera-to-mount mapping loaded and ready.')
-                                        if usable else
-                                        (('Saved both axis measurements retained, but the '
-                                          'combined inverse mapping is not armed. Run Verify '
-                                          'or relearn an axis to rebuild/validate the profile.'
-                                          if len(measured_axes) == 2 else
-                                          'Saved ' + ', '.join(measured_axes) +
-                                          ' axis measurement retained; Learn will measure '
-                                          'only the missing axis.') if partial else
-                                         'Saved camera-to-mount mapping is incomplete; run Learn once.')))
+                               message=loaded_message)
                 self.orientation_calibration = profile
                 # Seed the new rolling history with the already-current saved
                 # profile. Profiles overwritten before history existed cannot
@@ -1356,8 +1465,10 @@ class VisionDashboardEngine:
             exact = entry.get('profile_key') == current_key
             compatible = (
                 profile.get('camera_device') == self.device and
-                profile.get('width') == self.width and
-                profile.get('height') == self.height and
+                profile.get('width') and profile.get('height') and
+                abs((float(profile.get('width')) /
+                     float(profile.get('height'))) -
+                    (float(self.width) / float(self.height))) < .02 and
                 bool(profile.get('image_horizontal_reversed', False)) ==
                 self.image_horizontal_reversed and
                 bool(profile.get('image_vertical_reversed', False)) ==
@@ -1539,6 +1650,8 @@ class VisionDashboardEngine:
                               for row in inverse))
             except (KeyError, TypeError, ValueError):
                 usable = False
+        if usable:
+            profile = self._scale_orientation_profile_resolution(profile)
         profile.update(
             status='loaded' if usable else 'partial', valid=usable,
             warm_profile=True, loaded_history_utc_epoch_s=requested,
@@ -1611,7 +1724,13 @@ class VisionDashboardEngine:
                 cached_ages = [float(item.get('age_seconds'))
                                for item in cached_positions.values()
                                if item.get('age_seconds') is not None]
-                if len(cached_ages) >= 2:
+                reported_upstream = str(
+                    identity.get('upstream_state') or '').lower()
+                if reported_upstream in ('unreachable', 'disconnected'):
+                    upstream_state = 'unreachable'
+                elif reported_upstream in ('starting', 'connecting'):
+                    upstream_state = 'connecting'
+                elif len(cached_ages) >= 2:
                     upstream_state = ('confirmed' if
                         max(cached_ages) <= self.hil_feedback_timeout_seconds
                         else 'stale')
@@ -1625,10 +1744,25 @@ class VisionDashboardEngine:
                     'management_port': identity.get('management_port'),
                     'cached_positions': cached_positions,
                     'telescope_upstream_state': upstream_state,
+                    'telescope_upstream_endpoint': identity.get(
+                        'upstream_endpoint'),
+                    'telescope_upstream_last_error': identity.get(
+                        'last_upstream_error'),
+                    'telescope_upstream_retry_count': identity.get(
+                        'retry_count'),
+                    'telescope_upstream_next_retry_seconds': identity.get(
+                        'next_retry_seconds'),
                     'telescope_upstream_max_age_seconds': (
                         max(cached_ages) if cached_ages else None),
-                    'message': ('Bridge management API verified.' if identity.get('ready')
-                                else 'Bridge process replied but is not ready.')}
+                    'message': (
+                        'Bridge management API verified.'
+                        if identity.get('ready') else
+                        (f'Bridge is live; telescope endpoint '
+                         f'{identity.get("upstream_endpoint") or "unknown"} '
+                         f'is unreachable and automatic retries continue: '
+                         f'{identity.get("last_upstream_error") or "no reply"}'
+                         if upstream_state == 'unreachable' else
+                         'Bridge is live and is connecting to the telescope endpoint.'))}
                 if (upstream_state == 'confirmed' and
                         not self.bridge_service_restart_in_progress and
                         self.bridge_service_restart_result and
@@ -1778,6 +1912,23 @@ class VisionDashboardEngine:
                 if (status.get('connection') != 'live' or
                         status.get('feedback_live') is False):
                     now = time.monotonic()
+                    persistent_upstream_wait = bool(
+                        self.bridge_status.get('management_reachable') and
+                        self.bridge_status.get('verified_proxy') and
+                        self.bridge_status.get('telescope_upstream_state') in
+                        ('connecting', 'unreachable'))
+                    if persistent_upstream_wait:
+                        endpoint = self.bridge_status.get(
+                            'telescope_upstream_endpoint') or 'configured endpoint'
+                        self.bridge_service_restart_result = (
+                            f'Bridge management is live; telescope endpoint '
+                            f'{endpoint} is '
+                            f'{self.bridge_status.get("telescope_upstream_state")}. '
+                            'The persistent Bridge is retrying upstream; the '
+                            'dashboard will not restart it.')
+                        self.bridge_feedback_stale_since = None
+                        self.stop_event.wait(2.0)
+                        continue
                     bridge_upstream_confirmed = bool(
                         self.bridge_status.get('management_reachable') and
                         self.bridge_status.get('verified_proxy') and
@@ -1901,6 +2052,15 @@ class VisionDashboardEngine:
                         'Bridge and telescope encoder replies remain healthy; '
                         'the dashboard client reconnect will retry without '
                         'restarting the Bridge.')
+                elif (bridge.get('management_reachable') and
+                      bridge.get('verified_proxy') and
+                      bridge.get('telescope_upstream_state') in
+                      ('connecting', 'unreachable')):
+                    self.bridge_service_restart_result = (
+                        'Persistent Bridge management remains live and is '
+                        'retrying the telescope upstream. The dashboard did '
+                        'not restart the Bridge; it will reconnect its motor '
+                        'client after the upstream is verified.')
                 else:
                     self.bridge_service_restart_result = (
                         'Dashboard client reconnect did not restore both encoders; '
@@ -2483,28 +2643,29 @@ class VisionDashboardEngine:
                     'Center tracking is unavailable: the saved camera-to-mount '
                     'mapping is missing or singular. Clear/relearn the mapping '
                     'or deliberately use a provisional mapping.')
-            if self.ui_mode in ('live', 'transfer') and not existing_mapping.get('valid'):
-                # Learning improves the camera/mount transform, but it must not
-                # gate basic tracking.  Start with the display-span scale and
-                # conventional camera axes. The live sanity monitor never
-                # changes matrix signs: sustained wrong-way growth latches a
-                # Stop, while a center crossing is classified as overshoot.
-                # This provisional transform is deliberately not persisted.
-                self.orientation_calibration = {
-                    'status': 'provisional',
-                    'valid': True,
-                    'provisional': True,
-                    'backlash_seed': dict(
-                        self.orientation_calibration.get('backlash_seed') or {}),
-                    'inverse_degrees_per_pixel': [
-                        [self.hil_display_span_degrees / max(1, self.width), 0.0],
-                        [0.0, self.hil_display_span_degrees / max(1, self.height)]],
-                    'message': ('Tracking started with a provisional camera-to-mount '
-                                'mapping; Learn can refine it later.')}
+            if self.ui_mode == 'live' and not existing_mapping.get('valid'):
+                # Never guess camera signs or scale in Live Mode. First retry
+                # the persistent measured-profile loader (including compatible
+                # resolution scaling); if that fails, require Learn or an
+                # explicit historical-profile selection.
+                self._load_orientation_profile()
+                existing_mapping = self.orientation_calibration
+                if not existing_mapping.get('valid'):
+                    raise ValueError(
+                        'Live tracking requires a measured camera-to-mount '
+                        'mapping. Load the latest measured profile or run Learn; '
+                        'provisional guessed-axis correction is disabled.')
+                loaded_determinant = self._mapping_determinant(existing_mapping)
+                if (loaded_determinant is None or
+                        abs(loaded_determinant) < 1e-12):
+                    raise ValueError(
+                        'The measured camera-to-mount mapping is singular; '
+                        'run Learn before tracking')
             if not status.get('local_reference_set'):
                 self.hil_controller.reference(180, 0)
             self.hil_controller.arm()
             self.hil_enabled = True
+            self._reset_tracking_motion_profile()
             self.hil_dominant_axis = None
             self.hil_closeout_axis_latched = [False, False]
             self.hil_error = (
@@ -2514,7 +2675,7 @@ class VisionDashboardEngine:
                 if self.orientation_calibration.get('provisional') else None)
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
-            self.orientation_divergence_latched = False
+            self.orientation_divergence_warning_active = False
             self.orientation_overshoot_grace_until = 0.0
             self.orientation_sanity = {'status': 'monitoring', 'message': None}
         else:
@@ -2523,14 +2684,15 @@ class VisionDashboardEngine:
             self.orientation_cancel.set()
             self.hil_enabled = False
             self.hil_controller.pause()
+            self._reset_tracking_motion_profile()
             self.hil_dominant_axis = None
             self.hil_axis_priority_state['active_axis'] = None
             self.hil_closeout_axis_latched = [False, False]
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
-            self.orientation_divergence_latched = False
             self.orientation_overshoot_grace_until = 0.0
-            self.orientation_sanity = {'status': 'idle', 'message': None}
+            if not self.orientation_divergence_warning_active:
+                self.orientation_sanity = {'status': 'idle', 'message': None}
 
     def manual_jog(self, axis, direction, rate, gesture_id=None):
         """Start/renew immediate operator jogging without optical calibration."""
@@ -2563,6 +2725,7 @@ class VisionDashboardEngine:
         self.hil_commanded_target = None
         self.hil_target_rate = None
         self.hil_previous_target = None
+        self._reset_tracking_motion_profile()
         if self.hil_controller:
             # Clear every automatic target/rate/manual request before asking
             # for the redundant Stop burst.  A red Stop must not stop a manual
@@ -5776,6 +5939,80 @@ class VisionDashboardEngine:
         }
         return correction
 
+    def _mount_delta_from_pixels(self, error_x, error_y, width, height):
+        """Convert an image-space error through the active mode's plant.
+
+        Live Mode uses the learned camera-to-mount matrix. Transfer Function
+        Test uses its configured artificial plant. Synthetic Demo and Hybrid
+        Camera use the documented display-span plant that previously fed the
+        mount directly. Keeping this adapter separate lets every mode exercise
+        the same dynamic controller after the transform.
+        """
+        if self.ui_mode == 'live':
+            return learned_mount_delta(
+                error_x, error_y, self.orientation_calibration)
+        if self.ui_mode == 'transfer':
+            return transfer_mount_delta(
+                error_x, error_y, self.transfer_function)
+        scale = self.hil_display_span_degrees * .9
+        return (
+            float(error_x) / max(1.0, float(width) / 2.0) * scale,
+            -float(error_y) / max(1.0, float(height) / 2.0) * scale)
+
+    def _apply_shared_dynamic_tracking(self, marker, center_error,
+                                       raw_azimuth_error,
+                                       raw_elevation_error, now):
+        """Run the one controller used by Live and every Test Mode.
+
+        The mode-specific optical/plant adapter has already produced mount-space
+        errors. From this point onward damping, capture braking, axis priority,
+        trajectory assistance, approach taper, backlash state and finite-target
+        rate limiting are intentionally identical.
+        """
+        delta_azimuth, delta_elevation = self._damped_mount_correction(
+            raw_azimuth_error, raw_elevation_error, now)
+        ((delta_azimuth, delta_elevation),
+         (priority_azimuth_error, priority_elevation_error),
+         closeout_capture_started) = self._apply_closeout_capture_brake(
+             center_error,
+             raw_azimuth_error,
+             raw_elevation_error,
+             delta_azimuth,
+             delta_elevation)
+        delta_azimuth, delta_elevation = self._prioritize_independent_axis(
+            delta_azimuth, delta_elevation,
+            priority_azimuth_error, priority_elevation_error)
+        initial = self.hil_initial_trajectory
+        if self.hil_initial_trajectory_enabled and initial.get('valid'):
+            lead_time = max(
+                1 / max(1.0, self.hil_dispatch_rate_hz),
+                self.hil_prediction_horizon)
+            rate = initial['mount_rate']
+            delta_azimuth += rate['azimuth_deg_s'] * lead_time
+            delta_elevation += rate['elevation_deg_s'] * lead_time
+        approach_scale = self._approach_taper_scale(
+            center_error, delta_azimuth, delta_elevation, now)
+        braking_stop = (
+            closeout_capture_started or
+            (abs(delta_azimuth) <= 1e-12 and
+             abs(delta_elevation) <= 1e-12))
+        if braking_stop:
+            # Cancel the previously submitted finite target immediately; a
+            # zero next correction alone would let that older target finish.
+            self.hil_controller.freeze()
+            self.hil_current_target = None
+            self.hil_previous_target = None
+            self.hil_target_rate = None
+            self.hil_approach_current_scale = self.hil_approach_minimum_scale
+            self.hil_approach_taper_state['braking'] = True
+            return None
+        self.hil_approach_taper_state['braking'] = False
+        delta_azimuth, delta_elevation = self._apply_live_backlash_takeup(
+            marker, delta_azimuth, delta_elevation)
+        return self._rate_limited_optical_target(
+            marker, delta_azimuth, delta_elevation, approach_scale,
+            pixel_error=center_error)
+
     def set_hil_axis_priority(self, enabled, switch_ratio=1.15,
                               secondary_axis_scale=0.0):
         """Configure dominant-axis-first acquisition for independent axes."""
@@ -5868,12 +6105,14 @@ class VisionDashboardEngine:
             axis_error_px = [
                 abs(error) / norm * max(0.0, float(center_error_px))
                 for error in errors]
+        newly_latched_axes = [False, False]
         for axis in (0, 1):
             if self.hil_closeout_axis_latched[axis]:
                 if axis_error_px[axis] >= self.hil_closeout_release_px:
                     self.hil_closeout_axis_latched[axis] = False
             elif axis_error_px[axis] <= self.hil_closeout_capture_px:
                 self.hil_closeout_axis_latched[axis] = True
+                newly_latched_axes[axis] = True
             if self.hil_closeout_axis_latched[axis]:
                 corrections[axis] = 0.0
         self.hil_closeout_state = {
@@ -5881,18 +6120,43 @@ class VisionDashboardEngine:
             'release_radius_px': self.hil_closeout_release_px,
             'axis_error_px': axis_error_px,
             'latched_axes': list(self.hil_closeout_axis_latched),
+            'newly_latched_axes': newly_latched_axes,
             'braking': any(self.hil_closeout_axis_latched)}
         priority_errors = tuple(
             0.0 if latched else error
             for error, latched in zip(errors, self.hil_closeout_axis_latched))
-        return tuple(corrections), priority_errors
+        return tuple(corrections), priority_errors, any(newly_latched_axes)
 
     def set_hil_max_tracking_slew(self, degrees_per_second):
+        """Set the available correction-speed ceiling, not a target step."""
         degrees_per_second = float(degrees_per_second)
         if (not math.isfinite(degrees_per_second)
                 or not .001 <= degrees_per_second <= 5):
             raise ValueError('Maximum tracking correction rate must be 0.001–5 degrees per second')
+        previous = self.hil_max_tracking_slew_deg_s
         self.hil_max_tracking_slew_deg_s = degrees_per_second
+        # Cancel a finite target built with the previous authority. Tracking
+        # remains requested and resumes through the new motion profile.
+        if self.hil_enabled and self.hil_controller:
+            self.hil_controller.freeze()
+        self.hil_current_target = None
+        self.hil_previous_target = None
+        self.hil_target_rate = None
+        self._reset_tracking_motion_profile()
+        self._audit(
+            'tracking_slew_ceiling_changed', origin='operator',
+            previous_deg_s=previous, requested_deg_s=degrees_per_second,
+            tracking_remains_enabled=bool(self.hil_enabled))
+
+    def _reset_tracking_motion_profile(self):
+        self.hil_motion_profile_speed_deg_s = 0.0
+        self.hil_motion_profile_direction = (0.0, 0.0)
+        self.hil_motion_profile_last_update = None
+        self.hil_motion_profile_state = {
+            'requested_ceiling_deg_s': self.hil_max_tracking_slew_deg_s,
+            'effective_speed_deg_s': 0.0,
+            'phase': 'idle',
+        }
 
     def set_hil_approach_taper(self, enabled, zone_px=120,
                                minimum_scale=.12, exponent=1.5,
@@ -6004,8 +6268,9 @@ class VisionDashboardEngine:
 
     def _update_initial_trajectory(self, selected, now):
         if (not self.hil_initial_trajectory_enabled or self.hil_enabled or
-                not selected or self.ui_mode != 'live' or
-                not self.orientation_calibration.get('valid')):
+                not selected or
+                (self.ui_mode == 'live' and
+                 not self.orientation_calibration.get('valid'))):
             return
         window = self.hil_initial_trajectory_window
         samples = [item for item in self.feature_samples
@@ -6027,8 +6292,10 @@ class VisionDashboardEngine:
         span = float(times[-1] - times[0])
         path = float(math.hypot(vx, vy) * span)
         confidence = max(0.0, min(1.0, 1.0 - rms / max(2.0, path)))
-        azimuth_rate, elevation_rate = learned_mount_delta(
-            float(vx), float(vy), self.orientation_calibration)
+        width = self.telemetry.get('width', self.width)
+        height = self.telemetry.get('height', self.height)
+        azimuth_rate, elevation_rate = self._mount_delta_from_pixels(
+            float(vx), float(vy), width, height)
         valid = confidence >= .60 and rms <= 5.0
         self.hil_initial_trajectory = {
             'valid': valid, 'sample_count': len(samples),
@@ -6082,16 +6349,45 @@ class VisionDashboardEngine:
                                      'correction_deadband_degrees': self.hil_correction_deadband}
         return commanded
 
+    def _pixel_magnitude_from_mount_step(self, azimuth_step, elevation_step):
+        """Predict image displacement for one proposed mount-space step."""
+        if self.ui_mode == 'live':
+            matrix = self.orientation_calibration.get('matrix_px_per_degree')
+            if matrix and len(matrix) == 2:
+                pixel_x = (float(matrix[0][0]) * azimuth_step +
+                           float(matrix[0][1]) * elevation_step)
+                pixel_y = (float(matrix[1][0]) * azimuth_step +
+                           float(matrix[1][1]) * elevation_step)
+                return math.hypot(pixel_x, pixel_y)
+            return None
+        if self.ui_mode == 'transfer':
+            coefficients = self.transfer_function
+            pixel_x = (float(coefficients['azimuth_x_px_per_degree']) *
+                       azimuth_step +
+                       float(coefficients['elevation_x_px_per_degree']) *
+                       elevation_step)
+            pixel_y = (float(coefficients['azimuth_y_px_per_degree']) *
+                       azimuth_step +
+                       float(coefficients['elevation_y_px_per_degree']) *
+                       elevation_step)
+            return math.hypot(pixel_x, pixel_y)
+        scale = max(1e-9, self.hil_display_span_degrees * .9)
+        pixel_x = azimuth_step * (self.width / 2.0) / scale
+        pixel_y = elevation_step * (self.height / 2.0) / scale
+        return math.hypot(pixel_x, pixel_y)
+
     def _rate_limited_optical_target(self, marker, delta_azimuth,
-                                     delta_elevation, rate_scale=1.0):
-        """Advance a finite target cumulatively toward the mapped destination.
+                                     delta_elevation, rate_scale=1.0,
+                                     pixel_error=None):
+        """Advance a finite target with an accelerating/braking speed profile.
 
         Native motor position commands can sit inside mechanical backlash. If
         every camera cycle recomputes the same tiny rate-capped target from an
         unchanged encoder marker, the requested target never travels far
         enough to take up that backlash and centering appears dead. Retain the
-        previous finite target as the next base, while still limiting every
-        increment to the configured degrees/second authority.
+        previous finite target as the next base, but treat the selected slew
+        level only as a maximum velocity. Acceleration, remaining distance and
+        stopping distance choose the actual increment.
         """
         desired_azimuth = (marker['azimuth_degrees'] + delta_azimuth) % 360
         desired_elevation = marker['elevation_degrees'] + delta_elevation
@@ -6130,15 +6426,154 @@ class VisionDashboardEngine:
             desired_azimuth - base_azimuth + 180) % 360 - 180
         remaining_elevation = desired_elevation - base_elevation
         rate_scale = max(.01, min(1.0, float(rate_scale)))
-        correction_limit = (self.hil_max_tracking_slew_deg_s * rate_scale /
-                            max(1.0, self.hil_dispatch_rate_hz))
         magnitude = math.hypot(remaining_azimuth, remaining_elevation)
-        if magnitude > correction_limit:
-            scale = correction_limit / magnitude
-            remaining_azimuth *= scale
-            remaining_elevation *= scale
-        return ((base_azimuth + remaining_azimuth) % 360,
-                base_elevation + remaining_elevation)
+        now = time.monotonic()
+        nominal_period = 1.0 / max(1.0, self.hil_dispatch_rate_hz)
+        first_step = self.hil_motion_profile_last_update is None
+        if first_step:
+            elapsed = nominal_period
+        else:
+            # Delayed camera/browser work must not create one large catch-up
+            # command when processing resumes.
+            elapsed = max(.02, min(
+                nominal_period * 1.5,
+                now - self.hil_motion_profile_last_update))
+        self.hil_motion_profile_last_update = now
+        if magnitude <= 1e-12:
+            self._reset_tracking_motion_profile()
+            return (base_azimuth % 360, base_elevation)
+
+        direction = (remaining_azimuth / magnitude,
+                     remaining_elevation / magnitude)
+        old_direction = self.hil_motion_profile_direction
+        direction_dot = (direction[0] * old_direction[0] +
+                         direction[1] * old_direction[1])
+        reversed_target = (any(old_direction) and direction_dot <= 0.0)
+        if reversed_target:
+            # A center crossing or axis reversal cancels the old latched
+            # position target before building a correction from fresh encoder
+            # feedback on the new side.
+            if self.hil_controller:
+                self.hil_controller.freeze()
+            base_azimuth = float(marker['azimuth_degrees'])
+            base_elevation = float(marker['elevation_degrees'])
+            remaining_azimuth = float(delta_azimuth)
+            remaining_elevation = float(delta_elevation)
+            magnitude = math.hypot(remaining_azimuth, remaining_elevation)
+            if magnitude <= 1e-12:
+                self._reset_tracking_motion_profile()
+                return (base_azimuth % 360, base_elevation)
+            direction = (remaining_azimuth / magnitude,
+                         remaining_elevation / magnitude)
+            self.hil_motion_profile_speed_deg_s = 0.0
+            first_step = True
+
+        requested_ceiling = self.hil_max_tracking_slew_deg_s
+        speed_ceiling = requested_ceiling * rate_scale
+        # High levels remain available for sustained large errors. Approach
+        # their ceiling in roughly 0.75 seconds; the independent pixel-space
+        # field guard below limits how much of that speed any one dispatch may
+        # consume, so acceleration need not be artificially sluggish.
+        acceleration = max(.05, min(2.0, requested_ceiling / .75))
+        deceleration = max(
+            acceleration,
+            requested_ceiling / max(.25, self.hil_approach_ramp_down_seconds))
+        braking_speed = math.sqrt(max(0.0, 2.0 * deceleration * magnitude))
+        desired_speed = min(speed_ceiling, braking_speed,
+                            magnitude / max(elapsed, 1e-6))
+        current_speed = self.hil_motion_profile_speed_deg_s
+        if first_step:
+            # Establish a known baseline, then allow this first dispatch to
+            # accelerate. The field guard remains the hard image-space bound.
+            current_speed = min(desired_speed, .0753 * rate_scale)
+        if desired_speed > current_speed:
+            current_speed = min(
+                desired_speed, current_speed + acceleration * elapsed)
+            phase = 'accelerating'
+        elif desired_speed < current_speed:
+            current_speed = max(
+                desired_speed, current_speed - deceleration * elapsed)
+            phase = 'braking'
+        else:
+            phase = 'holding'
+        step = min(magnitude, max(0.0, current_speed * elapsed))
+        step_azimuth = direction[0] * step
+        step_elevation = direction[1] * step
+        predicted_pixels = self._pixel_magnitude_from_mount_step(
+            step_azimuth, step_elevation)
+        maximum_pixels = None
+        field_limited = False
+        if pixel_error is not None and predicted_pixels is not None:
+            # No one dispatch may consume more than 35% of the observed error
+            # or 80 pixels. Large sustained errors can still use repeated
+            # Rate-8/9 pulses, while interception automatically becomes finer.
+            maximum_pixels = max(3.0, min(80.0, float(pixel_error) * .35))
+            if predicted_pixels > maximum_pixels:
+                field_scale = maximum_pixels / predicted_pixels
+                step *= field_scale
+                step_azimuth *= field_scale
+                step_elevation *= field_scale
+                predicted_pixels = maximum_pixels
+                current_speed = step / max(elapsed, 1e-6)
+                field_limited = True
+        self.hil_field_guard_state = {
+            'enabled': True, 'limited': field_limited,
+            'maximum_step_pixels': maximum_pixels,
+            'predicted_step_pixels': predicted_pixels,
+            'remaining_error_pixels': (float(pixel_error)
+                                       if pixel_error is not None else None),
+        }
+        self.hil_motion_profile_speed_deg_s = current_speed
+        self.hil_motion_profile_direction = direction
+        self.hil_motion_profile_state = {
+            'requested_ceiling_deg_s': requested_ceiling,
+            'tapered_ceiling_deg_s': speed_ceiling,
+            'effective_speed_deg_s': current_speed,
+            'acceleration_deg_s2': acceleration,
+            'deceleration_deg_s2': deceleration,
+            'remaining_distance_degrees': magnitude,
+            'command_step_degrees': step,
+            'elapsed_seconds': elapsed,
+            'phase': phase,
+            'reversal_brake': reversed_target,
+            'field_guard_limited': field_limited,
+        }
+        return ((base_azimuth + step_azimuth) % 360,
+                base_elevation + step_elevation)
+
+    def _update_frame_motion(self, gray, observed_monotonic):
+        """Estimate coherent output-side image translation between frames."""
+        height, width = gray.shape[:2]
+        scale = min(1.0, 192.0 / max(width, height))
+        sample = cv2.resize(
+            gray, (max(32, round(width * scale)),
+                   max(24, round(height * scale))),
+            interpolation=cv2.INTER_AREA).astype(np.float32)
+        sample -= float(np.mean(sample))
+        previous = self.frame_motion_reference
+        self.frame_motion_reference = sample
+        if previous is None or previous.shape != sample.shape:
+            self.frame_motion_state = {
+                'available': False, 'shift_px': [0.0, 0.0],
+                'response': 0.0, 'monotonic': float(observed_monotonic),
+            }
+            return
+        try:
+            (shift_x, shift_y), response = cv2.phaseCorrelate(previous, sample)
+        except cv2.error:
+            response = 0.0
+            shift_x = shift_y = 0.0
+        shift_x /= scale
+        shift_y /= scale
+        credible = (math.isfinite(response) and response >= .08 and
+                    math.isfinite(shift_x) and math.isfinite(shift_y) and
+                    math.hypot(shift_x, shift_y) <= max(width, height) * .20)
+        self.frame_motion_state = {
+            'available': bool(credible),
+            'shift_px': [float(shift_x), float(shift_y)],
+            'response': float(response) if math.isfinite(response) else 0.0,
+            'monotonic': float(observed_monotonic),
+        }
 
     def _apply_live_backlash_takeup(self, marker, delta_azimuth,
                                     delta_elevation):
@@ -6151,8 +6586,15 @@ class VisionDashboardEngine:
         uses only the estimated remaining slack instead of blindly applying a
         full backlash pulse every time.
         """
-        correction_step = (self.hil_max_tracking_slew_deg_s /
-                           max(1.0, self.hil_dispatch_rate_hz))
+        # Backlash probing is deliberately independent of the selected high
+        # tracking ceiling. A level-7/8/9 ceiling must not turn an unknown-face
+        # probe into a large one-cycle position request. The motion profiler
+        # may accelerate only after encoder onset confirms engagement.
+        effective_speed = max(
+            .01, float(self.hil_motion_profile_state.get(
+                'effective_speed_deg_s', 0.0)))
+        correction_step = max(.002, min(
+            .02, effective_speed / max(1.0, self.hil_dispatch_rate_hz)))
         adjusted = [float(delta_azimuth), float(delta_elevation)]
         for index, name in enumerate(('azimuth', 'elevation')):
             raw = adjusted[index]
@@ -6195,42 +6637,6 @@ class VisionDashboardEngine:
                 target_step = ((target_value - origin + 180) % 360 - 180
                                if index == 0 else target_value - origin)
 
-            phase = state.get('slack_fraction')
-            if phase is None:
-                # At process start the engaged face is unknown. Conservatively
-                # assume the opposite side so the first correction proves its
-                # own direction through encoder onset.
-                phase = 0.0 if direction > 0 else 1.0
-            if abs(marker_step) >= .002:
-                engaged_direction = 1 if marker_step > 0 else -1
-                phase = 1.0 if engaged_direction > 0 else 0.0
-                if state.get('confirmed_direction') != engaged_direction:
-                    start = float(state.get('reversal_marker_degrees', marker_value))
-                    if target_value is not None:
-                        commanded = ((target_value - start + 180) % 360 - 180
-                                     if index == 0 else target_value - start)
-                        observed = max(0.0, engaged_direction * commanded)
-                    else:
-                        observed = float(state.get(
-                            'commanded_takeup_degrees', 0.0))
-                    state['observed_onset_degrees'] = observed
-                    self._audit(
-                        'live_backlash_engaged', origin='optical-controller',
-                        axis=name, direction=engaged_direction,
-                        observed_onset_degrees=observed,
-                        configured_prior_degrees=(positive if engaged_direction > 0
-                                                  else negative),
-                        encoder_travel_degrees=marker_step)
-                state['confirmed_direction'] = engaged_direction
-                state['probe_extra_degrees'] = 0.0
-            elif abs(target_step) > 1e-12:
-                # No encoder response: the command is consuming gear slack.
-                if target_step > 0:
-                    phase += target_step / positive
-                else:
-                    phase += target_step / negative
-                phase = max(0.0, min(1.0, phase))
-
             if direction != state.get('direction'):
                 state['direction'] = direction
                 state['confirmed_direction'] = (
@@ -6239,25 +6645,96 @@ class VisionDashboardEngine:
                 state['reversal_marker_degrees'] = marker_value
                 state['commanded_takeup_degrees'] = 0.0
                 state['probe_extra_degrees'] = 0.0
+                state['optical_motion_samples_px'] = []
+
+            phase = state.get('slack_fraction')
+            if phase is None:
+                # Unknown startup face: use the conservative opposite-face
+                # prior, then continuously refine from commands, encoder travel
+                # and coherent whole-frame translation.
+                phase = 0.0 if direction > 0 else 1.0
+            command_phase = state.get('commanded_slack_fraction', phase)
+            if abs(target_step) > 1e-12:
+                command_phase += (target_step /
+                                  (positive if target_step > 0 else negative))
+            command_phase = max(0.0, min(1.0, command_phase))
+            encoder_phase = state.get('encoder_slack_fraction', phase)
+            if abs(marker_step) > 1e-12:
+                encoder_phase += (marker_step /
+                                  (positive if marker_step > 0 else negative))
+            encoder_phase = max(0.0, min(1.0, encoder_phase))
+            # Encoder evidence dominates; command history supplies a bounded
+            # estimate between reply cycles without being allowed to declare a
+            # mechanical face engaged by itself.
+            phase = max(0.0, min(
+                1.0, .75 * encoder_phase + .25 * command_phase))
+            state['commanded_slack_fraction'] = command_phase
+            state['encoder_slack_fraction'] = encoder_phase
+
+            frame_motion = self.frame_motion_state
+            frame_time = frame_motion.get('monotonic')
+            if (frame_motion.get('available') and frame_time is not None and
+                    frame_time != state.get('last_frame_motion_monotonic')):
+                matrix = self.orientation_calibration.get(
+                    'matrix_px_per_degree') or []
+                try:
+                    axis_vector = (float(matrix[0][index]),
+                                   float(matrix[1][index]))
+                except (IndexError, TypeError, ValueError):
+                    axis_vector = (0.0, 0.0)
+                vector_size = math.hypot(*axis_vector)
+                if vector_size > 1e-9:
+                    shift = frame_motion['shift_px']
+                    projection = direction * (
+                        float(shift[0]) * axis_vector[0] +
+                        float(shift[1]) * axis_vector[1]) / vector_size
+                    samples = list(state.get('optical_motion_samples_px', []))
+                    samples.append(float(projection))
+                    samples = samples[-5:]
+                    state['optical_motion_samples_px'] = samples
+                    state['last_optical_projection_px'] = projection
+                    threshold = max(1.0, self.vibration_threshold_px)
+                    coherent = (len(samples) >= 3 and
+                                sum(value > .10 for value in samples[-3:]) >= 2 and
+                                sum(max(0.0, value) for value in samples[-3:]) >=
+                                threshold)
+                    if coherent:
+                        if state.get('confirmed_direction') != direction:
+                            observed = abs(
+                                marker_value - float(state.get(
+                                    'reversal_marker_degrees', marker_value)))
+                            state['observed_onset_degrees'] = observed
+                            self._audit(
+                                'live_backlash_optically_engaged',
+                                origin='optical-controller', axis=name,
+                                direction=direction,
+                                observed_onset_degrees=observed,
+                                configured_prior_degrees=(
+                                    positive if direction > 0 else negative),
+                                frame_motion_response=frame_motion.get('response'))
+                        state['confirmed_direction'] = direction
+                        phase = 1.0 if direction > 0 else 0.0
+                        encoder_phase = phase
+                        command_phase = phase
+                state['last_frame_motion_monotonic'] = frame_time
 
             remaining = ((1.0 - phase) * positive if direction > 0
                          else phase * negative)
             confirmed = state.get('confirmed_direction') == direction
             if not confirmed:
-                # If the estimated edge has been reached but no encoder motion
-                # confirms it, creep farther in bounded increments rather than
-                # declaring the backlash consumed solely from command history.
-                extra = float(state.get('probe_extra_degrees', 0.0))
-                if remaining <= correction_step * .5:
-                    extra = min(.5, extra + correction_step)
-                    state['probe_extra_degrees'] = extra
-                takeup = remaining + extra
+                # Use only the fused estimated remainder. Never add an
+                # unbounded blind probe after reaching the estimated face.
+                takeup = min(remaining, correction_step)
                 adjusted[index] = raw + direction * takeup
-                state['commanded_takeup_degrees'] = max(
-                    float(state.get('commanded_takeup_degrees', 0.0)), takeup)
+                state['commanded_takeup_degrees'] = (
+                    float(state.get('commanded_takeup_degrees', 0.0)) + takeup)
             state['slack_fraction'] = phase
             state['remaining_takeup_degrees'] = 0.0 if confirmed else remaining
             state['engaged'] = confirmed
+            state['engagement_confidence'] = (
+                'optically-confirmed' if confirmed else
+                'estimated-at-face' if remaining <= correction_step * .5 else
+                'taking-up-slack')
             state['last_marker_degrees'] = marker_value
             state['last_target_degrees'] = target_value
         return tuple(adjusted)
@@ -6515,19 +6992,7 @@ class VisionDashboardEngine:
             feedback_live = status.get('connection') == 'live'
         self._update_initial_trajectory(selected, time.monotonic())
         if self.hil_enabled:
-            if self.orientation_divergence_latched:
-                # _check_orientation_sanity() sent the first Stop when it
-                # latched.  Keep enforcing a stopped finite target here so a
-                # stale queued target or target reacquisition cannot restart
-                # motion behind the operator's back.
-                if status.get('motion') != 'paused':
-                    self.hil_controller.freeze()
-                self.hil_current_target = None
-                self.hil_previous_target = None
-                self.hil_target_rate = None
-                self.hil_commanded_target = None
-                self.hil_error = self.orientation_sanity.get('message')
-            elif self.hil_reference_rebasing:
+            if self.hil_reference_rebasing:
                 self.hil_controller.freeze()
                 self.hil_error = ('Rebasing the relative encoder marker at the center cross; '
                                   'the motor link remains armed.')
@@ -6599,115 +7064,40 @@ class VisionDashboardEngine:
                                 'elevation_degrees': marker['elevation_degrees'],
                                 'utc_epoch_s': time.time()}
                         self.hil_return_started = None
-                        if self.ui_mode in ('live', 'transfer'):
-                            if not marker:
-                                raise RuntimeError('Fresh encoder feedback is required for optical corrections')
-                            if not self.orientation_calibration.get('valid'):
-                                raise RuntimeError('Camera-to-mount mapping is unavailable')
-                            anchor_x = self.aim_point[0] * width
-                            anchor_y = self.aim_point[1] * height
-                            error_x = selected['x'] - anchor_x
-                            error_y = selected['y'] - anchor_y
-                            center_error = math.hypot(error_x, error_y)
-                            if self.center_request.get('status') in (
-                                    'requested', 'acquiring', 'correcting',
-                                    'waiting-feedback'):
-                                if center_error <= max(3.0, self.vibration_threshold_px):
-                                    self.center_request = {
-                                        'status': 'complete',
-                                        'message': ('Selected feature is centered within '
-                                                    f'{center_error:.1f} pixels.')}
-                                else:
-                                    self.center_request = {
-                                        'status': 'correcting',
-                                        'message': ('Center correction active: selected '
-                                                    f'feature is {center_error:.1f} pixels '
-                                                    'from frame center.')}
-                            if self.ui_mode == 'transfer':
-                                delta_azimuth, delta_elevation = transfer_mount_delta(
-                                    error_x, error_y, self.transfer_function)
+                        if not marker:
+                            raise RuntimeError(
+                                'Fresh encoder feedback is required for tracking corrections')
+                        if (self.ui_mode == 'live' and
+                                not self.orientation_calibration.get('valid')):
+                            raise RuntimeError(
+                                'Camera-to-mount mapping is unavailable')
+                        anchor_x = self.aim_point[0] * width
+                        anchor_y = self.aim_point[1] * height
+                        error_x = selected['x'] - anchor_x
+                        error_y = selected['y'] - anchor_y
+                        center_error = math.hypot(error_x, error_y)
+                        if self.center_request.get('status') in (
+                                'requested', 'acquiring', 'correcting',
+                                'waiting-feedback'):
+                            if center_error <= max(
+                                    3.0, self.vibration_threshold_px):
+                                self.center_request = {
+                                    'status': 'complete',
+                                    'message': ('Selected feature is centered within '
+                                                f'{center_error:.1f} pixels.')}
                             else:
-                                delta_azimuth, delta_elevation = learned_mount_delta(
-                                    error_x, error_y, self.orientation_calibration)
-                            braking_stop = False
-                            if self.ui_mode == 'live':
-                                raw_azimuth_error = delta_azimuth
-                                raw_elevation_error = delta_elevation
-                                delta_azimuth, delta_elevation = (
-                                    self._damped_mount_correction(
-                                        delta_azimuth, delta_elevation,
-                                        target_now))
-                                ((delta_azimuth, delta_elevation),
-                                 (priority_azimuth_error,
-                                  priority_elevation_error)) = (
-                                    self._apply_closeout_capture_brake(
-                                        center_error,
-                                        raw_azimuth_error,
-                                        raw_elevation_error,
-                                        delta_azimuth,
-                                        delta_elevation))
-                                delta_azimuth, delta_elevation = (
-                                    self._prioritize_independent_axis(
-                                        delta_azimuth, delta_elevation,
-                                        priority_azimuth_error,
-                                        priority_elevation_error))
-                                initial = self.hil_initial_trajectory
-                                if (self.hil_initial_trajectory_enabled and
-                                        initial.get('valid')):
-                                    lead_time = max(
-                                        1 / max(1.0, self.hil_dispatch_rate_hz),
-                                        self.hil_prediction_horizon)
-                                    rate = initial['mount_rate']
-                                    delta_azimuth += rate['azimuth_deg_s'] * lead_time
-                                    delta_elevation += rate['elevation_deg_s'] * lead_time
-                                approach_scale = self._approach_taper_scale(
-                                    center_error, delta_azimuth,
-                                    delta_elevation, target_now)
-                                braking_stop = (abs(delta_azimuth) <= 1e-12 and
-                                                abs(delta_elevation) <= 1e-12)
-                                if braking_stop:
-                                    # Derivative braking or the center deadband
-                                    # has reduced both axes to zero. Send a real
-                                    # Stop now instead of walking the previous
-                                    # cumulative target slowly back to the
-                                    # encoder marker. freeze() preserves the ON
-                                    # request and live polling, so correction can
-                                    # resume automatically if error returns.
-                                    self.hil_controller.freeze()
-                                    self.hil_current_target = None
-                                    self.hil_previous_target = None
-                                    self.hil_target_rate = None
-                                    self.hil_approach_current_scale = (
-                                        self.hil_approach_minimum_scale)
-                                    self.hil_approach_taper_state['braking'] = True
-                                else:
-                                    self.hil_approach_taper_state['braking'] = False
-                                    delta_azimuth, delta_elevation = (
-                                        self._apply_live_backlash_takeup(
-                                            marker, delta_azimuth,
-                                            delta_elevation))
-                            else:
-                                approach_scale = self._approach_taper_scale(
-                                    center_error, delta_azimuth,
-                                    delta_elevation, target_now)
-                            # Convert the current pixel error with the measured
-                            # mapping, then use the damped live correction. The
-                            # step cap prevents calibration noise from turning
-                            # one frame into a multi-degree jump.
-                            # Limit the finite correction target sent on each
-                            # dispatch. This is software tracking authority in
-                            # degrees/second; it does not rewrite the mount's
-                            # native manual slew-rate table.
-                            if braking_stop:
-                                finite_target = None
-                            else:
-                                finite_target = self._rate_limited_optical_target(
-                                    marker, delta_azimuth, delta_elevation,
-                                    approach_scale)
-                        else:
-                            finite_target = hil_target_from_pixel(
-                                    selected['x'], selected['y'], width, height,
-                                    self.hil_display_span_degrees / 2)
+                                self.center_request = {
+                                    'status': 'correcting',
+                                    'message': ('Center correction active: selected '
+                                                f'feature is {center_error:.1f} pixels '
+                                                'from frame center.')}
+                        raw_azimuth_error, raw_elevation_error = (
+                            self._mount_delta_from_pixels(
+                                error_x, error_y, width, height))
+                        finite_target = self._apply_shared_dynamic_tracking(
+                            marker, center_error,
+                            raw_azimuth_error, raw_elevation_error,
+                            target_now)
                         if finite_target is not None:
                             azimuth, elevation = finite_target
                         if finite_target is not None and self.hil_previous_target:
@@ -6785,6 +7175,10 @@ class VisionDashboardEngine:
                 'display_span_degrees': self.hil_display_span_degrees,
                 'dispatch_rate_hz': self.hil_dispatch_rate_hz,
                 'max_tracking_slew_deg_s': self.hil_max_tracking_slew_deg_s,
+                'tracking_motion_profile': dict(
+                    self.hil_motion_profile_state),
+                'field_of_view_guard': dict(self.hil_field_guard_state),
+                'whole_frame_motion': dict(self.frame_motion_state),
                 'backlash_compensation': {
                     name: dict(value)
                     for name, value in self.hil_backlash_state.items()},
@@ -6834,7 +7228,11 @@ class VisionDashboardEngine:
                      'saved_utc_epoch_s': settings.get('saved_utc_epoch_s')}
                     for name, settings in sorted(self.dynamic_tracking_profiles.items())],
                 'active_dynamic_tracking_profile': self.active_dynamic_tracking_profile,
-                'divergence_stop_latched': self.orientation_divergence_latched,
+                # Compatibility field retained for older clients. Divergence
+                # detection is now warning-only and never latches a Stop.
+                'divergence_stop_latched': False,
+                'divergence_warning_active': (
+                    self.orientation_divergence_warning_active),
                 'rate_warning': status.get('rate_warning'),
                 'orientation_calibration': dict(self.orientation_calibration),
                 'soft_start_ramp_seconds_remaining': (max(
@@ -6871,7 +7269,7 @@ class VisionDashboardEngine:
 
     def _check_orientation_sanity(self, error_x, error_y, hil):
         marker = hil.get('marker')
-        if self.orientation_divergence_latched:
+        if self.orientation_divergence_warning_active:
             self.orientation_history.clear()
             return
         if (self.ui_mode != 'live' or not self.hil_enabled or not marker
@@ -6898,7 +7296,7 @@ class VisionDashboardEngine:
         mount_motion = math.hypot(az_motion, el_motion)
         if (old_error >= 8 and new_error >= old_error * 1.25
                 and mount_motion >= .02):
-            if self.orientation_divergence_latched:
+            if self.orientation_divergence_warning_active:
                 return
             interval = [item for item in self.orientation_history
                         if item[0] >= oldest[0]]
@@ -6938,27 +7336,20 @@ class VisionDashboardEngine:
                 self.orientation_history.clear()
                 return
             # Never negate either a provisional or measured matrix in response
-            # to one divergent interval.  The prior behavior could turn a
-            # correct elevation sign into sustained counter-tracking.  Stop
-            # finite motion, preserve all calibration evidence, and require a
-            # deliberate operator restart instead.
-            self.orientation_divergence_latched = True
-            self.hil_controller.freeze()
-            self.hil_current_target = None
-            self.hil_previous_target = None
-            self.hil_target_rate = None
-            self.hil_commanded_target = None
+            # to one divergent interval. A moving object can simply be
+            # outrunning the current correction, so this evidence is warning
+            # only: preserve the mapping and continue issuing corrections.
+            self.orientation_divergence_warning_active = True
             growth_percent = (new_error / max(old_error, 1e-9) - 1) * 100
             message = (
-                'DIVERGENCE STOP — tracking error grew from '
+                'DIVERGENCE WARNING — tracking error grew from '
                 f'{old_error:.1f} to {new_error:.1f} px ({growth_percent:.0f}%) '
                 f'after {mount_motion:.3f}° of confirmed encoder motion. '
-                'Motor correction is stopped; the Bridge and encoder link remain '
-                'connected. Click STOP TRACKING, reload/verify the camera-to-mount '
-                'mapping or reacquire the target, then deliberately start tracking.')
-            self.hil_error = message
+                'Tracking continues because the target may be moving faster than '
+                'the current correction. Click STOP TRACKING only if the motion '
+                'is not credible. This warning clears when tracking is restarted.')
             self.orientation_sanity = {
-                'status': 'divergence-stopped',
+                'status': 'divergence-warning',
                 'message': message,
                 'old_error_px': old_error,
                 'new_error_px': new_error,
@@ -6970,7 +7361,7 @@ class VisionDashboardEngine:
                     'minimum_encoder_motion_degrees': .02,
                     'observation_seconds': 1.2}}
             self._audit(
-                'tracking_divergence_stopped', origin='orientation-sanity',
+                'tracking_divergence_warning', origin='orientation-sanity',
                 old_error_px=old_error, new_error_px=new_error,
                 growth_ratio=new_error / max(old_error, 1e-9),
                 mount_motion_degrees=mount_motion,
@@ -7105,6 +7496,7 @@ class VisionDashboardEngine:
                 gray = self._apply_image_curve(gray)
                 gray = self._apply_image_orientation(gray)
                 gray, camera_transient_filtered = self._filter_camera_transient(gray)
+                self._update_frame_motion(gray, cycle)
                 image_statistics = self._image_statistics(gray)
                 if cycle - self.audit_last_camera_sample >= 1.0:
                     self.audit_last_camera_sample = cycle

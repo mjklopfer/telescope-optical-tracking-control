@@ -34,7 +34,7 @@ host:
 - synthetic Moon, moving-object, transfer-function and hybrid test modes;
 - JSONL audit logging, telemetry charts and API/MCP observation endpoints.
 
-Current automated verification: **185 tests discovered, 183 passed, and 2
+Current automated verification on the deployed Pi: **189 tests discovered, 187 passed, and 2
 optional OpenCV-contrib tracker tests skipped**. The built-in Template and
 threshold trackers remain available when optional KCF/MOSSE/CSRT symbols are
 not installed.
@@ -96,14 +96,18 @@ The link panel distinguishes four states that should not be conflated:
 3. telescope upstream AUX replies;
 4. freshness of both motor encoders.
 
-Recovery first rebuilds the dashboard client, then escalates to a Bridge restart
-only when required. A reachable telescope TCP socket without AUX motor replies is
-reported as an upstream telescope/AUX condition.
+Recovery first rebuilds only the dashboard client when the independent Bridge
+heartbeat proves the upstream is healthy. The persistent Bridge supervisor keeps
+management port 3000 alive while its existing AUX relay retries a missing
+telescope, so the dashboard reports the exact upstream endpoint/error without
+restarting a healthy supervisor. A Bridge service restart is reserved for loss
+of the management process itself.
 
-A controlled November 30 client-socket reset physically verified the automatic
-path: the Bridge and telescope encoder cache stayed live, the dashboard rebuilt
-only its client, both live encoder streams returned in about three seconds, and
-the Bridge restart count remained unchanged.
+Controlled November 30 tests physically verified both recovery paths: a forced
+dashboard-client failure restored both encoder streams in about three seconds
+without restarting the Bridge; later telescope resets left the same Bridge
+supervisor and management endpoint alive while the relay reacquired the RN-171
+and returned both fresh motor streams.
 
 ## Supported camera backends
 
@@ -214,6 +218,9 @@ changes, mapping, tracking, link recovery and Emergency Stop.
 
 - The conservative dispatch default is 4 Hz; faster rates are experimental.
 - Mapping is a measured 2×2 transform, so a rotated guide camera is supported.
+- Equal-aspect native-pixel camera modes reuse the measured plate scale in both
+  directions while recording the changed field of view and recommending Verify.
+  Binned/resampled modes require explicit backend geometry rather than a guess.
 - Finite targets accumulate only until fresh encoder motion is observed, then
   rebase from that feedback.
 - A per-axis capture brake currently holds inside a 20-pixel-equivalent radius
@@ -253,9 +260,14 @@ The automated tests use simulated adapters and do not move telescope hardware:
 python -m unittest discover
 ```
 
-Latest result: **185 tests; 183 passed, 2 optional tracker skips**. Reusable
+Latest result: **189 tests; 187 passed, 2 optional tracker skips**. Reusable
 physical/synthetic test evidence is cataloged in
 [`docs/TEST-CATALOG.md`](docs/TEST-CATALOG.md).
+Sanitized, schema-correct examples of the measured ZWO/50 mm camera mapping and
+the experimental Candidate B Dynamic Tracking profile are retained under
+[`examples/profile-exports/`](examples/profile-exports/). They preserve test
+evidence and reusable starting values; Verify or Learn is still required after
+changing the optical train, camera orientation or field of view.
 
 ## Documentation
 
@@ -275,6 +287,8 @@ physical/synthetic test evidence is cataloged in
 - implement smooth observed-vector/native-rate tracking for coherent moving
   targets;
 - complete sustained non-zenith closed-loop and forced link-recovery runs;
+- implement discovery-backed named telescope profiles and the scope-selector
+  popup for legacy, modern, wired/ESP32 and multiple-scope deployments;
 - finish four-edge feature-ROI Verify geometry;
 - verify service startup before graphical login on the legacy Pi deployment.
 

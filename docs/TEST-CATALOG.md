@@ -13,9 +13,9 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
-November 30 closeout result: the full discovery set ran **185 tests: 183 passed
+November 30 closeout result on the deployed Pi: the full discovery set ran **189 tests: 187 passed
 and 2 optional OpenCV-contrib tracker tests
-skipped**. The focused dashboard module now discovers **134 tests: 132 passed and 2 optional
+skipped**. The focused dashboard module now discovers **138 tests: 136 passed and 2 optional
 cases skipped**. The skips cover unavailable CSRT symbols, not the built-in
 Template or threshold paths.
 
@@ -31,15 +31,13 @@ they do not authorize or move physical hardware.
 | `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
 | `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls, dominant-axis priority/hysteresis, closeout capture/release braking and complete named-profile round trips |
 
-The dashboard suite also verifies the latched divergence safety: confirmed
-encoder motion plus sustained 25% optical-error growth sends Stop, leaves the
-2x2 mapping unchanged, suppresses subsequent target submissions, keeps the
-motor-link object alive, exposes the latch to the UI/API and clears it only
-after explicit Tracking OFF.
-An adjacent regression constructs a correct-direction center crossing with an
-intermediate low-error sample and confirms it is classified as overshoot: no
-Stop is sent, no divergence latch is set, and a two-second settling grace period
-is started.
+The dashboard suite records divergence as diagnostic evidence without using it
+as a hard Stop: confirmed encoder motion plus sustained 25% optical-error growth
+leaves the measured 2x2 mapping and target stream unchanged. This avoids false
+stops when a real moving target simply outruns the current correction. An
+adjacent regression constructs a correct-direction center crossing with an
+intermediate low-error sample and confirms it is classified as overshoot rather
+than wrong-axis motion.
 The Dynamic Tracking round-trip additionally asserts that the active profile
 name survives construction of a new engine, guarding against silent fallback to
 default gain/braking/taper values after a service restart.
@@ -47,6 +45,9 @@ Backlash/convergence coverage separately proves that a current correction with
 no fresh encoder motion accumulates bounded target steps even when an old face
 flag says engaged. Once the encoder moves measurably, the next finite target
 rebases from that feedback and cannot retain a stale target ahead of the mount.
+Bridge-recovery coverage also proves that a verified persistent supervisor in
+Connecting/Unreachable upstream state is left running rather than being churned
+by the dashboard recovery worker.
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;
@@ -73,6 +74,9 @@ not ordinary generated logs:
 
 Each dataset has a Markdown summary in the same directory. The camera was a ZWO
 ASI120MM Mini at 640x480 through an operator-reported 50 mm spotter scope.
+Sanitized runtime-format examples of that measured mapping and the experimental
+Candidate B settings are retained under `examples/profile-exports/`. They are
+evidence and starting points, not universal calibration values.
 
 ## Runtime preflight
 

@@ -121,13 +121,22 @@ The Bridge panel separates process health, dashboard-client state, upstream AUX
 replies and encoder freshness.
 
 Press **Recover Telescope Link** when automatic recovery does not complete. The
-dashboard first reconnects only its client. If encoder replies do not return, it
-can escalate to a Bridge restart.
+dashboard first reconnects only its client when the Bridge reports a healthy
+upstream. If the persistent Bridge reports the telescope as Connecting or
+Unreachable, leave the Bridge running: it continues bounded upstream retries
+and publishes the endpoint, last error and retry state on management port 3000.
+A Bridge service restart is reserved for a management process that is actually
+absent, not an offline telescope endpoint.
 
 If the telescope accepts TCP but returns no firmware/encoder replies, the fault
 is upstream of the dashboard. Disconnect competing telescope clients, confirm
 telescope/AUX power and network association, then retry. A telescope power cycle
 may be required for the legacy Wi-Fi adapter.
+
+The current dashboard controls one configured telescope. A discovery-backed
+scope/profile popup for legacy SkyQLink, modern Celestron Wi-Fi, future USB/AUX
+or ESP32 bridges, and multiple named scopes is planned but not yet implemented.
+Do not apply one mount/camera mapping profile to another physical telescope.
 
 ## Test Mode
 

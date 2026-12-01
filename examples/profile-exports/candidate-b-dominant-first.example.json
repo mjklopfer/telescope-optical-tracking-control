@@ -1,0 +1,30 @@
+{
+  "active_profile": "Independent Axis Candidate B - Dominant First",
+  "profiles": {
+    "Independent Axis Candidate B - Dominant First": {
+      "approach_exponent": 2.0,
+      "approach_minimum_scale": 0.08,
+      "approach_ramp_down_seconds": 0.75,
+      "approach_ramp_up_seconds": 0.75,
+      "approach_taper_enabled": true,
+      "approach_zone_px": 180.0,
+      "coast_seconds": 1.0,
+      "control_preset": "custom",
+      "correction_deadband_degrees": 0.01,
+      "derivative_damping_seconds": 0.2,
+      "dominant_axis_priority_enabled": true,
+      "dominant_axis_switch_ratio": 1.15,
+      "loss_mode": "coast",
+      "max_tracking_slew_deg_s": 0.5,
+      "prediction_horizon_seconds": 0.05,
+      "proportional_lead": 0.4,
+      "sample_only": true,
+      "secondary_axis_scale": 0.0,
+      "travel_envelope_degrees": 5.0,
+      "travel_envelope_enabled": false,
+      "vibration_filter_enabled": true,
+      "vibration_threshold_px": 3.0
+    }
+  },
+  "version": 1
+}
