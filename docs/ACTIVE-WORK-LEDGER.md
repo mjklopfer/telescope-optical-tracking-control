@@ -6,7 +6,9 @@
   connector on supported cameras such as applicable ZWO models. This is a
   correction-only transport, not a replacement for Celestron AUX/Wi-Fi motor
   control. The option must be capability-gated and remains electrically and
-  mechanically unverified on this Alt-Az telescope.
+  mechanically unverified on this Alt-Az telescope. In this mode Celestron
+  firmware must own tracking and anti-backlash; the dashboard emits bounded
+  correction pulses only and disables application backlash compensation.
 
 Updated: 2026-11-30
 
@@ -28,9 +30,10 @@ explicitly says so.
 | Retain calibration history for ten days | Implemented | Timestamped calibration snapshots are retained and exposed to the UI; expiry/history behavior remains covered by tests. |
 | Clarify Celestron slew levels 1–9 | Implemented | General Celestron scale; displayed degrees/second are labeled approximate implementation references that vary by mount and load. |
 | Separate motor-link status from optical correction authorization | Implemented and deployed | Tracking state now requires a current credible visible lock; the motor/encoder link remains independently supervised. |
-| Dynamic near-center response control | Implemented; physical tuning pending | Finite-target taper, ramps, PD/deadband, vibration and backlash-phase status are deployed. Native rate-band hybrid remains TODO. |
-| Save/load complete Dynamic Tracking parameter profiles | Implemented; physical comparison pending | Named JSON profiles round-trip controller, prediction, dominant-axis priority, vibration, lost-lock, rate-limit and travel-bound settings. Loading an enabled bound rebases from fresh encoders. |
+| Dynamic near-center response control | Implemented containment; physical acceptance pending | Finite-target taper, ramps, PD/deadband, vibration and backlash-phase status are deployed. A correction accumulates until fresh encoder motion, then rebases from feedback. A 20/30-pixel-equivalent capture/release brake now suppresses the observed extra final AZ/EL step. Native rate-band hybrid and coherent moving-target baseline remain TODO. |
+| Save/load complete Dynamic Tracking parameter profiles | Implemented; restart proof passed | Named JSON profiles round-trip controller, prediction, dominant-axis priority, vibration, lost-lock, rate-limit and travel-bound settings. The active name and exact Candidate B values restore after PositionController startup; loading an enabled bound rebases from fresh encoders. |
 | Start independent-axis acquisition on the larger calibrated error | Implemented and deployed; physical A/B pending | Candidate B compares mount-space AZ/EL error, uses 1.15 switch hysteresis and initially suppresses the secondary axis. Current priority is exposed in telemetry. It is not coordinated-vector motion. |
+| Retain/re-establish backlash position | Partial; release-quality behavior pending | Direction and fractional slack persist during the live process; each new correction requires fresh encoder movement before rebasing, so stale engagement cannot suppress take-up. Continuous post-Stop coast observation and Establish Backlash Position remain TODO; restart/power loss/unobserved manual movement must invalidate phase. |
 | Keep image and jog orientation semantics separate | Implemented | Image orientation changes preview/click/tracking coordinates and invalidates the current lock; jog-button reversal changes only operator controls. |
 | Make encoder-marker zero unambiguous | Implemented | The action is visual/session-relative only; it sends no motion and performs no telescope alignment. |
 | Verify feature reaches frame edge | Release blocker | Deployed 10-pixel outward feature-ROI Stop guard. Full virtual fixed-box/centroid behavior and four-edge physical acceptance remain open. |

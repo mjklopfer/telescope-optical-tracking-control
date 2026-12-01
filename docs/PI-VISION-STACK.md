@@ -645,6 +645,14 @@ position trajectory. A future coordinated native-rate mode must preserve the
 vector ratio, ramp both axes together and layer optical residual correction over
 the selected celestial baseline rate.
 
+Finite-target accumulation is feedback-driven per axis. A prior engaged-face
+flag is not enough to rebase a new correction because a target of roughly one
+4-Hz step can fall inside the low-level confirmation tolerance without moving.
+The optical layer therefore accumulates bounded targets until the current axis
+shows at least 0.002 degrees of fresh encoder motion, then rebases immediately
+from that encoder value. This allows backlash/minimum-motion take-up while
+preventing the old command target from winding up after real motion begins.
+
 Two baseline-vector sources are planned. **Observed moving-object vector**
 robustly measures recent image direction and speed, converts them
 through the 2x2 map, and uses that history as a bounded constant-velocity

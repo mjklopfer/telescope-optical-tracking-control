@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Telescope Visual Tracking Dashboard</title>
+  <title>Celestron Telescope Optical Tracking Control</title>
   <style>
     :root { color-scheme: dark; --panel:#18212b; --line:#334454; --text:#eaf2f8;
       --muted:#9db0c0; --green:#4ee38a; --amber:#ffc857; --red:#ff5d73; --cyan:#4cc9f0; }
@@ -11,7 +11,9 @@
     body { margin:0; font:14px system-ui, sans-serif; background:#0e141b; color:var(--text); }
     header { padding:14px 18px; border-bottom:1px solid var(--line); display:flex;
       gap:14px; align-items:center; flex-wrap:wrap; }
-    h1 { font-size:19px; margin:0 auto 0 0; }
+    .app-title { margin:0 auto 0 0; min-width:250px; }
+    h1 { font-size:19px; margin:0; }
+    .app-subtitle { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
     .badge { padding:5px 9px; border-radius:5px; font-weight:700; background:#394755; }
     .locked { background:#17653a; } .lost,.error { background:#7c2633; }
     .searching,.coasting { background:#755617; }
@@ -160,7 +162,7 @@
 </head>
 <body>
   <header>
-    <h1>Telescope Visual Tracking Dashboard</h1>
+    <div class="app-title"><h1>Celestron Telescope Optical Tracking Control</h1><span class="app-subtitle">Wi-Fi GoTo mount optical tracking via Raspberry Pi</span></div>
     <div class="mode-selectors">
       <div class="mode-rocker"><button id="liveMode">LIVE MODE</button><button id="testMode">TEST MODE</button></div>
       <div id="testModeTabs" class="test-mode-tabs"><button id="demoMode">Synthetic Demo</button><button id="hybridMode">Hybrid Camera</button><button id="transferMode">Transfer Function</button></div>

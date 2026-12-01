@@ -37,8 +37,9 @@ The browser dashboard, camera abstraction, synthetic tracking modes, Celestron
 motion client, mapping learner, camera controls, recovery UI, and service files
 are implemented. The direct ZWO video path and all four bounded manual motor
 directions have worked together on the legacy Pi 3B+ deployment. The software
-test suite has passed locally: 178 discovered tests, 176 passed and 2 expected
-optional OpenCV-contrib tracker cases skipped on November 30.
+test suite has passed locally: 184 discovered tests, 182 passed and 2 expected
+optional OpenCV-contrib tracker cases skipped on November 30. The focused
+dashboard module discovered 133 tests: 131 passed with the same 2 skips.
 
 The November 30 live **Encoder following error** graph independently confirms
 that target-acquisition direction is now correct but response tuning is not
@@ -49,7 +50,8 @@ behavior but have not been physically tuned to an accepted response. See the
 explicit live-centering controller item in `TODO.md`; do not describe the
 overshoot/settling issue as resolved.
 
-This is **not yet a released unattended optical tracker**. A real optical target
+This is a **functioning, demonstrated end-to-end optical tracking system**. It
+is not yet released for unattended operation. A real optical target
 has not completed a sustained, non-zenith, two-axis closed-loop acceptance run.
 Earlier physical mapping retained useful azimuth information, but later learner
 revisions rejected otherwise visible azimuth motion or stopped on stale encoder
@@ -65,14 +67,21 @@ The dashboard still owns a separate client connection to the Bridge data port;
 the planned single-owner Bridge management/control API is not complete.
 
 The corrected measured 2x2 mapping has since moved a selected real feature in
-the correct direction and converged toward center. It overshoots and reverses
-near intercept, so the new Dynamic Tracking Parameters controller adds finite
+the correct direction, but recent intercepts have not achieved accepted
+convergence. They overshoot, reverse near intercept and retain nonzero residual
+error, so the Dynamic Tracking Parameters controller adds finite
 target-step taper, acceleration/deceleration ramps, derivative braking,
 deadband, vibration filtering and backlash-phase telemetry. Software and Pi
 tests pass; physical tuning/acceptance remains pending. The controls are now a
 collapsed, full-width menu. Named profiles persist the full dynamic-control
 set, including rate limit, prediction, vibration, lost-lock and optional travel
 boundary; loading a boundary intentionally rebases it from fresh encoders.
+The active profile name and its complete values now restore after the
+PositionController is created. The Pi restart proof verified Candidate B at
+gain 0.40, derivative braking 0.20 s, 0.01-degree deadband, 180-pixel approach
+zone, 8% minimum step, exponent 2.0, 0.75-second ramps and dominant-axis-first
+enabled. Backlash faces correctly restart unknown rather than claiming stale
+mechanical phase.
 
 The first instrumented diagonal intercept and its follow-up are retained under
 `artifacts/tracking-tuning/`. Candidate A reduced correction gain and began
@@ -128,14 +137,46 @@ configuration. Restart validation must compare the
 active name and every control term, not merely confirm that the profile appears
 in the dropdown.
 
-Live convergence then exposed command wind-up coupled to backlash state. The
-finite target previously accumulated from its prior commanded position on every
-frame, even after encoder onset proved the gear face was engaged. This could
-leave the target materially ahead of the encoder and drive through the optical
-aim point. The target now accumulates per axis only while that axis has an
-unconfirmed backlash face. Once engaged, that axis rebases each finite
-correction from the current encoder; a reversal returns it to cumulative
-take-up only until the new face is confirmed.
+Live convergence exposed both command wind-up and the opposite failure: a small
+rate-capped target could sit inside the low-level confirmation tolerance without
+moving, while an old `engaged` flag prevented further accumulation. The current
+rule is based on fresh evidence from each correction, not historical face state.
+Each axis accumulates bounded target steps until its encoder moves measurably,
+then immediately rebases from that feedback. This escapes sub-threshold stalls
+without retaining a target materially ahead of real mount motion.
+
+This stall/wind-up correction is software-tested and deployed, not yet physically
+accepted. The app still needs a continuous observer for encoder coast while no
+new optical correction is commanded, plus the bounded **Establish Backlash
+Position** operation after restart, power cycle, encoder outage or unobserved
+hand-controller movement. Do not persist a session gear face across those
+events. The planned ST-4 output is a separate firmware-managed correction mode:
+Celestron firmware owns motion and anti-backlash, while this app supplies only
+bounded guide pulses and disables application compensation.
+
+The immediate physical repeat further isolated the closeout limit. Candidate B
+at gain 0.40 stopped improving near a 38-pixel error with a complete mapped
+azimuth destination only about 0.034 degrees ahead of the encoder. Candidate C
+at gain 0.50 moved through the mount's observed onset but crossed the aim point
+and returned to a similar residual. Candidate C is retained as experimental
+evidence; tracking was stopped and Candidate B restored. This is positive
+system-identification evidence for the hybrid low-native-rate closeout already
+specified in `TODO.md`, not a reason to keep increasing position gain.
+
+A later supervised intercept confirmed the final-step failure independently on
+azimuth and elevation: each axis became acceptably close and then overshot on
+one more finite target. The deployed capture brake now holds an axis inside a
+20-pixel-equivalent inner radius and releases only beyond 30 pixels. Unit tests
+pass; physical acceptance is pending. During deployment, the Pi dashboard and
+camera restarted normally, but the telescope accepted TCP without returning AUX
+motor replies even after a clean 25-second client/Bridge shutdown. Treat that
+as an upstream telescope/AUX recovery condition, not a dashboard-camera failure.
+
+The brake is for static closeout. Smooth Moon/star/planet or other coherent
+moving-target following still requires automatic observed-vector/feed-forward
+motion and the planned low-native-rate hybrid controller. Until then, a slow
+target can traverse the capture/release hysteresis and receive discrete
+corrections rather than a continuous baseline rate.
 
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed

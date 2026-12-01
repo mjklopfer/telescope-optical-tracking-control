@@ -12,12 +12,13 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
-- Latest deployed checkpoint: all 127 focused dashboard tests passed locally;
+- Latest deployed checkpoint: 133 focused dashboard tests were discovered;
+  131 passed and 2 optional OpenCV-contrib cases skipped;
   embedded JavaScript parsed cleanly; the Pi file checksum matched the local
   controller; ZWO frames, Bridge identity, telescope upstream and both encoders
   were live after restart. The HTML is served `no-store` so a browser refresh
   cannot retain an obsolete control script after deployment.
-- Full local discovery then ran 178 tests in 87.531 seconds: 176 passed and the
+- Full local discovery then ran 184 tests: 182 passed and the
   2 expected optional OpenCV-contrib tracker cases skipped.
 - Added a collapsible, full-width Dynamic Tracking Parameters menu and the first
   response-taper controller.
@@ -28,6 +29,27 @@ the current handoff.
   `dynamic-tracking-profiles.json`; loading a profile rebases any enabled travel
   boundary from fresh encoders. It presently scales finite encoder targets and
   Stops in the deadband; native continuous rate-band taper remains future work.
+- The active Dynamic Tracking profile name now persists and is applied only
+  after startup creates the PositionController. A two-restart Pi proof verified
+  Candidate B's exact controller values rather than only its dropdown name.
+- Correctly directed center crossings are classified as overshoot rather than
+  divergence. Sustained growth without intervening approach still latches Stop;
+  neither path rewrites matrix signs.
+- Per-axis finite targets now accumulate until the current correction produces
+  fresh measurable encoder motion, then rebase from that feedback. This replaces
+  the stale-engaged-flag rule that could repeat a tolerated 0.0188-degree target
+  without moving. Physical retest remains open, as do continuous coast-phase
+  observation and Establish Backlash Position.
+- A November 30 supervised run then isolated an additional final-step failure:
+  both AZ and EL approached center and overshot on one more finite target. The
+  deployed capture brake holds an axis inside 20 pixel-equivalent units and
+  releases beyond 30; focused tests cover isolation and hysteresis. Physical
+  acceptance is pending because the telescope stopped returning AUX replies
+  after deployment even though its TCP endpoint remained reachable.
+- Do not mistake that static capture brake for moving-target tracking. Coherent
+  drift still needs an automatic observed-vector/feed-forward baseline and the
+  planned low-native-rate hybrid output; otherwise slow motion produces a
+  capture/release sawtooth.
 - Added experimental `Independent Axis Candidate B - Dominant First`. It
   compares calibrated AZ/EL errors in mount degrees, begins with the larger
   error, uses 1.15 switch hysteresis, and initially scales the smaller axis to
@@ -471,16 +493,18 @@ presets remain available for later controlled evaluation.
   hypothesis. The next test must log the feature bounding box, frame-edge state,
   azimuth command, encoder response and optical displacement together so a
   frame-exit loss is not mistaken for a failed azimuth motor command.
-- Automatic direction reversal changed the saved mapping after error increased.
-  Do not assume that near-zenith auto-corrected mapping is valid at lower
-  elevation.
+- Historical warning: automatic direction reversal once changed the saved
+  mapping after error increased. That behavior has been removed. The current
+  monitor preserves all matrix signs and latches Stop on sustained divergence;
+  do not reuse any older near-zenith auto-corrected profile as evidence.
 - Actual frame processing with KCF was roughly 135 ms per frame (about 7 FPS in
   the heavier live state), despite the camera itself being capable of a higher
   capture rate. Decouple capture/display from tracking computation before
   expecting consistently smooth video.
-- Minimum effective slew-rate and backlash characterization were discussed but
-  are not implemented. They should recommend measured values before any
-  telescope backlash write.
+- Directional backlash priors and live face/phase telemetry are implemented,
+  but Establish Backlash Position, continuous phase observation through all
+  uncommanded coast, and validated native Celestron 0-99 read/write ownership
+  are not. No telescope backlash write is currently authorized by this app.
 - The complete suites must pass in the closeout commit; any failing test is a
   release blocker rather than an accepted known failure.
 

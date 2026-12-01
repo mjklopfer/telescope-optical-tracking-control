@@ -350,7 +350,7 @@ KStars exposures and Allsky recovery remain historical diagnostics.
 
 ## End state after the November 29 integration
 
-- The full Telescope Visual Tracking Dashboard is running on Configuration B at
+- The full Celestron Telescope Optical Tracking Control dashboard is running on Configuration B at
   port 8000 with the ASI120MM Mini as `zwoasi:0`.
 - A five-second verification interval advanced 134 processed frames; the
   dashboard reported about 24-25 FPS at 640x480 with a 30 FPS requested cap.

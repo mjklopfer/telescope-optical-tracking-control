@@ -290,3 +290,60 @@ it can create a staircase path and is not coordinated vector motion. Telemetry
 reports the current priority axis and both pre/post-priority corrections. A
 bounded A/B intercept must compare acquisition time, switch count, target loss,
 overshoot and settled residual before the mode is accepted.
+
+### November 30 finite-target follow-up
+
+Two physical intercept graphs confirmed correct mapping direction but retained
+opposite-side overshoot, staircase handoff and nonzero residual error. Live API
+inspection then isolated a separate no-motion case: elevation remained roughly
+257 pixels from center while the controller repeated the same approximately
+0.0188-degree target. The Bridge and both encoders were fresh, but an old
+engaged-face flag caused every cycle to rebase before the current correction had
+produced encoder movement; the low-level target tolerance still labeled the
+request confirmed.
+
+The deployed rule now accumulates a finite target on each axis until that axis
+produces at least 0.002 degrees of fresh encoder movement, then rebases from the
+new encoder position. Automated coverage proves both halves: stale engagement
+cannot suppress accumulation, and real encoder motion immediately prevents
+target wind-up. A supervised physical repeat is still required before treating
+the convergence response as accepted.
+
+That physical repeat was completed immediately afterward. Candidate B at gain
+`0.40` reduced the optical error but plateaued near 38 pixels: its full azimuth
+destination remained about `0.034°` ahead of the encoder, below the roughly
+`0.042°` onset observed in the live backlash state. Candidate C changed only
+the position gain to `0.50`. It escaped the plateau, crossed the aim point and
+then returned to approximately the same residual on the opposite side. The two
+traces therefore bracket the native `MC_GOTO_FAST` limitation: one destination
+is too small to move reliably; the next useful destination overshoots.
+
+![Candidate C slow staircase before the larger correction](images/candidate-c-slow-staircase-20261130.png)
+
+![Candidate C overshoot and return across the aim point](images/candidate-c-overshoot-return-20261130.png)
+
+Candidate C remains saved as experimental evidence, but Candidate B was restored
+as the default after the trial and tracking was stopped. The next controller
+step is the already planned hybrid: use finite position targets for coarse
+acquisition, then switch to bounded low native-rate pulses inside the approach
+zone, with asynchronous encoder/optical feedback, braking hysteresis and the
+same immediate Stop authority. More proportional-gain trials alone are not an
+adequate closeout strategy.
+
+The next supervised run showed the same practical failure on both axes: the
+feature approached the aim point, then one additional finite position command
+carried it past the better position. A capture-brake containment was therefore
+added on November 30. It allocates image error across the calibrated mount axes,
+holds an axis inside a 20-pixel-equivalent capture radius, and releases it only
+outside a 30-pixel radius. Focused synthetic tests cover axis isolation and
+release hysteresis. The code is deployed to the Pi, but physical acceptance is
+pending because the telescope subsequently accepted TCP while returning no AUX
+firmware or encoder replies.
+
+This hold is appropriate for a static target but intentionally creates a small
+dead zone for a slowly moving target. The final design must distinguish random
+static jitter from coherent drift. Coherent multi-frame motion should feed an
+observed mount-space velocity/vector baseline, preferably through low native
+rate commands, while image error supplies bounded trim. Without that layer a
+slow target will drift to the release radius and receive a discrete correction;
+that behavior is not considered finished celestial or moving-object tracking.

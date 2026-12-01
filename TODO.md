@@ -88,6 +88,21 @@ experiments remain in the investigation log, not in this queue.
   and application-managed backlash take-up. Record settling time, peak
   overshoot, reversal count and steady-state pixel error; retain the current
   values automatically when a candidate does not improve the closeout score.
+  A November 30 follow-up also exposed a sub-threshold finite-target stall:
+  an old engaged-face flag let the low-level tolerance call an approximately
+  `0.0188°` target confirmed even though the encoder did not move. The deployed
+  fix accumulates targets until the current correction produces fresh encoder
+  motion, then rebases from feedback. The follow-up showed Candidate B can still
+  plateau when its *complete proportional destination* is only about `0.034°`,
+  while Candidate C at gain `0.50` moves through that threshold but overshoots
+  and returns across the aim point. Preserve both traces as system-identification
+  evidence. Implement the hybrid low-native-rate closeout rather than continuing
+  to trade a stuck GOTO target against an overshooting one.
+  A first capture-brake containment is now unit-tested and deployed: each
+  calibrated axis holds inside a 20-pixel-equivalent radius and resumes only
+  beyond 30 pixels. This directly targets the observed extra final AZ/EL step,
+  but still needs physical acceptance after the telescope resumes AUX replies.
+  It is containment, not the completed hybrid controller.
   Reproduced again in the November 30 **Encoder following error** plot: one
   axis accumulated a smooth ramp, crossed the requested point with a sharp
   braking reversal, overshot in the opposite direction, and then stopped with
@@ -117,7 +132,8 @@ experiments remain in the investigation log, not in this queue.
      levels as pixel/encoder error falls. Stop and reevaluate each axis at the
      normal asynchronous control cadence; never wait synchronously for an
      encoder reply before dispatching the other axis. Add hysteresis between
-     rate bands so jitter cannot chatter between adjacent rates.
+     rate bands so jitter cannot chatter between adjacent rates; retain the
+     capture brake as a final Stop/settle guard.
   5. Adjust derivative braking/damping to step down or Stop the native rate
      before crossing the aim point. Then tune the deadband just above observed
      stationary centroid jitter so vibration does not cause repeated
@@ -144,6 +160,14 @@ experiments remain in the investigation log, not in this queue.
      without a matrix-sign change and improves or matches the baseline across
      all valid directions. Keep automatic tuning experimental until physically
      validated on both slow terrestrial and moving astronomical targets.
+  10. Distinguish static jitter from coherent target drift automatically.
+      Static residuals should remain held inside the capture radius. Consistent
+      multi-frame motion should establish an observed mount-space velocity
+      vector and keep a low baseline rate active, with optical error trimming
+      that rate. Do not wait for a slowly moving Moon/star/planet/aircraft to
+      leave the release radius and then jump toward it. Fuse short vectors into
+      a smoothed arc only after direction/rate consistency passes an outlier and
+      lock-quality gate; fall back to optical acquisition when it does not.
 - [ ] Physically validate **Independent Axis Candidate B - Dominant First**.
   The implementation is complete and deployed: it compares calibrated
   azimuth/elevation error in mount degrees, begins with the larger-error axis,
@@ -655,12 +679,12 @@ experiments remain in the investigation log, not in this queue.
   at dashboard startup. This closes the November 30 failure where a service
   restart retained the saved Candidate profiles but silently ran the aggressive
   default response until the operator manually loaded Candidate B again.
-- [x] Use live backlash engagement state to prevent finite-target wind-up.
-  Unconfirmed axes retain cumulative target advance so a bounded correction can
-  traverse mechanical slack. As soon as encoder motion confirms an engaged gear
-  face, subsequent finite corrections rebase from the current encoder position
-  rather than an old commanded target. A true reversal returns only that axis
-  to cumulative take-up until its new face is confirmed.
+- [x] Use fresh per-correction encoder motion to prevent both finite-target
+  stall and wind-up. An old `engaged` flag is not enough: the native controller
+  can accept a sub-threshold target without moving. Each axis now accumulates
+  bounded target advance until its encoder changes measurably, then rebases from
+  that feedback. A reversal again accumulates only until the new face moves.
+  Physical convergence acceptance remains in the open controller-tuning gate.
 
 - [x] Added an authoritative AI handoff and reusable test/tool catalog. They
   separate current facts, historical evidence, assumptions and release gates.

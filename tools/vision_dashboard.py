@@ -706,7 +706,6 @@ class VisionDashboardEngine:
         # tracking OFF, corrects/reloads the mapping or target, and starts it.
         self.orientation_divergence_latched = False
         self.orientation_overshoot_grace_until = 0.0
-        self.orientation_auto_reversed = False
         self.orientation_calibration = {
             'status': 'not learned', 'valid': False,
             'message': 'Lock a stable feature, then turn tracking ON to run soft start.',
@@ -939,6 +938,21 @@ class VisionDashboardEngine:
             'exponent': self.hil_approach_exponent,
             'ramp_up_seconds': self.hil_approach_ramp_up_seconds,
             'ramp_down_seconds': self.hil_approach_ramp_down_seconds}
+        # A finite MC_GOTO_FAST correction can be smaller than the mount's
+        # useful motion onset, accumulate, and then release as one last coarse
+        # step after the image is already acceptably close. Capture braking
+        # holds each calibrated mount axis once its pixel-equivalent residual
+        # enters the inner radius. Hysteresis prevents immediate correction in
+        # the opposite direction while the tripod/mount settles.
+        self.hil_closeout_capture_px = 20.0
+        self.hil_closeout_release_px = 30.0
+        self.hil_closeout_axis_latched = [False, False]
+        self.hil_closeout_state = {
+            'capture_radius_px': self.hil_closeout_capture_px,
+            'release_radius_px': self.hil_closeout_release_px,
+            'axis_error_px': [None, None],
+            'latched_axes': [False, False],
+            'braking': False}
         # Optional independent-axis acquisition policy. It compares the two
         # calibrated mount-space errors, starts with the larger error, and
         # retains that axis until the other is larger by the hysteresis ratio.
@@ -2436,8 +2450,9 @@ class VisionDashboardEngine:
             if self.ui_mode in ('live', 'transfer') and not existing_mapping.get('valid'):
                 # Learning improves the camera/mount transform, but it must not
                 # gate basic tracking.  Start with the display-span scale and
-                # conventional camera axes; the live sanity monitor reverses
-                # the correction if observed error grows after mount motion.
+                # conventional camera axes. The live sanity monitor never
+                # changes matrix signs: sustained wrong-way growth latches a
+                # Stop, while a center crossing is classified as overshoot.
                 # This provisional transform is deliberately not persisted.
                 self.orientation_calibration = {
                     'status': 'provisional',
@@ -2455,6 +2470,7 @@ class VisionDashboardEngine:
             self.hil_controller.arm()
             self.hil_enabled = True
             self.hil_dominant_axis = None
+            self.hil_closeout_axis_latched = [False, False]
             self.hil_error = (
                 'PROVISIONAL CENTER MAPPING — Center tracking is available, but '
                 'camera rotation/cross-axis coupling has not been measured. Run '
@@ -2473,6 +2489,7 @@ class VisionDashboardEngine:
             self.hil_controller.pause()
             self.hil_dominant_axis = None
             self.hil_axis_priority_state['active_axis'] = None
+            self.hil_closeout_axis_latched = [False, False]
             self.soft_start_ramp_started = None
             self.orientation_history.clear()
             self.orientation_divergence_latched = False
@@ -5794,6 +5811,46 @@ class VisionDashboardEngine:
             'output_correction_degrees': list(corrections)}
         return tuple(corrections)
 
+    def _apply_closeout_capture_brake(self, center_error_px,
+                                      azimuth_error, elevation_error,
+                                      azimuth_correction,
+                                      elevation_correction):
+        """Suppress the last coarse step once an axis is acceptably close.
+
+        The measured 2x2 mapping may rotate image X/Y relative to the mount, so
+        allocate the total pixel error between mount axes in proportion to the
+        calibrated mount-space error vector. An axis enters capture inside the
+        inner radius and does not resume until it exceeds the larger release
+        radius. This is deliberately a hold, not a fake claim of zero error.
+        """
+        errors = [float(azimuth_error), float(elevation_error)]
+        corrections = [float(azimuth_correction), float(elevation_correction)]
+        norm = math.hypot(*errors)
+        if norm <= 1e-12:
+            axis_error_px = [0.0, 0.0]
+        else:
+            axis_error_px = [
+                abs(error) / norm * max(0.0, float(center_error_px))
+                for error in errors]
+        for axis in (0, 1):
+            if self.hil_closeout_axis_latched[axis]:
+                if axis_error_px[axis] >= self.hil_closeout_release_px:
+                    self.hil_closeout_axis_latched[axis] = False
+            elif axis_error_px[axis] <= self.hil_closeout_capture_px:
+                self.hil_closeout_axis_latched[axis] = True
+            if self.hil_closeout_axis_latched[axis]:
+                corrections[axis] = 0.0
+        self.hil_closeout_state = {
+            'capture_radius_px': self.hil_closeout_capture_px,
+            'release_radius_px': self.hil_closeout_release_px,
+            'axis_error_px': axis_error_px,
+            'latched_axes': list(self.hil_closeout_axis_latched),
+            'braking': any(self.hil_closeout_axis_latched)}
+        priority_errors = tuple(
+            0.0 if latched else error
+            for error, latched in zip(errors, self.hil_closeout_axis_latched))
+        return tuple(corrections), priority_errors
+
     def set_hil_max_tracking_slew(self, degrees_per_second):
         degrees_per_second = float(degrees_per_second)
         if (not math.isfinite(degrees_per_second)
@@ -6002,24 +6059,37 @@ class VisionDashboardEngine:
         """
         desired_azimuth = (marker['azimuth_degrees'] + delta_azimuth) % 360
         desired_elevation = marker['elevation_degrees'] + delta_elevation
-        # Accumulate only while an axis is traversing an unconfirmed backlash
-        # band. Once encoder motion proves that gear face is engaged, rebase
-        # every correction from the current encoder marker. Continuing to
-        # accumulate from the old target after engagement creates command
-        # wind-up and carries the mount through the optical aim point.
+        # Accumulate until this correction produces fresh encoder motion on
+        # each axis.  A historical ``engaged`` flag is not sufficient: the
+        # native controller can accept a small target inside its confirmation
+        # tolerance without moving, leaving the optical loop stuck forever on
+        # the same sub-threshold request.  As soon as the encoder advances by
+        # a measurable amount, rebase from that new marker so command targets
+        # cannot wind up beyond real mount motion.
         current = self.hil_current_target or {}
-        azimuth_engaged = bool(
-            self.hil_backlash_state['azimuth'].get('engaged'))
-        elevation_engaged = bool(
-            self.hil_backlash_state['elevation'].get('engaged'))
-        base_azimuth = (
-            marker['azimuth_degrees'] % 360
-            if azimuth_engaged or 'azimuth_degrees' not in current else
-            float(current['azimuth_degrees']) % 360)
-        base_elevation = (
-            marker['elevation_degrees']
-            if elevation_engaged or 'elevation_degrees' not in current else
-            float(current['elevation_degrees']))
+        axis_specs = (
+            ('azimuth', 'azimuth_degrees', True),
+            ('elevation', 'elevation_degrees', False))
+        bases = []
+        for state_name, value_name, wraps in axis_specs:
+            state = self.hil_backlash_state[state_name]
+            marker_value = float(marker[value_name])
+            observed_base = state.get('finite_target_marker_degrees')
+            if observed_base is None:
+                marker_advanced = False
+                state['finite_target_marker_degrees'] = marker_value
+            else:
+                marker_delta = (marker_value - float(observed_base))
+                if wraps:
+                    marker_delta = (marker_delta + 180) % 360 - 180
+                marker_advanced = abs(marker_delta) >= .002
+                if marker_advanced:
+                    state['finite_target_marker_degrees'] = marker_value
+            if value_name not in current or marker_advanced:
+                bases.append(marker_value)
+            else:
+                bases.append(float(current[value_name]))
+        base_azimuth, base_elevation = bases
         remaining_azimuth = (
             desired_azimuth - base_azimuth + 180) % 360 - 180
         remaining_elevation = desired_elevation - base_elevation
@@ -6531,11 +6601,20 @@ class VisionDashboardEngine:
                                     self._damped_mount_correction(
                                         delta_azimuth, delta_elevation,
                                         target_now))
+                                ((delta_azimuth, delta_elevation),
+                                 (priority_azimuth_error,
+                                  priority_elevation_error)) = (
+                                    self._apply_closeout_capture_brake(
+                                        center_error,
+                                        raw_azimuth_error,
+                                        raw_elevation_error,
+                                        delta_azimuth,
+                                        delta_elevation))
                                 delta_azimuth, delta_elevation = (
                                     self._prioritize_independent_axis(
                                         delta_azimuth, delta_elevation,
-                                        raw_azimuth_error,
-                                        raw_elevation_error))
+                                        priority_azimuth_error,
+                                        priority_elevation_error))
                                 initial = self.hil_initial_trajectory
                                 if (self.hil_initial_trajectory_enabled and
                                         initial.get('valid')):
@@ -6699,6 +6778,7 @@ class VisionDashboardEngine:
                 'correction_deadband_degrees': self.hil_correction_deadband,
                 'control_terms': self.hil_control_terms,
                 'approach_taper': dict(self.hil_approach_taper_state),
+                'closeout_capture': dict(self.hil_closeout_state),
                 'axis_priority': dict(self.hil_axis_priority_state),
                 'initial_trajectory': dict(self.hil_initial_trajectory,
                     enabled=self.hil_initial_trajectory_enabled,
@@ -7697,7 +7777,8 @@ def create_app(engine, static_directory=None):
         yield
         engine.stop()
 
-    app = FastAPI(title='Telescope Visual Tracking Dashboard', lifespan=lifespan)
+    app = FastAPI(title='Celestron Telescope Optical Tracking Control',
+                  lifespan=lifespan)
 
     @app.get('/')
     async def index():

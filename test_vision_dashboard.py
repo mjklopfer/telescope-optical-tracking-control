@@ -185,7 +185,6 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertTrue(engine.orientation_divergence_latched)
         engine.hil_controller.freeze.assert_called_once_with()
         self.assertIn('DIVERGENCE STOP', engine.hil_error)
-        self.assertFalse(engine.orientation_auto_reversed)
 
     def test_divergence_stop_blocks_future_optical_targets_until_off(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
@@ -1907,7 +1906,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(first[1], 0.0, places=6)
         self.assertAlmostEqual(second[1], 0.0, places=6)
 
-    def test_rate_limited_target_rebases_from_encoder_after_face_engages(self):
+    def test_rate_limited_target_accumulates_despite_stale_engaged_flag(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_max_tracking_slew_deg_s = .08
         engine.hil_dispatch_rate_hz = 4
@@ -1919,11 +1918,30 @@ class VisionDashboardTests(unittest.TestCase):
 
         target = engine._rate_limited_optical_target(marker, .5, .5)
 
-        # Vector cap is 0.02 degrees total, based on the current encoder—not
-        # the stale target already 0.10 degrees ahead on both axes.
+        # An old engaged flag cannot suppress accumulation when the current
+        # correction has not produced fresh encoder movement.
         component = .02 / math.sqrt(2)
-        self.assertAlmostEqual(target[0], 180.0 + component, places=6)
-        self.assertAlmostEqual(target[1], component, places=6)
+        self.assertAlmostEqual(target[0], 180.10 + component, places=6)
+        self.assertAlmostEqual(target[1], .10 + component, places=6)
+
+    def test_rate_limited_target_rebases_after_fresh_encoder_motion(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_max_tracking_slew_deg_s = .08
+        engine.hil_dispatch_rate_hz = 4
+        first_marker = {'azimuth_degrees': 180.0, 'elevation_degrees': 0.0}
+        engine.hil_current_target = {
+            'azimuth_degrees': 180.10, 'elevation_degrees': 0.10}
+        engine._rate_limited_optical_target(first_marker, .5, .5)
+        moved_marker = {'azimuth_degrees': 180.01,
+                        'elevation_degrees': -0.01}
+
+        target = engine._rate_limited_optical_target(moved_marker, .5, .5)
+
+        # Measurable motion on each encoder proves the current request is
+        # moving hardware, so both targets immediately rebase from feedback.
+        component = .02 / math.sqrt(2)
+        self.assertAlmostEqual(target[0], 180.01 + component, places=6)
+        self.assertAlmostEqual(target[1], -0.01 + component, places=6)
         self.assertLess(target[0], 180.10)
         self.assertLess(target[1], .10)
 
@@ -1960,6 +1978,31 @@ class VisionDashboardTests(unittest.TestCase):
         engine.hil_enabled = False
         with self.assertRaises(ValueError):
             engine.set_hil_approach_taper(True, 5, .1, 1.5)
+
+    def test_closeout_capture_brake_suppresses_only_close_axis(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+
+        corrections, priority_errors = engine._apply_closeout_capture_brake(
+            100, .08, .01, .04, .005)
+
+        self.assertAlmostEqual(corrections[0], .04)
+        self.assertEqual(corrections[1], 0.0)
+        self.assertAlmostEqual(priority_errors[0], .08)
+        self.assertEqual(priority_errors[1], 0.0)
+        self.assertEqual(engine.hil_closeout_axis_latched, [False, True])
+
+    def test_closeout_capture_brake_uses_release_hysteresis(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine._apply_closeout_capture_brake(15, .08, 0.0, .04, 0.0)
+
+        held, _errors = engine._apply_closeout_capture_brake(
+            25, .08, 0.0, .04, 0.0)
+        released, _errors = engine._apply_closeout_capture_brake(
+            35, .08, 0.0, .04, 0.0)
+
+        self.assertEqual(held[0], 0.0)
+        self.assertAlmostEqual(released[0], .04)
+        self.assertFalse(engine.hil_closeout_axis_latched[0])
 
     def test_dynamic_tracking_profile_round_trip_persists_complete_menu(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(

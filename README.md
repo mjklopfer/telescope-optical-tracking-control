@@ -1,15 +1,20 @@
-# Telescope Optical Tracking Control
+# Celestron Telescope Optical Tracking Control
 
-Raspberry Pi visual tracking, camera control, target reacquisition and bounded
-Celestron AUX motor output for telescope-mounted cameras.
+Use of a Wi-Fi-enabled GoTo mount for telescope optical tracking via a
+Raspberry Pi. The system combines live camera control, target reacquisition and
+bounded Celestron AUX motor output for telescope-mounted cameras.
 
-This repository is the new development home for the **Telescope Visual Tracking
-Dashboard**. It contains the live-camera and synthetic-test modes extracted from
+This repository is the development home for the optical camera, target-selection,
+mapping and tracking layer. It **relies on the Control Bridge and Celestron
+motor-control implementation** provided by
 [`mjklopfer/celestron-telescope-network-control`](https://github.com/mjklopfer/celestron-telescope-network-control)
-at commit `54fbc7fb08b6b494a84f21ef3a0cf963797ed8c3`.
+and communicates with that project over its Bridge data and management ports.
+The initial dashboard and synthetic-test code was extracted from that repository
+at commit `54fbc7fb08b6b494a84f21ef3a0cf963797ed8c3`; this project extends the control
+stack rather than replacing it.
 
-The original repository remains the home of the Celestron Wi-Fi discovery,
-SkyQLink/WiFly provisioning and Control Bridge desktop application. Nothing was
+The original repository remains the home of Celestron Wi-Fi discovery,
+SkyQLink/WiFly provisioning and the Control Bridge application. Nothing was
 removed from it during this extraction.
 
 ## Start here
@@ -29,16 +34,24 @@ removed from it during this extraction.
   [ASI120MM investigation](docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md) —
   detailed implementation and historical evidence.
 
-Straight status as of **November 30, 2026**: the dashboard and its synthetic
-tracking/mapping tools work, ZWO video and bounded four-direction mount motion
-have worked together on the Pi, and all 127 focused dashboard tests pass
-locally. A measured two-axis profile has driven a selected real feature in the
-correct direction and converged, but overshoot/reversal tuning and a sustained
-non-zenith acceptance run remain open. Experimental Candidate B can begin with
-the larger calibrated axis error, but has not completed physical A/B acceptance.
-Verify still has an unresolved frame-boundary geometry defect; the deployed
-containment guard stops an outward feature-ROI probe before its fixed box is
-clipped.
+Straight status as of **November 30, 2026**: live ZWO video, click-to-lock,
+measured two-axis mapping, bounded four-direction mount control, Bridge recovery,
+manual jogging and the synthetic test modes all operate together on the Pi.
+This is a functioning, demonstrated end-to-end system; the remaining work is
+performance tuning, resilience and unattended-release validation.
+The focused dashboard suite contains 133 tests: 131 pass and 2 optional
+OpenCV-contrib cases skip when those tracker symbols are unavailable. Real
+feature corrections now move in the calibrated direction. Current development
+  is focused on physical acceptance of the new closeout brake, smooth observed-
+  vector tracking, backlash-state refinement and a
+sustained non-zenith acceptance run. Candidate B and the updated finite-target
+controller are deployed for that supervised validation.
+
+![Live tracking overview with measured mapping, fresh encoders and tracking active](docs/images/live-tracking-overview.png)
+
+*Demonstrated live system: ZWO camera selected, measured two-axis mapping loaded,
+fresh azimuth/elevation feedback, and tracking active with encoder motion
+confirmed.*
 
 ## Current capabilities
 
@@ -154,6 +167,12 @@ clipped.
   Celestron native slew levels, immediate jog controls and a relative encoder
   marker. Approximate angular rates shown by this deployment are measured
   implementation references, not universal Celestron specifications.
+
+![Live camera feature lock, encoder marker, manual jog and ZWO camera controls](docs/images/live-camera-encoder-controls.png)
+
+*The optical/encoder workspace combines the selected feature, encoder-reported
+marker, current motor positions, manual pointing controls and camera-specific
+ZWO exposure/gain controls.*
 - **Dynamic Tracking Parameters** is a collapsible, full-width control menu that
   exposes proportional lead, derivative braking,
   deadband, approach-zone taper, minimum target-step scale, taper exponent,
@@ -170,6 +189,15 @@ clipped.
   implementation tapers finite
   encoder targets and issues Stop in the deadband; native continuous rate-band
   control remains planned experimental work.
+- Finite optical targets use per-axis backlash state. Each current correction
+  accumulates bounded target steps until that axis produces fresh measurable
+  encoder motion; it then rebases immediately from the new encoder value. A
+  historical engaged-face flag alone is not accepted as evidence because a
+  small native target can fall inside the controller's confirmation tolerance
+  without moving the mechanism. This prevents both a permanent sub-threshold
+  stall and unbounded command wind-up. Continuous phase observation during
+  uncommanded coast and the **Establish Backlash Position** recovery operation
+  remain unfinished.
 - A live divergence monitor stops optical correction when total pixel error
   grows by at least 25% from an initial error of at least 8 px over a 1.2-second
   interval with at least 0.02 degrees of confirmed encoder motion. It sends Stop,
@@ -446,125 +474,55 @@ See [the complete Pi vision-stack engineering notes](docs/PI-VISION-STACK.md) an
 
 ## Current verification status — 2026-11-30
 
-Latest mapping/control checkpoint:
+- The full local suite contains **184 tests: 182 passed and 2 optional
+  OpenCV-contrib tracker cases skipped**. The focused dashboard suite contains
+  **133 tests: 131 passed and the same 2 optional cases skipped**.
+- The ASI120MM Mini provides live selectable video, dynamic exposure/gain
+  controls and MJPEG/raw/annotated endpoints. Raspberry Pi CSI and ordinary
+  USB/UVC backends remain separate selectable camera families.
+- The Control Bridge, both encoders, manual jogs and bounded optical targets
+  operate together on the Pi. Dashboard and Bridge services start automatically;
+  the UI separates Bridge health, dashboard-client state and upstream encoder
+  freshness and offers bounded recovery.
 
-- Test Mode now includes a deterministic textured-Moon scene. The built-in
-  template tracker followed a clicked crater-like feature at approximately
-  15 FPS on the Pi and reported its error against the scene's known point.
-- Transfer Function mode includes a simulated visual-lock learning action that
-  recovers the configured 2x2 relationship without motor movement and saves a
-  separate test-only profile.
-- Initial directional backlash priors are editable and persist by profile.
-  Azimuth +0.161/-0.197 degrees are based on direct early measurements;
-  elevation +0.200/-0.200 degrees remain provisional estimates.
-- Earlier physical learning retained a useful azimuth axis, but subsequent
-  learner revisions either stopped on stale encoder replies or traversed about
-  `0.284–0.290°` without accepting the visually apparent displacement. The
-  normal path has therefore returned to the older bounded adaptive mapping
-  probe, now seeded by separate positive/negative backlash priors. Physical
-  acceptance of that restored path remains pending.
-- The **Recover Telescope Link** operation restored fresh replies
-  from both encoders without restarting camera capture. The UI now treats a
-  live socket with stale replies as unavailable for Learn/jog and tells the
-  operator that recovery is required. Persistent staleness now starts the same
-  least-disruptive recovery automatically after another monitor pass: reconnect
-  the dashboard motor client first, then restart the Bridge only if both encoder
-  streams do not return. Selected target and ON intent are retained, but motion
-  remains stopped until the recovered link is confirmed.
-- The fast optical-onset learner and exhaustive six-trial breakpoint learner
-  remain in the source for later evaluation but are disabled in the normal UI.
-  Their observed long runtime, target-loss sensitivity and false no-motion
-  failures are not represented as solved.
-- The UI now provides explicit **Learn Azimuth**, **Learn Elevation**, and
-  **Learn Both Axes** actions. Each completed axis is saved immediately; Abort
-  stops the active axis without deleting a previously completed one, while
-  Clear saved mapping requires confirmation.
-- The four 2x2 transform coefficients are not yet editable in Live Mode. Verify
-  and Fine Tune actions exist for measured axes, but imported-profile numerical
-  tolerances and comparison remain cataloged in `TODO.md`.
-- Tracking uses distinct non-wrapping **STOP TRACKING**, **START TRACKING**,
-  **SELECT TARGET FIRST**, and **CLEAR TARGET** states on narrow/mobile layouts.
-  A synchronized copy beside the live image keeps the tracking action visible
-  while aiming; it is separate from motor-link readiness.
-- Image orientation is immediately above the preview because it transforms the
-  preview, click coordinates and tracking coordinates. Applying it clears the
-  current lock, and saved mappings remain orientation-specific. Manual jog-button
-  reversal is a separate operator convenience and never changes tracking math.
-- The relative encoder marker is explicitly visual-only. **Zero encoder marker
-  at center** moves no hardware and performs no sky alignment.
-- Mapping provenance is displayed per axis: learner method, save time,
-  prior-assisted versus measured backlash, Verify result and Fine Tune result.
-  A retained two-axis pair whose final return failed is labeled unarmed rather
-  than ambiguously called a partial mapping.
-- The full local test result for this checkpoint is recorded in the release
-  commit and [test catalog](docs/TEST-CATALOG.md); optional contrib-tracker
-  cases can skip when those OpenCV symbols are absent.
-- A November 30 interruption proved that Bridge process health, dashboard-client
-  health and telescope upstream feedback can diverge. The current UI reports all
-  three layers and can self-recover, but sustained one-hour operation plus forced
-  client, Bridge-process and telescope-network failures is still a P0 release
-  gate. The project does not claim that link instability is solved.
+  ![Verified Bridge, dashboard client and fresh telescope encoder status](docs/images/bridge-link-health.png)
 
-Configuration B full-stack run:
+  *The Bridge health panel reports each layer separately and shows both motor
+  reply streams fresh in this demonstrated run.*
+- Bounded rate-5 jogs passed in all four directions. The dashboard also retains
+  independent per-axis learning, measured 2x2 mapping, profile history, exposure
+  freeze, Abort, return-to-start handling and synthetic Moon/transfer tests.
+- `Independent Axis Candidate B - Dominant First` is the persisted active Pi
+  profile. Restart verification confirmed the exact gain, braking, deadband,
+  taper, ramp and axis-priority values after the motor controller starts.
+- Real feature corrections move in the calibrated direction. Recent intercepts
+  identified overshoot and a separate sub-threshold finite-target stall. The
+  current controller accumulates each axis until fresh encoder motion, then
+  rebases from that feedback so a stale engagement flag cannot suppress take-up.
+  The physical follow-up then proved that Candidate B's complete 0.034-degree
+  mapped destination can itself remain below useful motion onset, while a 0.50
+  gain Candidate C moves but overshoots. This brackets the response and supports
+  the planned hybrid low-rate closeout. A deployed 20/30-pixel-equivalent
+  capture/release brake now suppresses the observed extra final step; it is
+  unit-tested but still awaits physical acceptance. Smooth slow-target following
+  remains separate observed-vector/native-rate work, not a claimed result.
 
-- The ASI120MM Mini full-dashboard integration is live on Configuration B at
-  640x480 and approximately 24-25 processed FPS. Fresh-frame and MJPEG endpoint
-  checks passed.
-- The reboot-only `Camera removed` failure was traced to USB permissions and
-  fixed with `deploy/99-zwo-asi.rules`.
-- The selected ZWO camera reports manual/automatic exposure and gain support;
-  the dashboard publishes its actual ranges and disables unsupported controls.
-- The Control Bridge and dashboard are installed as enabled user services.
-  Following a Raspberry Pi reboot, Bridge data port 2000, management port 3000,
-  dashboard port 8000, advancing ZWO video and fresh encoder feedback all
-  returned within approximately one minute.
-- Bounded rate-5 jogs passed in all four directions. Azimuth moved +2701/-2733
-  counts and elevation +2801/-2702 counts; the round trip ended within 32
-  azimuth counts and 99 elevation counts of its starting point without losing
-  the camera or Bridge.
-- One later elevation test did not stop promptly after a single Stop request.
-  The controller now sends Stop to both axes three times over 0.2 seconds. A
-  live retest stopped and held, although encoder counts continued changing for
-  approximately 1.6 seconds before stabilizing. That tail still needs to be
-  separated into physical deceleration and delayed feedback.
-- The post-reboot camera remained live at approximately 9.4 processed FPS, but
-  the Pi reported `get_throttled=0x80008` (current/past soft temperature limit).
-  Cooling and a repeat performance soak remain open; this is below the earlier
-  22-25 FPS result but above the dashboard's 8 FPS general-operation floor.
-- Real-camera closed-loop optical tracking has not yet been verified on this
-  full stack.
-- Live automatic-exposure strategy switching passed with the ASI120MM Mini. At
-  a 30 FPS request, frame-rate preservation held exposure at 33,000 µs and
-  raised gain to 100; low-light integration subsequently allowed exposure to
-  rise above 100,000 µs. Actual processing remained approximately 14-16 FPS,
-  proving the exposure cap works while also demonstrating that it cannot remove
-  separate USB/processing limits.
-- The Buster legacy OV5647 backend passed live dashboard capture at 640x480,
-  switch-over to ZWO and back without restarting, and both exposure strategies.
-  Frame-budget mode held exposure at approximately 33.2 ms for a 30 FPS request;
-  integration mode restored approximately 63 ms exposure. Both cameras remained
-  independently listed and selectable.
+  ![Optical and encoder tracking error telemetry](docs/images/tracking-error-telemetry.png)
 
-Earlier Configuration A control/CSI evidence, retained for context:
+  *The dashboard exposes optical error, static-jitter bullseye, encoder following
+  error and the recent encoder-error range for supervised tuning and API export.*
+- The normal mapper uses the bounded adaptive probe with independent axis saves
+  and editable directional priors. Azimuth +0.161/-0.197 degrees are measured;
+  elevation +0.200/-0.200 degrees remain preliminary starting estimates.
+- Target-lock exposure hold, camera transient filtering, credible reacquisition,
+  Emergency Stop, persistent profiles and one-shot diagnostic frames are active.
 
-- The companion Bridge management API, both motor encoders and approximately
-  3.998 Hz polling with zero observed overruns were verified after reboot.
-- The dashboard document now loads even when the MJPEG stream has no frames;
-  startup telemetry also tolerates an empty object list.
-- The installed OV5647 first produced repeated libcamera `Camera frontend has
-  timed out` errors in both the dashboard and a standalone `rpicam-still` check.
-  After the final dashboard service restart it recovered and advanced at about
-  20.6 FPS. The intermittent CSI failure is therefore not root-caused or closed.
-- The final Bridge management check was Ready and verified, but the dashboard's
-  motor client remained `connecting` with no cached encoder positions. Do not
-  treat the management endpoint alone as a live motion link.
-- No real-camera closed-loop tracking or new physical motion test was completed
-  in this verification session.
-
-See [TODO.md](TODO.md) for the authoritative remaining release gates. The older
-transport experiments and host-specific failures are retained in the
-[ASI120MM Mini investigation](docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md),
-not repeated as current generic troubleshooting steps.
+The remaining release gates are concise: complete the sustained non-zenith
+closed-loop run, tune final convergence, finish four-edge Verify geometry,
+validate link recovery under forced failures, and prove startup before login.
+They are tracked in [TODO.md](TODO.md). Detailed historical transport and host
+experiments remain in the [ASI120MM Mini investigation](docs/ASI120MM-MINI-PI3-CAPTURE-INVESTIGATION.md)
+instead of dominating this README.
 
 ## Repository boundary
 

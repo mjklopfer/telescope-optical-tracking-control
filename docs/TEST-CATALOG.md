@@ -13,10 +13,10 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
-November 30 closeout result: the full discovery set ran **178 tests in 87.531
-seconds: 176 passed and 2 optional OpenCV-contrib tracker tests skipped**. The
-focused dashboard module also passed all **127 dashboard tests** with those same
-2 optional skips. The skips cover unavailable CSRT symbols, not the built-in
+November 30 closeout result: the full discovery set ran **184 tests: 182 passed
+and 2 optional OpenCV-contrib tracker tests
+skipped**. The focused dashboard module now discovers **133 tests: 131 passed and 2 optional
+cases skipped**. The skips cover unavailable CSRT symbols, not the built-in
 Template or threshold paths.
 
 The tests use fakes/synthetic frames unless a test explicitly says otherwise;
@@ -29,7 +29,7 @@ they do not authorize or move physical hardware.
 | `test_camera_sources.py` | ZWO inventory/capture/controls, auto-exposure strategy, legacy MMAL inventory/capture |
 | `test_camera_capture_lab.py` | producer/consumer decoupling, frame draining, recording, rate limiting |
 | `test_runtime_preflight.py` | tracker-symbol namespaces, degraded versus blocked requirements, native ZWO library lookup |
-| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls, dominant-axis priority/hysteresis and complete named-profile round trips |
+| `test_vision_dashboard.py` | UI language, threshold and feature tracking, object identity, Moon ground truth, fixed virtual edge geometry, real-pixel visibility guard, camera switching/controls, fresh-feedback Bridge recovery, manual motion, mapping, provisional/partial resume, directional hysteresis, vibration/outlier tolerance, exposure locks, reconnects, Dynamic Tracking controls, dominant-axis priority/hysteresis, closeout capture/release braking and complete named-profile round trips |
 
 The dashboard suite also verifies the latched divergence safety: confirmed
 encoder motion plus sustained 25% optical-error growth sends Stop, leaves the
@@ -43,10 +43,10 @@ is started.
 The Dynamic Tracking round-trip additionally asserts that the active profile
 name survives construction of a new engine, guarding against silent fallback to
 default gain/braking/taper values after a service restart.
-Backlash/convergence coverage separately proves that unconfirmed slack can
-accumulate bounded target steps, while an encoder-confirmed gear face rebases
-the next finite target from the current encoder and cannot retain a stale target
-ahead of the mount.
+Backlash/convergence coverage separately proves that a current correction with
+no fresh encoder motion accumulates bounded target steps even when an old face
+flag says engaged. Once the encoder moves measurably, the next finite target
+rebases from that feedback and cannot retain a stale target ahead of the mount.
 
 Some KCF/MOSSE/CSRT tests can skip when the local OpenCV build does not contain
 the optional contrib trackers. A skip is not a pass for that optional tracker;
@@ -68,6 +68,8 @@ not ordinary generated logs:
 | --- | --- |
 | `artifacts/tracking-tuning/intercept-20261130T174520.jsonl` | Baseline diagonal intercept with synchronized optical, controller and encoder state |
 | `artifacts/tracking-tuning/candidate-a-tail-20261130T175505.jsonl` | Candidate A follow-up showing a one-frame optical lock jump without matching encoder/command displacement |
+| `docs/images/candidate-c-slow-staircase-20261130.png` | Retained Candidate C graph showing slow stepped convergence before a larger correction |
+| `docs/images/candidate-c-overshoot-return-20261130.png` | Retained Candidate C graph showing aim-point crossing, overshoot and return |
 
 Each dataset has a Markdown summary in the same directory. The camera was a ZWO
 ASI120MM Mini at 640x480 through an operator-reported 50 mm spotter scope.
