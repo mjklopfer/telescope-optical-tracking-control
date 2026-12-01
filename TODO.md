@@ -275,10 +275,23 @@ experiments remain in the investigation log, not in this queue.
 
   **Desired operator behavior:**
   - Add a clear **Target motion model** choice: Stellar/sidereal, Lunar, Solar,
-    Planetary/ephemeris, Slow optical object, Fast/unknown optical object, and
-    Optical-only/no prior. Never infer the Sun or another celestial object from
-    imagery alone. Solar selection must carry an explicit eye/equipment warning;
-    this software cannot make unfiltered solar viewing safe.
+    Planetary/ephemeris, **Direct observed vector**, Fast/unknown optical object,
+    and Optical-only/no prior. Never infer the Sun or another celestial object
+    from imagery alone. Solar selection must carry an explicit eye/equipment
+    warning; this software cannot make unfiltered solar viewing safe.
+  - Treat **Direct observed vector** and the celestial modes as two sources for
+    the same coordinated AZ/EL baseline vector. Direct mode derives direction
+    and rate from recent accepted optical motion. Celestial modes derive their
+    characteristic vector from time, location and the selected object. Both then
+    add only a bounded optical residual correction and send one coordinated
+    two-axis command vector.
+  - Direct observed-vector mode is deliberately not an acceleration/trajectory
+    prediction model. It says: "the credible recent motion was this vector; keep
+    applying that vector while it remains consistent." Estimate it with a robust
+    time-window fit or filtered velocity average, retain its direction and
+    magnitude as the baseline, and update it gradually only from new credible
+    samples. Do not extrapolate changing acceleration or invent a curved path.
+    This is measured motion persistence, not target-class prediction.
   - For a known object, compute or accept its smooth baseline azimuth/elevation
     rate from time, observing location and object identity/ephemeris. Start that
     baseline only after the user deliberately enables tracking. The image loop
@@ -287,7 +300,10 @@ experiments remain in the investigation log, not in this queue.
   - For an unidentified slow object, observe a configurable stable pre-motion
     window, robustly fit image velocity, convert it through the measured 2x2
     mapping, show confidence and proposed axis rates, and require explicit user
-    acceptance before applying the estimated baseline.
+    acceptance before applying the estimated baseline. Once accepted, prefer
+    that observed vector over repeated stop-and-catch-up position corrections.
+    Optical error should trim the vector slowly; it should not replace the
+    baseline on every frame.
   - When optical lock is credible, blend the measured residual smoothly into the
     baseline. Reject one-frame jumps and implausible accelerations/reversals. If
     lock is lost, continue only the last credible baseline for the configured
@@ -308,6 +324,19 @@ experiments remain in the investigation log, not in this queue.
     cannot abruptly replace the baseline rate. Derivative braking should reduce
     only the residual closing component; it must not unnecessarily cancel the
     expected celestial motion at intercept.
+  - Separate **prediction look-ahead** from **observed-vector persistence** in
+    both code and UI. Look-ahead offsets a finite target based on estimated delay;
+    observed-vector persistence continuously supplies the previously measured
+    two-axis rate. Turning prediction OFF must not disable an explicitly selected
+    Direct observed-vector or celestial baseline. Conversely, choosing
+    Optical-only must not silently retain an old baseline vector.
+  - Add a vector-validity state machine: `LEARNING`, `READY`, `ACTIVE`,
+    `QUESTIONABLE`, `COASTING`, and `EXPIRED`. Update the direct vector only from
+    credible locked samples; reject feature jumps, frame-edge geometry failure,
+    exposure transients and mount-shake intervals. If new measurements disagree
+    persistently, reduce confidence and blend toward the new vector rather than
+    abruptly reversing both motors. When confidence expires, fall back to the
+    configured optical-only/Stop behavior.
   - Track positive/negative backlash position separately for each axis. A
     baseline that keeps an axis loaded in one direction should not repeatedly
     pay the full reversal take-up. If a genuine reversal is required, command
@@ -327,6 +356,11 @@ experiments remain in the investigation log, not in this queue.
     jitter, brief loss, false feature jumps and reversals. Compare RMS pixel error,
     peak error, settling time, rate smoothness, reversal count and target loss
     against optical-only control.
+  - Include synthetic straight-line Direct observed-vector tests with constant
+    speed, diagonal motion, unequal AZ/EL components, mild noise, a short optical
+    dropout, a real direction change and a false lock jump. The retained vector
+    must reduce catch-up corrections without continuing indefinitely after its
+    confidence/lease expires or treating the false jump as a new velocity.
   - Complete physical terrestrial and below-70-degree celestial runs. Acceptance
     requires sustained smooth tracking without large catch-up moves, uncontrolled
     reversals, loss of Stop authority, encoder-gated dispatch or Bridge dropouts.
@@ -345,6 +379,10 @@ experiments remain in the investigation log, not in this queue.
   both components near intercept, and preserves the baseline celestial motion
   while optical feedback supplies only residual corrections. Fall back to the
   current bounded finite-vector path when native rate control is unavailable.
+  The baseline vector source is independent of this actuator layer: it can be
+  the retained Direct observed vector, a celestial object vector, or zero for
+  optical-only tracking. The actuator must consume all three identically and
+  preserve the AZ/EL ratio rather than choosing an axis-first sequence.
   Report commanded and measured rate for both axes, cross-track error, arrival
   skew and reversal count. Acceptance requires diagonal and strongly unequal
   axis moves without azimuth-then-elevation stair-stepping, target loss, or

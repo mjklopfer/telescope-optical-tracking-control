@@ -645,6 +645,17 @@ position trajectory. A future coordinated native-rate mode must preserve the
 vector ratio, ramp both axes together and layer optical residual correction over
 the selected celestial baseline rate.
 
+Two baseline-vector sources are planned and must not be conflated with the
+existing prediction-look-ahead control. **Direct observed vector** retains a
+robustly measured recent image-motion vector, converts it through the 2x2 map,
+and continues that constant AZ/EL rate while credible measurements support it.
+It does not predict acceleration or target class. **Celestial vector** computes
+the characteristic AZ/EL rate for an explicitly selected Sun, Moon, star or
+planet from session time/location/object data. Both feed the same coordinated
+two-axis actuator and accept only bounded optical residual corrections. The
+existing look-ahead setting merely offsets a finite target for estimated delay;
+it is not either baseline source.
+
 The outer loop also provides a **correction deadband** from 0 to 0.5 degrees.
 When an axis error is inside that threshold, the dashboard holds that axis at its
 reported encoder position instead of issuing another tiny reversal. This is a
