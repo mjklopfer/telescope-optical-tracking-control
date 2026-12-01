@@ -79,7 +79,7 @@
     body.hybrid-mode #liveControls { border:2px solid #4cc9f0; }
     body.transfer-mode #liveControls { border:2px solid #bd8cff; }
     body.demo-mode #demoControls { border:2px solid #ffad42; }
-    main { max-width:1400px; margin:auto; padding:14px; display:grid; gap:14px; }
+    main { grid-template-columns:minmax(0,1fr); max-width:1400px; margin:auto; padding:14px; display:grid; gap:14px; }
     .top { display:grid; grid-template-columns:minmax(480px, 2fr) minmax(270px, .8fr); gap:14px; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
     .video-wrap { position:relative; line-height:0; width:100%; background:#000; min-height:240px; }
@@ -144,7 +144,9 @@
     .jog-grid .blank { visibility:hidden; }
     .live-manual-jog { margin:0 0 10px; box-shadow:0 0 12px rgba(76,201,240,.18); }
     @media (max-width:850px) {
-      .top,.charts { grid-template-columns:1fr; }
+      .top,.charts,.encoder-charts { grid-template-columns:minmax(0,1fr); }
+      .panel,.panel fieldset,.panel label { min-width:0; }
+      .panel select { max-width:100%; }
       .live-manual-jog { padding:8px; }
       .live-manual-jog .jog-instructions,.live-manual-jog .encoder-note { display:none; }
       .live-manual-jog .readouts { font-size:12px; gap:3px 8px; }
@@ -158,6 +160,11 @@
       #jogStop::before { content:'STOP'; font-size:14px; }
       #manualMotionStatus { margin-bottom:0; padding:6px; font-size:12px; }
     }
+    #liveControls [hidden], [data-settings-page][hidden], [data-tuning-page][hidden] { display:none !important; }
+    .settings-help { margin:4px 0 10px; font-size:.9em; }
+    .settings-help summary { cursor:pointer; color:var(--cyan); }
+    .settings-help a { color:var(--cyan); }
+    section.control-menu { padding:10px; }
   </style>
 </head>
 <body>
@@ -184,13 +191,32 @@
           <span>Tracking</span><span id="topTrackingPilot" class="pilot"></span><span id="topTrackingState" class="status-text">OFF</span>
           <span class="guidance">Tracking requires a live camera target and fresh encoder feedback. A measured or verified camera-to-mount profile is preferred. A provisional profile remains available for development, but its corrections may be inaccurate.</span>
         </div>
+        <label>Mount tracking method
+          <select id="motionCoordination" aria-describedby="trackingMethodHelp">
+            <option value="vector">Coordinated vector (default)</option>
+            <option value="independent">Independent axes (legacy axis-by-axis)</option>
+          </select>
+        </label>
+        <p class="small" id="trackingMethodHelp">Choose the motor algorithm before starting tracking.</p>
+        <label>Tracking accuracy
+          <select id="trackingAccuracy"><option value="standard">Standard capture</option><option value="precision">Precision Track</option></select>
+        </label>
+        <fieldset id="precisionOptions" hidden><legend>Precision Track</legend>
+          <label>Centroid jitter tolerance (pixels)<input id="precisionTolerance" type="number" min="0.5" max="25" step="0.5" value="3"></label>
+          <label><input id="precisionShake" type="checkbox" checked> Filter tripod shake after a move</label>
+          <button id="precisionApply">Apply precision settings</button>
+          <span id="precisionStatus" role="status"></span>
+        </fieldset>
+        <button id="drawHeading" type="button" aria-pressed="false">Draw starting direction</button>
+        <span class="small" id="headingHelp"></span>
+        <p class="small" id="vectorMotionStatus" hidden></p>
         <div class="correction-control top-tracking-control" style="margin-bottom:10px"><b>Tracking control</b><div class="rocker"><button id="topMotorOff" disabled>STOP TRACKING</button><button id="topMotorOn" disabled>SELECT TARGET FIRST</button><button id="topClearTarget" class="stop">CLEAR TARGET</button></div><b id="topMotorState" class="correction-status">NO TARGET — CLICK A FEATURE IN THE LIVE IMAGE</b><span id="topClearTargetStatus" class="status-text">CLEAR TARGET removes the green lock and stops optical corrections without disconnecting the motor link.</span></div>
         <p id="divergenceAlert" class="warning" hidden></p>
         <div class="manual-jog live-manual-jog">
           <div class="row"><h2 style="flex:4">Manual pointing — watch the live image while moving</h2><label>Motor speed (1–9)<select id="manualJogSpeed"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select></label></div>
-          <p class="jog-instructions">Press and hold a direction button; release to Stop. One continuous press stops after five seconds; release and press again to continue. Manual pointing is available whenever both encoder replies are live and does not require a camera target, motor mapping, local sky reference or tracking arm.</p>
+          <p class="jog-instructions">Press and hold a direction button; release to Stop. Hold again after five seconds to continue.</p>
           <div class="row"><label><span><input id="manualJogHorizontalReversed" type="checkbox"> Reverse Left / Right buttons</span></label><label><span><input id="manualJogVerticalReversed" type="checkbox"> Reverse Up / Down buttons</span></label><button id="applyManualJogOrientation">Apply jog-button orientation</button></div>
-          <p class="small">Human-control convenience only. These switches do not change the preview, learned mapping, encoder signs or optical tracking calculations.</p>
+
           <div class="jog-grid">
             <span class="blank"></span><button id="jogUp">Up / EL +</button><span class="blank"></span>
             <button id="jogLeft">Left / AZ −</button><button id="jogStop" class="stop">STOP</button><button id="jogRight">Right / AZ +</button>
@@ -202,7 +228,7 @@
             <span>Change from latest jog start</span><b id="manualJogDelta">No jog commanded yet</b>
             <span>Encoder feedback age</span><b id="manualEncoderAge">—</b>
           </div>
-          <p class="encoder-note" style="color:var(--muted)">Encoder readings update asynchronously. The displayed change remains after Stop so brief motion can be confirmed.</p>
+
           <p id="manualMotionStatus" class="warning">Waiting for live azimuth and elevation feedback.</p>
         </div>
         <fieldset>
@@ -236,22 +262,32 @@
               <button id="zeroEncoderMarker">Reset encoder marker to center</button>
             </div>
             <span id="alignEncoderToTargetStatus" class="marker-reference-status">Select and lock a live target to align the blue marker.</span>
-            <p class="small">These are relative on-screen session references. They do not write the telescope's raw encoders or establish sky alignment.</p>
+
           </div>
         </section>
       </div>
       <aside id="liveControls" class="panel controls">
         <h2 id="controlPanelTitle">Live optical tracking</h2>
-        <div class="warning">Tracking output starts OFF. Select a camera, click a distinct high-contrast feature, confirm the lock box, then turn tracking ON only with the telescope clear to move.</div>
+        <label>Settings
+          <select id="operatorSettings">
+            <option value="camera">Camera selection</option><option value="exposure">Exposure and gain</option>
+            <option value="pointing">Tracking aim</option><option value="features">Target selection and image</option>
+            <option value="mapping">Learn and verify mapping</option><option value="dynamic">Dynamic Tracking Parameters</option>
+          </select>
+        </label>
+        <details class="settings-help"><summary>Help</summary><p id="settingsHelpText"></p>
+          <a href="https://github.com/mjklopfer/telescope-optical-tracking-control/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener">Open user guide</a>
+        </details>
         <fieldset id="transferFunctionControls">
           <legend>Simulated encoder-to-image mapping</legend>
           <div class="row"><label>Azimuth → X (px/degree)<input id="transferAzX" type="number" min="-1000" max="1000" step="1" value="180"></label><label>Azimuth → Y (px/degree)<input id="transferAzY" type="number" min="-1000" max="1000" step="1" value="25"></label></div>
           <div class="row"><label>Elevation → X (px/degree)<input id="transferElX" type="number" min="-1000" max="1000" step="1" value="-18"></label><label>Elevation → Y (px/degree)<input id="transferElY" type="number" min="-1000" max="1000" step="1" value="-150"></label></div>
           <button id="applyTransferFunction">Apply transfer function and reset encoder origin</button>
           <button id="simulateTraining">Run simulated visual-lock training (no motor movement)</button>
-          <p style="color:var(--muted)">The generated target makes one slow 30-minute pan across the artificial field. Real encoder displacement moves it by <b>path − M × encoder delta</b>. Learn / validate freezes the path, probes both motors, and must recover this mapping without optical input.</p>
+
           <p id="transferFunctionStatus" class="warning">Waiting for live encoders.</p>
         </fieldset>
+<div data-settings-page="camera">
         <fieldset>
           <legend>Select the live camera</legend>
           <label>Available camera
@@ -267,14 +303,16 @@
           <p id="cameraSettingsSource" style="color:var(--muted)">Select a camera to view where its resolution, frame-rate and control choices come from.</p>
           <p id="cameraCapabilitySummary" style="color:var(--muted)">Select a camera to compare its available exposure, gain and frame-control features.</p>
           <div class="row"><button id="refreshCameras">Refresh camera list</button><button id="applyCamera" class="active-on">Use selected camera as live camera</button><button id="recoverCamera">Recover active camera</button></div>
-          <p style="color:var(--muted)"><b>To change the live video:</b> select the camera, role, resolution and requested frame rate above, then click <b>Use selected camera as live camera</b>. Changing a dropdown alone does not switch the feed. Click <b>Recover active camera</b> only when the camera already providing the live feed has failed or stopped advancing; recovery does not apply a different dropdown selection.</p>
+
           <p id="cameraInventoryStatus" style="color:var(--muted)">Camera discovery runs in the background; the dashboard remains usable.</p>
           <p id="cameraRecoveryStatus" class="warning">Camera recovery has not been requested.</p>
         </fieldset>
+</div>
+<div data-settings-page="exposure" hidden>
         <fieldset id="cameraExposureControls">
           <legend id="cameraExposureLegend">Active camera exposure and gain</legend>
           <p id="cameraControlProfile" class="small">Waiting for the active camera's driver-reported controls.</p>
-          <p id="cameraControlWarning" class="warning"><b>Active camera controls:</b> changes are allowed while tracking, but a sudden exposure or gain transition can invalidate the visual feature and temporarily change tracking to LOST/reacquiring. Enable <b>Freeze exposure while a credible target lock is active</b> below when stable brightness is more important than adapting to changing light.</p>
+          <p id="cameraControlWarning" class="warning">Changing brightness can break the target lock.</p>
           <label id="autoExposureGroup"><span><input id="autoExposure" type="checkbox" checked> <span id="autoExposureLabel">Automatic exposure and gain</span></span></label>
           <label id="exposureStrategyGroup">Automatic exposure strategy
             <select id="exposureStrategy">
@@ -290,7 +328,7 @@
           <label id="exposureSliderGroup">Exposure time <span id="exposureValueRange">(driver-reported range pending)</span> — current/selected <b id="exposureValueSelected">10000 µs</b>
             <input id="exposureValue" type="range" min="1" max="1000000" step="1" value="10000">
           </label>
-          <p class="small">With automatic exposure ON, this disabled slider follows the camera's current exposure. With automatic exposure OFF, it becomes the manual exposure control and restores your last manual setting.</p>
+
           <div id="manualCameraControls" class="row">
             <label>Manual exposure request (µs) <span id="manualExposureRange"></span><input id="manualExposure" type="number" min="100" max="1000000" value="10000"></label>
             <label>Manual analogue-gain request <span id="manualGainRange"></span><input id="manualGain" type="number" min="1" max="32" step="0.1" value="1"></label>
@@ -300,8 +338,10 @@
           <button id="agcLock">LOCK EXPOSURE + GAIN AT CURRENT VALUES</button>
           <p id="gainLockStatus" class="warning">Gain and exposure are automatic.</p>
           <p id="agcLockStatus" class="warning">AGC is automatic.</p>
-          <p style="color:var(--muted)">These two number boxes are editable settings, not readouts. Uncheck Automatic exposure and gain, enter both values, then click Apply exposure and gain settings. The current camera-reported exposure and gain appear in the Live optical tracking status below. Hardware limits and automatic-control support are read from the selected camera when its driver reports them; unsupported controls are disabled. Apply the settings after changing the automatic exposure strategy.</p>
+
         </fieldset>
+</div>
+<div data-settings-page="pointing" hidden>
         <label>Tracking aim
           <select id="aimMode"><option value="center">Bring selected feature to frame center</option><option value="hold">Track at its present field position</option></select>
         </label>
@@ -310,7 +350,9 @@
         </label>
         <button id="centerSelected">Center selected point</button>
         <p id="centerSelectedStatus" class="warning">Select and lock a green feature before requesting centering.</p>
-        <p style="color:var(--muted)">Point GoTo lets repeated single clicks recover the green lock without making the mount chase. Click Center selected point only after the box is stable. At any time, press and hold the image for 0.5 seconds to freeze motor correction and pin the green box under the cursor; drag while held, then release to reseed and resume automatic tracking.</p>
+
+</div>
+<div data-settings-page="mapping" hidden>
         <fieldset>
           <legend>Measured camera-to-mount mapping</legend>
           <label>Maximum bounded probe movement
@@ -324,11 +366,11 @@
           <label>Advanced Verify / Fine Tune operation
             <select id="orientationScope"><option value="verify-azimuth" selected>Verify saved Azimuth</option><option value="verify-elevation">Verify saved Elevation</option><option value="verify-both">Verify Both saved axes</option><option value="fine-tune-azimuth">Fine Tune Azimuth after a close Verify</option><option value="fine-tune-elevation">Fine Tune Elevation after a close Verify</option><option value="advanced-fine-tune-azimuth">Advanced six-trial Fine Tune Azimuth — experimental</option><option value="advanced-fine-tune-elevation">Advanced six-trial Fine Tune Elevation — experimental</option></select>
           </label>
-          <p class="small">Verify uses the working adaptive probe and retains the saved values while recording a candidate comparison. Fine Tune requires that Verify candidate, takes an independent close-out measurement, accepts the candidate only when its score improves, and otherwise restores the old values. Advanced six-trial Fine Tune is the known experimental slower/multi-rate fitter: it deliberately crosses both backlash points and confirms farther motion before the same close-out rollback decision.</p>
+
           <p id="orientationOperationAvailability" class="warning">Checking Verify / Fine Tune prerequisites…</p>
-          <p class="warning"><b>Axis isolation:</b> Learn Azimuth and Learn Elevation are independent operations. Each successful axis is saved immediately; a later failure on the other axis cannot erase it. Learn Both runs those same operations in sequence. Verify remeasures only the selected saved axis and retains the saved mapping unless verification completes.</p>
+
           <label><span><input id="freezeTrainingExposure" type="checkbox" checked> Freeze exposure during training (recommended)</span></label>
-          <p class="small">Default: ON. Freezes automatic exposure, exposure time and analogue gain at their current camera-reported values while the mount moves. Learning discards pre-freeze centroid history, waits for six fresh frames at the locked values, and rejects a probe if exposure/gain drifts so brightness changes are not mistaken for motor motion. The exact prior automatic/manual exposure state is restored when training succeeds, fails or is aborted. Uncheck only when deliberately testing changing illumination.</p>
+
           <fieldset><legend>Directional backlash training values (degrees)</legend>
             <div class="grid2">
               <label>Azimuth positive<input id="backlashAzPositive" type="number" min="0" max="1" step="0.001" value="0.161"></label>
@@ -355,7 +397,7 @@
               <span>Latest rejection</span><b id="trainingRejection">—</b>
             </div>
             <details><summary>Retained trial evidence</summary><pre id="trainingTrialHistory">No learning trials recorded.</pre></details>
-            <p class="small">This same read-only evidence is available at <code>/api/learning-status</code> and through the dashboard MCP facade. Observers do not open another telescope connection and do not gate motor commands.</p>
+
           </fieldset>
           <div class="readouts">
             <span>Azimuth motor image direction</span><b id="azimuthMapping">Not measured</b>
@@ -364,11 +406,19 @@
             <span>Elevation backlash evidence</span><b id="elevationBacklash">Not measured</b>
             <span>Mapping source</span><b id="mappingSource">Not measured</b>
           </div>
-          <p style="color:var(--muted)"><b>Learn Azimuth</b> and <b>Learn Elevation</b> replace only the selected axis. <b>Learn Both Axes</b> deliberately runs Azimuth then Elevation, saving each completed axis immediately. <b>Abort active axis</b> sends Stop and retains every completed axis. <b>Clear saved mapping</b> erases complete and partial measurements only after confirmation. With Freeze exposure checked, learning holds exposure and gain while the mount moves. It attempts to return to the starting encoder positions and leaves tracking output OFF afterward. It does not rewrite encoder zero or sky alignment.</p>
-          <p style="color:var(--muted)">The normal learner uses the previously reliable bounded adaptive mapping probe. It measures standing jitter, applies the editable positive or negative backlash prior for the commanded direction, settles the image, and then measures a bounded optical displacement. Azimuth and Elevation are saved independently. The newer fast optical-onset and older six-trial breakpoint learners remain preserved as disabled experimental code because neither has completed physical acceptance.</p>
+
+
         </fieldset>
-        <details class="control-menu">
-          <summary><b>Dynamic Tracking Parameters</b> — click to open or close</summary>
+</div>
+<div data-settings-page="dynamic" hidden>
+        <section class="control-menu">
+          <label>Adjustment
+            <select id="tuningTopic"><option value="approach">Approach and braking</option><option value="speed">Maximum slew rate</option>
+              <option value="response">Control response</option><option value="shake">Vibration and backlash</option>
+              <option value="loss">Lost target</option><option value="boundary">Travel boundary</option>
+              <option value="profiles">Saved profiles</option><option id="axisTopic" value="axis" hidden>Independent-axis priority</option>
+            </select></label>
+<div data-tuning-page="profiles">
           <fieldset>
             <legend>Saved Dynamic Tracking profile</legend>
             <label>Profile name<input id="dynamicProfileName" type="text" maxlength="64" placeholder="Example: Streetlight gentle tracking"></label>
@@ -377,55 +427,72 @@
             <button id="loadDynamicProfile">Load and apply selected profile</button>
             <p id="dynamicProfileStatus" class="small">Profiles save the complete Dynamic Tracking menu. An enabled travel boundary is rebased from fresh encoders when loaded; an old session origin is never restored.</p>
           </fieldset>
+</div>
+<div data-tuning-page="speed" hidden>
           <fieldset>
             <legend>Tracking correction rate limit</legend>
             <label>Maximum tracking slew rate<select id="trackingSlewLimit"><option value="0.002278">Rate 1 — approximately 0.0023°/s</option><option value="0.004234">Rate 2 — approximately 0.0042°/s</option><option value="0.017272">Rate 3 — approximately 0.017°/s</option><option value="0.036242">Rate 4 — approximately 0.036°/s</option><option value="0.0753" selected>Rate 5 — approximately 0.075°/s — default</option><option value="0.272472">Rate 6 — approximately 0.27°/s</option><option value="1.010633">Rate 7 — approximately 1.01°/s</option><option value="1.761224">Rate 8 — approximately 1.76°/s</option><option value="2.908309">Rate 9 — approximately 2.91°/s</option></select></label>
             <button id="trackingSlewLimitButton">Apply tracking rate</button>
-            <p class="muted">This is a maximum available correction speed, not a commanded step. The controller uses short finite advances, accelerates only while substantial error persists, and brakes from the remaining mapped distance. Changing it while tracking cancels the old finite target and restarts the motion profile.</p>
-            <p class="small">These are general Celestron slew levels 1–9; the approximate degrees/second values are implementation references and vary by mount and load. This limits how quickly optical corrections advance the finite motor target. It is separate from manual jog speed and does not rewrite the mount's native slew table.</p>
+
+
           </fieldset>
+</div>
+<div data-tuning-page="boundary" hidden>
           <fieldset>
             <legend>Optional travel boundary</legend>
             <label><span><input id="travelEnvelopeEnabled" type="checkbox"> Limit travel from the current session origin</span></label>
             <label>Travel bound (degrees)<input id="travelEnvelopeDegrees" type="number" min="0.1" max="90" step="0.1" value="5"></label>
             <button id="travelEnvelopeApply">Apply boundary and rebase origin</button>
-            <p class="small">Default: OFF. When enabled, this limits commanded travel relative to fresh encoder readings captured when Apply is clicked. It is not tied to an older session or telescope power state.</p>
+
           </fieldset>
+</div>
+<div data-tuning-page="response" hidden>
           <fieldset><legend>Control response</legend>
             <label>Response preset<select id="controlPreset"><option value="off">Off — legacy full correction</option><option value="conservative">Conservative</option><option value="balanced" selected>Balanced — default</option><option value="aggressive">Aggressive</option><option value="auto">Auto-estimate lag</option><option value="custom">Custom</option></select></label>
             <label>Prediction look-ahead (seconds)<input id="predictionHorizon" type="number" min="0" max="1.5" step="0.05" value="0.05"></label>
             <label>Position gain<input id="proportionalLead" type="number" min="0" max="1" step="0.05" value="0.55"></label>
             <label>Derivative braking (seconds)<input id="derivativeDamping" type="number" min="0" max="0.5" step="0.01" value="0.10"></label>
             <label>Center deadband (degrees)<input id="correctionDeadband" type="number" min="0" max="0.5" step="0.01" value="0.02"></label>
-            <button id="controlPresetButton">Apply control response while tracking is stopped</button>
+            <button id="controlPresetButton">Apply control response</button>
           </fieldset>
-          <fieldset><legend>Independent-axis acquisition order</legend>
+</div>
+<div data-tuning-page="axis" hidden>
+          <fieldset id="legacyAxisOptions" hidden><legend>Independent-axis acquisition order</legend>
             <label><span><input id="dominantAxisPriorityEnabled" type="checkbox"> Start with the axis having the greatest calibrated error</span></label>
             <label>Switch hysteresis ratio<input id="dominantAxisSwitchRatio" type="number" min="1" max="3" step="0.05" value="1.15"></label>
             <label>Secondary-axis correction scale<input id="secondaryAxisScale" type="number" min="0" max="1" step="0.05" value="0"></label>
             <button id="axisPriorityApply">Apply acquisition order while tracking is stopped</button>
             <p id="axisPriorityStatus" class="small">Dominant-axis-first is OFF; both independent axes may correct together.</p>
-            <p class="small">Experimental independent-axis mode: selection uses calibrated azimuth/elevation error in mount degrees, not raw camera X/Y. A 1.15 ratio prevents rapid switching. Secondary scale 0 pauses the smaller-error axis until it becomes dominant. This is not the future coordinated-vector controller.</p>
+
           </fieldset>
-          <p style="color:var(--muted)">Balanced uses proportional approach plus derivative braking. Correction shrinks while closing; braking sends Stop when the predicted correction reaches zero. The deadband prevents backlash-driven reversal chatter.</p>
+
+</div>
+<div data-tuning-page="approach" hidden>
           <label><span><input id="approachTaperEnabled" type="checkbox" checked> Slow finite target steps near center</span></label>
           <label>Approach zone (pixels)<input id="approachZonePx" type="number" min="10" max="500" step="5" value="120"></label>
           <label>Minimum step scale<input id="approachMinimumScale" type="number" min="0.02" max="1" step="0.01" value="0.12"></label>
           <label>Taper exponent<input id="approachExponent" type="number" min="0.25" max="4" step="0.1" value="1.5"></label>
           <label>Acceleration ramp (seconds)<input id="approachRampUp" type="number" min="0.1" max="5" step="0.05" value="0.75"></label>
           <label>Deceleration ramp (seconds)<input id="approachRampDown" type="number" min="0.05" max="5" step="0.05" value="0.25"></label>
-          <button id="approachTaperApply">Apply approach settings while tracking is stopped</button>
+          <button id="approachTaperApply">Apply approach settings</button>
           <p id="approachTaperStatus" style="color:var(--muted)">Within 120 pixels, each finite target increment progressively shrinks to 12%. Derivative braking can issue Stop before crossing center.</p>
+</div>
+<div data-tuning-page="shake" hidden>
           <label><span><input id="vibrationEnabled" type="checkbox" checked> Smooth post-move mount vibration</span></label>
           <label>Vibration threshold (pixels)<input id="vibrationThreshold" type="number" min="0.5" max="25" step="0.5" value="3"></label>
-          <button id="vibrationApply">Apply vibration settings while tracking is stopped</button>
+          <button id="vibrationApply">Apply vibration settings</button>
           <p id="dynamicBacklashStatus" class="small">Waiting for directional backlash state.</p>
+</div>
+<div data-tuning-page="loss" hidden>
           <label>When optical lock is lost<select id="liveLossMode"><option value="stop">Stop and search at current position</option><option value="return-last-lock" selected>Return to last confirmed encoder position</option><option value="predictive-coast">Predictive coast, then Stop</option></select></label>
-          <label>Loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
-          <button id="liveLossApply">Apply lost-lock behavior while tracking is stopped</button>
-          <p style="color:var(--muted)">Default vibration filter: ON. It holds through oscillatory post-move shake and averages small excursions below the threshold; a consistent displacement is accepted after three frames. Learning separately uses up to 12 centroid reads, rejects isolated jumps, averages the stable cluster, and waits up to six seconds for ringing to settle. Return mode commands the last encoder position where the feature was visible, then stops there while the camera attempts reacquisition. It does not perform an unbounded sky scan.</p>
-          <p class="warning">Experimental basic controller: the taper shortens finite position-target increments and derivative braking sends Stop. It does not yet switch to continuous native Celestron rate commands.</p>
-        </details>
+          <label>Motor loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
+          <button id="liveLossApply">Apply lost-lock settings</button>
+
+
+</div>
+        </section>
+</div>
+<div data-settings-page="features" hidden>
         <label>Live target-selection method
           <select id="liveSelectionMode"><option value="feature-roi" selected>Click any image feature — default</option><option value="threshold">Pick from detected threshold objects</option></select>
         </label>
@@ -434,21 +501,21 @@
         </label>
         <fieldset>
           <legend>Detection and tracking image processing</legend>
-          <p class="small">The image curve is applied to both the preview and detector input. Adjust it first, then tune candidate polarity, threshold and area against that processed image.</p>
+
           <label>Black point <input id="curveBlack" type="range" min="0" max="254" value="0"></label>
           <label>White point <input id="curveWhite" type="range" min="1" max="255" value="255"></label>
           <label>Gamma <input id="curveGamma" type="range" min="0.2" max="3" step="0.05" value="1"></label>
           <button id="applyCurve">Apply image curve</button>
           <p id="curveSummary" style="color:var(--muted)">Black 0; white 255; gamma 1.00.</p>
-          <h4>Visible tracking candidates</h4>
+          <div id="candidateSettings"><h4>Visible tracking candidates</h4>
           <div class="row">
             <label>Polarity<select id="liveCandidatePolarity"><option value="bright">Bright on dark</option><option value="dark">Dark on light</option></select></label>
             <label>Threshold (1–254)<input id="liveCandidateThreshold" type="number" min="1" max="254" value="160"></label>
             <label>Minimum area (pixels)<input id="liveCandidateMinArea" type="number" min="1" max="100000" step="1" value="2"></label>
             <label>Maximum candidates<input id="liveCandidateMaxObjects" type="number" min="1" max="50" step="1" value="20"></label>
             <button id="liveCandidateApply">Apply candidate filters</button>
-          </div>
-          <p class="small">These controls change the amber/green candidate boxes, not camera exposure. Raise threshold or minimum area, or lower maximum candidates, to reduce clutter. For faint stars, lower threshold or minimum area. Candidate identity persistence and largest-area sorting remain automatic.</p>
+          </div></div>
+
         </fieldset>
         <label>Click-to-lock box size
           <select id="liveBoxSize"><option value="0.06">6% — small feature</option><option value="0.12" selected>12% — normal</option><option value="0.20">20% — large feature</option></select>
@@ -458,9 +525,10 @@
           <label><span><input id="targetLockExposureEnabled" type="checkbox" checked> Freeze exposure while a credible target lock is active</span></label>
           <div class="row"><label>Freeze expiration (seconds)<input id="targetLockExposureTimeout" type="number" min="1" max="3600" step="1" value="30"></label><button id="targetLockExposureApply">Apply lock-exposure setting</button></div>
           <p id="targetLockExposureStatus" class="small">Ready — exposure will freeze when a credible target lock begins.</p>
-          <p class="small">Default: ON for 30 seconds. The camera-reported exposure time and analogue gain are held and automatic exposure is blocked. The previous exposure state returns when the target lock ends or this timer expires. A later, newly established target lock starts a new interval.</p>
+
         </fieldset>
-        <p style="color:var(--muted)"><b>Click any image feature</b> creates a fixed feature box wherever you click and is the default. <b>Pick from detected threshold objects</b> shows candidate boxes and selects the detected object under your click. The built-in Template tracker works on every supported OpenCV build. KCF is preferred automatically when installed; MOSSE is lighter and CSRT uses more CPU. Changing method or tracker resets the current lock.</p>
+
+</div>
         <div class="row"><button id="liveClear">Clear target lock</button><button id="resetLiveView">Reset live view</button><button id="liveRecord">Start telemetry recording</button></div>
         <div class="correction-control"><span style="color:var(--muted)">Tracking control</span>
           <div class="rocker"><button id="liveMotorOff" disabled>STOP TRACKING</button><button id="liveMotorOn" disabled>SELECT TARGET FIRST</button></div><b id="liveMotorState" class="correction-status">NO TARGET — CLICK A FEATURE IN THE LIVE IMAGE</b>
@@ -469,8 +537,10 @@
           <span>Target state</span><b id="liveTargetState">—</b>
           <span>X error</span><b id="liveDx">—</b>
           <span>Y error</span><b id="liveDy">—</b>
-          <span>Camera rate</span><b id="liveFps">—</b>
-          <span>Actual frame interval</span><b id="liveFrameInterval">—</b>
+          <span>Tracking frame rate</span><b id="liveFps">—</b>
+          <span>Raw camera acquisition</span><b id="rawCaptureRate">—</b>
+          <span>Preview JPEG rate</span><b id="previewRate">—</b>
+          <span>Processed frame interval</span><b id="liveFrameInterval">—</b>
           <span>Requested rate / frame budget</span><b id="liveRequestedRate">—</b>
           <span>Camera exposure duration</span><b id="liveExposureDuration">—</b>
           <span>Integrated capture / processing cycle</span><b id="liveProcessingCycle">—</b>
@@ -535,7 +605,7 @@
           <div class="row"><label><span><input id="initialTrajectoryEnabled" type="checkbox"> Learn drift while motor output is OFF</span></label><select id="initialTrajectoryWindow"><option value="1">1 second</option><option value="2" selected>2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select><button id="initialTrajectoryApply">Apply while output is OFF</button></div>
         </label>
         <p id="initialTrajectoryStatus" style="color:var(--muted)">Initial trajectory learning is OFF.</p>
-        <p style="color:var(--muted)">Optional: with a stable optical lock and motors OFF, regress the object's natural pixel drift and convert it to an initial mount rate. This is intended only for slow, approximately constant motion; fast or erratic objects may not produce a useful estimate.</p>
+
         <label><span><input id="blinkEnabled" type="checkbox"> Blink/fade largest synthetic object</span></label>
         <div class="row">
           <label>Fade out (s)<input id="fadeOut" type="number" min="0.1" max="10" step="0.1" value="0.5"></label>
@@ -584,8 +654,8 @@
         </label>
         <button id="feedbackTimeoutButton">Apply timeout</button>
       </div>
-      <p class="warning">Default: 10 seconds. Late or missing encoder replies show a stale/unconfirmed notice, but the dashboard retains the warm Bridge connection and keeps polling. Only a closed socket or real network failure starts reconnection.</p>
-      <p class="warning"><b>Recover Telescope Link</b> first rebuilds only this dashboard's motor client while keeping a healthy Bridge active. If both encoder reply streams do not return, it automatically restarts the Bridge, refreshes the Pi LAN address and verifies both encoders. It does not reboot the telescope Wi-Fi adapter.</p>
+
+
     </section>
 
     <section class="charts">
@@ -638,6 +708,7 @@
     const encoderHistory = [];
     let lastMotionActivityT=-Infinity,lastJitterEncoder=null;
     let state = null;
+    let recoveryOverlayTimer;
     let socket;
     let roiStart=null,roiCurrent=null;
     let lastFrameNumber=null,lastFrameAdvanceMs=0,lastCameraState='STARTING';
@@ -685,6 +756,31 @@
     }
     function fmt(value, suffix='') { return value == null ? '—' : Number(value).toFixed(2) + suffix; }
 
+    const operatorSettings = document.getElementById('operatorSettings');
+    const tuningTopic = document.getElementById('tuningTopic');
+    const topicHelp = {
+      camera:'Choose a camera and format, then select Use selected camera as live camera.',
+      exposure:'Compare the camera readouts with your requested exposure and gain. Switch off automatic control to enter manual values.',
+      pointing:'Choose Center to bring the feature to the cross, or Hold to keep its current position.',
+      features:'Choose a feature tracker for click-to-lock or adjust the threshold to pick detected objects.',
+      mapping:'Select a target before learning an axis. Verify a saved mapping after changing the camera setup.',
+      approach:'Zone and exponent taper both axes along the same path. The minimum scale also sets the starting scale after reversal.',
+      speed:'Set the fastest permitted automatic correction. Jog speed is separate.',
+      response:'Select a preset or set position gain, derivative braking and deadband.',
+      shake:'Set the image movement threshold for vibration filtering. Check which gear face is engaged after a reversal.',
+      loss:'Choose how long to coast and what to do if the original feature disappears.',
+      boundary:'Apply captures the current encoder positions as the travel origin.',
+      profiles:'Save a named set of controls or load an existing profile while tracking is stopped.',
+      axis:'Choose which motor corrects first in independent-axis mode.'
+    };
+    function showSettings() {
+      document.querySelectorAll('[data-settings-page]').forEach(el => { el.hidden = el.dataset.settingsPage !== operatorSettings.value; });
+      document.querySelectorAll('[data-tuning-page]').forEach(el => { el.hidden = el.dataset.tuningPage !== tuningTopic.value; });
+      document.getElementById('settingsHelpText').textContent = topicHelp[operatorSettings.value === 'dynamic' ? tuningTopic.value : operatorSettings.value];
+    }
+    operatorSettings.onchange = tuningTopic.onchange = showSettings;
+    showSettings();
+
     function connect() {
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       socket.onopen = () => {setSocket('CONNECTED', true);if(video.dataset.failed)reconnectVideo('Dashboard reconnected.');};
@@ -707,6 +803,15 @@
 
     function update(data) {
       state = data;
+      clearTimeout(recoveryOverlayTimer);
+      if (data.target_recovery) {
+        recoveryOverlayTimer = setTimeout(() => {
+          if (state === data) {
+            state.target_recovery = null;
+            drawOverlay();
+          }
+        }, data.target_recovery.remaining_seconds * 1000);
+      }
       updateFrameFreshness(data);
       const live=data.ui_mode==='live',hybrid=data.ui_mode==='hybrid',transfer=data.ui_mode==='transfer';document.body.className=live?'live-mode':(hybrid?'hybrid-mode':(transfer?'transfer-mode':'demo-mode'));
       document.getElementById('modeBannerTitle').textContent=live?'LIVE MODE — REAL CAMERA / REAL TELESCOPE':(hybrid?'HYBRID CAMERA TEST — REAL CAMERA / SYNTHETIC TARGET / REAL TELESCOPE':(transfer?'TRANSFER-FUNCTION TEST — NO OPTICAL INPUT / REAL ENCODERS / SIMULATED IMAGE RESPONSE':'DEMO MODE — SYNTHETIC TARGET / TEST CONTROLS'));
@@ -727,21 +832,75 @@
       document.getElementById('dx').textContent = fmt(data.error_x_px, ' px');
       document.getElementById('dy').textContent = fmt(data.error_y_px, ' px');
       document.getElementById('fps').textContent = fmt(data.capture_fps, ' FPS');
+      document.getElementById('rawCaptureRate').textContent = fmt(data.raw_capture_fps, ' FPS');
+      document.getElementById('previewRate').textContent = fmt(data.preview_fps, ' FPS');
       document.getElementById('latency').textContent = fmt(data.processing_ms, ' ms');
       document.getElementById('frame').textContent = data.frame;
       document.getElementById('recordPath').textContent = data.record_path || '—';
       document.getElementById('recording').checked = Boolean(data.recording);
       const hil=data.hardware_loop||{available:false,enabled:false};
+      const coordination = document.getElementById('motionCoordination');
+      coordination.value = data.motion_coordination || hil.motion_coordination || 'vector';
+      coordination.disabled = Boolean(hil.enabled);
+      document.getElementById('trackingMethodHelp').textContent = hil.enabled
+        ? 'Stop Tracking to change the mount tracking method.'
+        : '';
+      const independent = coordination.value === 'independent';
+      document.getElementById('legacyAxisOptions').hidden = !independent;
+      document.getElementById('axisTopic').hidden = !independent;
+      document.getElementById('axisTopic').disabled = !independent;
+      if (!independent && tuningTopic.value === 'axis') {
+        tuningTopic.value = 'approach';
+        showSettings();
+      }
+      const precision = data.precision || {};
+      const accuracy = document.getElementById('trackingAccuracy');
+      accuracy.value = precision.enabled ? 'precision' : 'standard';
+      document.getElementById('precisionOptions').hidden = !precision.enabled;
+      const tolerance = document.getElementById('precisionTolerance'), shake = document.getElementById('precisionShake');
+      if (!tolerance.dataset.pending && document.activeElement !== tolerance) tolerance.value = precision.jitter_px ?? 3;
+      if (!shake.dataset.pending) shake.checked = precision.shake_filter !== false;
+      document.getElementById('precisionStatus').textContent = hil.enabled ? (precision.state || '') : '';
+      const headingButton = document.getElementById('drawHeading');
+      headingButton.disabled = data.ui_mode !== 'live' || coordination.value !== 'vector' || hil.enabled || data.state !== 'LOCKED';
+      if (headingButton.disabled) { headingDrawing = false; headingDrag = null; headingPointer = null; }
+      headingButton.setAttribute('aria-pressed', String(headingDrawing));
+      document.getElementById('headingHelp').textContent = headingDrawing ? 'Drag toward the direction the target is traveling.' :
+        (data.heading_hint ? 'Starting direction set.' : (headingButton.disabled ? 'Available with a selected target and vector tracking stopped.' : 'Optional starting direction for vector tracking.'));
+      const motionReadout = document.getElementById('vectorMotionStatus');
+      const observation = hil.observed_target_motion;
+      motionReadout.hidden = coordination.value !== 'vector' || !hil.enabled || !observation;
+      if (!motionReadout.hidden) {
+        motionReadout.textContent = data.state === 'LOCKED'
+          ? `Target motion: ${observation.state} · estimated speed ${Number(observation.speed_deg_s).toFixed(3)} °/s`
+          : (hil.error || 'Waiting for the selected feature to return.');
+      }
       const linkPending=Boolean(hil.link_action_pending);const motorOn=document.getElementById('motorOn'),motorOff=document.getElementById('motorOff'),pilot=document.getElementById('motorPilot');motorOn.disabled=!hil.available||linkPending;motorOff.disabled=!hil.available;motorOn.className=hil.enabled?'active-on':'';motorOff.className=hil.enabled?'':'active-off';pilot.className=`pilot ${hil.enabled?'green':(linkPending||hil.available&&hil.connection!=='live'?'amber':'')}`;document.getElementById('motorStateText').textContent=linkPending?'RECOVERING TELESCOPE LINK':(hil.enabled?'ARMED — MOVING':(hil.available&&hil.connection!=='live'?'PRESS ON TO RECOVER LINK':'DISARMED'));
       const cal=data.orientation_calibration||hil.orientation_calibration||{},softRunning=cal.status==='running';
       const seed=cal.backlash_seed||{};const azSeed=seed.azimuth||{},elSeed=seed.elevation||{};[['backlashAzPositive',azSeed.positive_degrees],['backlashAzNegative',azSeed.negative_degrees],['backlashElPositive',elSeed.positive_degrees],['backlashElNegative',elSeed.negative_degrees]].forEach(([id,value])=>{const e=document.getElementById(id);if(!e.dataset.pending&&value!=null)e.value=Number(value).toFixed(3);});document.getElementById('backlashSeedStatus').textContent=`Azimuth +${Number(azSeed.positive_degrees||0).toFixed(3)}° / −${Number(azSeed.negative_degrees||0).toFixed(3)}° (${azSeed.source||'unknown'}); Elevation +${Number(elSeed.positive_degrees||0).toFixed(3)}° / −${Number(elSeed.negative_degrees||0).toFixed(3)}° (${elSeed.source||'unknown'}). Learn validates and replaces estimates.`;
       const sanity=data.orientation_sanity||{},divergenceAlert=document.getElementById('divergenceAlert');divergenceAlert.hidden=true;divergenceAlert.textContent='';
       const liveOn=document.getElementById('liveMotorOn'),liveOff=document.getElementById('liveMotorOff'),cameraLive=Number.isFinite(Number(data.capture_fps))&&Number(data.frame)>=0,targetReady=data.state==='LOCKED'&&data.selected_track_id!=null&&objects.some(item=>item.track_id===data.selected_track_id);liveOn.disabled=!hil.available||!cameraLive||!targetReady||softRunning||linkPending||hil.enabled;liveOff.disabled=!hil.available||!hil.enabled;liveOn.className=hil.enabled?'active-on':'';liveOff.className=hil.enabled?'active-off':'';liveOff.textContent='STOP TRACKING';liveOn.textContent=!targetReady?'SELECT TARGET FIRST':(hil.enabled?'TRACKING':'START TRACKING');let trackingStateText;if(linkPending)trackingStateText='AUTO-RECOVERING MOTOR / ENCODER LINK — IF IT DOES NOT RECOVER, USE RECOVER TELESCOPE LINK';else if(softRunning)trackingStateText='LEARNING / VALIDATION ACTIVE — USE ABORT ACTIVE AXIS TO STOP THE ROUTINE';else if(hil.enabled)trackingStateText=data.state==='LOCKED'?'TRACKING ACTIVE — DYNAMIC CONTROL IS CORRECTING AUTOMATICALLY; CLICK STOP TRACKING TO PAUSE':'TARGET LOST — AUTO-REACQUISITION IS ACTIVE; RE-CLICK THE OBJECT IF NEEDED OR CLICK STOP TRACKING';else if(!cameraLive)trackingStateText='CAMERA UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER ACTIVE CAMERA IF NEEDED';else if(!targetReady)trackingStateText='NO CURRENT TARGET LOCK — CLICK A FEATURE IN THE LIVE IMAGE';else if(hil.available&&hil.connection!=='live')trackingStateText='MOTOR / ENCODER LINK UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER TELESCOPE LINK IF NEEDED';else trackingStateText='TARGET LOCKED — CLICK START TRACKING';document.getElementById('liveMotorState').textContent=trackingStateText;
-      if(!targetReady){trackingStateText='TARGET NOT LOCKED — CLICK A FEATURE IN THE LIVE IMAGE';document.getElementById('liveMotorState').textContent=trackingStateText;}
+      if (!targetReady && !linkPending && !softRunning) {
+        trackingStateText = data.target_reselection_required
+          ? 'TARGET LOST — select a target, then click Start Tracking.'
+          : data.target_recovery
+          ? `Looking for the original target · ${data.target_recovery.remaining_seconds.toFixed(1)} s remaining`
+          : hil.enabled
+          ? (hil.error || 'Waiting for the original feature. Click it to reselect or stop tracking.')
+          : 'TARGET NOT LOCKED — CLICK A FEATURE IN THE LIVE IMAGE';
+        document.getElementById('liveMotorState').textContent = trackingStateText;
+      }
       const alignEncoderToTarget=document.getElementById('alignEncoderToTarget');alignEncoderToTarget.disabled=!hil.available||hil.connection!=='live'||!targetReady||Boolean(hil.reference_rebasing);document.getElementById('alignEncoderToTargetStatus').textContent=hil.reference_rebasing?'Updating the encoder marker reference…':(!targetReady?'Select and lock a live target first.':(hil.connection!=='live'?'Fresh encoder feedback is required.':'Ready — align the blue encoder marker to the selected target.'));
       const topOn=document.getElementById('topMotorOn'),topOff=document.getElementById('topMotorOff'),topClear=document.getElementById('topClearTarget');topOn.disabled=liveOn.disabled;topOff.disabled=liveOff.disabled;topClear.disabled=false;topOn.className=liveOn.className;topOff.className=liveOff.className;topOn.textContent=liveOn.textContent;topOff.textContent=liveOff.textContent;document.getElementById('topMotorState').textContent=trackingStateText;
       const feedbackLive=Boolean(hil.feedback_live)&&hil.connection==='live';const positions=hil.encoder_positions||{},azAge=Number(positions.Azimuth?.age_seconds),elAge=Number(positions.Elevation?.age_seconds);document.getElementById('topFeedbackPilot').className=`pilot ${feedbackLive?'green':(linkPending?'amber':'')}`;document.getElementById('topFeedbackState').textContent=feedbackLive?`LIVE — AZ ${Number.isFinite(azAge)?azAge.toFixed(2):'—'} s, EL ${Number.isFinite(elAge)?elAge.toFixed(2):'—'} s old`:(linkPending?'RECOVERING — wait for both encoder replies':(hil.connection==='live'?'STALE — socket retained; polling and automatic recovery continue':'UNAVAILABLE — use Recover Telescope Link'));
-      const mappingValid=Boolean(cal.valid),mappingProvisional=Boolean(cal.provisional)||cal.status==='provisional',mappingReconstructed=Boolean(cal.reconstructed_from_retained_axes),retainedAxes=Object.values(cal.axis_measurements||{}).filter(axis=>axis?.valid).length,mappingResolution=cal.width&&cal.height?`${cal.width}×${cal.height}`:`${data.width}×${data.height}`,mappingSourceResolution=Array.isArray(cal.rescaled_from_resolution)?`${cal.rescaled_from_resolution[0]}×${cal.rescaled_from_resolution[1]}`:null;let mappingStateText;if(mappingProvisional)mappingStateText='PROVISIONAL MAPPING — DIRECTION AND SCALE UNVERIFIED; LOAD A MEASURED PROFILE OR RUN LEARN';else if(mappingValid&&cal.resolution_mapping_kind==='native-pixel-field-change-unverified')mappingStateText=`MEASURED / SAVED — ${mappingResolution} camera field; native-pixel plate scale retained from ${mappingSourceResolution}; VERIFY RECOMMENDED`;else if(mappingValid&&mappingSourceResolution)mappingStateText=`MEASURED / SAVED — ${mappingResolution}, explicit pixel transform derived from ${mappingSourceResolution}`;else if(mappingValid&&mappingReconstructed)mappingStateText=`MEASURED AXES COMBINED — ${mappingResolution}; working mapping reconstructed; Verify recommended`;else if(mappingValid)mappingStateText=`MEASURED / SAVED — ${mappingResolution}; ${cal.status||'valid profile loaded'}`;else if(retainedAxes)mappingStateText=`${retainedAxes===2?'MEASURED AXIS PAIR RETAINED — combined profile not armed':'PARTIAL MEASURED PROFILE — one axis retained'}; run Verify or Learn the missing/selected axis`;else mappingStateText='MAPPING MISSING — LOAD A MEASURED PROFILE OR RUN LEARN; LIVE TRACKING IS UNAVAILABLE';document.getElementById('topMappingPilot').className=`pilot ${mappingValid&&!mappingProvisional&&!mappingReconstructed&&!cal.mode_change_verify_required?'green':(mappingValid&&!mappingProvisional||retainedAxes?'amber':'')}`;document.getElementById('topMappingState').textContent=mappingStateText;const liveMappingBlocked=data.ui_mode==='live'&&(!mappingValid||mappingProvisional);if(liveMappingBlocked){liveOn.disabled=true;topOn.disabled=true;trackingStateText=mappingStateText;document.getElementById('liveMotorState').textContent=trackingStateText;document.getElementById('topMotorState').textContent=trackingStateText;}document.getElementById('topTrackingPilot').className=`pilot ${hil.enabled&&data.state==='LOCKED'&&!mappingProvisional?'green':(hil.enabled||linkPending||softRunning?'amber':'')}`;document.getElementById('topTrackingState').textContent=trackingStateText;
+      const mappingValid=Boolean(cal.valid),mappingProvisional=Boolean(cal.provisional)||cal.status==='provisional',mappingReconstructed=Boolean(cal.reconstructed_from_retained_axes),retainedAxes=Object.values(cal.axis_measurements||{}).filter(axis=>axis?.valid).length,mappingResolution=cal.width&&cal.height?`${cal.width}×${cal.height}`:`${data.width}×${data.height}`,mappingSourceResolution=Array.isArray(cal.rescaled_from_resolution)?`${cal.rescaled_from_resolution[0]}×${cal.rescaled_from_resolution[1]}`:null;let mappingStateText;if(mappingProvisional)mappingStateText='PROVISIONAL MAPPING — DIRECTION AND SCALE UNVERIFIED; LOAD A MEASURED PROFILE OR RUN LEARN';else if(mappingValid&&cal.resolution_mapping_kind==='native-pixel-field-change-unverified')mappingStateText=`MEASURED / SAVED — ${mappingResolution} camera field; native-pixel plate scale retained from ${mappingSourceResolution}; VERIFY RECOMMENDED`;else if(mappingValid&&mappingSourceResolution)mappingStateText=`MEASURED / SAVED — ${mappingResolution}, explicit pixel transform derived from ${mappingSourceResolution}`;else if(mappingValid&&mappingReconstructed)mappingStateText=`MEASURED AXES COMBINED — ${mappingResolution}; working mapping reconstructed; Verify recommended`;else if(mappingValid)mappingStateText=`MEASURED / SAVED — ${mappingResolution}; ${cal.status||'valid profile loaded'}`;else if(retainedAxes)mappingStateText=`${retainedAxes===2?'MEASURED AXIS PAIR RETAINED — combined profile not armed':'PARTIAL MEASURED PROFILE — one axis retained'}; run Verify or Learn the missing/selected axis`;else mappingStateText='MAPPING MISSING — LOAD A MEASURED PROFILE OR RUN LEARN; LIVE TRACKING IS UNAVAILABLE';
+      const axesByResolution = Object.entries(cal.axis_measurements || {}).filter(([, axis]) => axis.valid && Array.isArray(axis.measured_resolution));
+      const borrowedAxis = axesByResolution.some(([, axis]) => axis.measured_resolution.join('×') !== mappingResolution);
+      if (mappingValid && borrowedAxis) {
+        const sources = axesByResolution.map(([name, axis]) => name + ' ' + axis.measured_resolution.join('×')).join(', ');
+        mappingStateText = 'TRACKING AVAILABLE — ' + mappingResolution + ' field. Measured at ' + sources + '. Verify or Fine Tune at this resolution for best accuracy.';
+      }
+      document.getElementById('topMappingPilot').className=`pilot ${mappingValid&&!mappingProvisional&&!mappingReconstructed&&!borrowedAxis&&!cal.mode_change_verify_required?'green':(mappingValid&&!mappingProvisional||retainedAxes?'amber':'')}`;document.getElementById('topMappingState').textContent=mappingStateText;const liveMappingBlocked=data.ui_mode==='live'&&(!mappingValid||mappingProvisional);if(liveMappingBlocked){liveOn.disabled=true;topOn.disabled=true;trackingStateText=mappingStateText;document.getElementById('liveMotorState').textContent=trackingStateText;document.getElementById('topMotorState').textContent=trackingStateText;}document.getElementById('topTrackingPilot').className=`pilot ${hil.enabled&&data.state==='LOCKED'&&!mappingProvisional?'green':(hil.enabled||linkPending||softRunning?'amber':'')}`;document.getElementById('topTrackingState').textContent=trackingStateText;
       const centerRequest=hil.center_request||{};document.getElementById('centerSelectedStatus').textContent=centerRequest.message||'Select and lock a green feature before requesting centering.';if(centerRequest.status==='cleared'||centerRequest.status==='already-clear')document.getElementById('topClearTargetStatus').textContent=centerRequest.message;document.getElementById('centerSelected').disabled=softRunning||linkPending||!hil.available;
       const orientationStep=document.getElementById('orientationStep'),orientationRate=document.getElementById('orientationRate'),orientationScope=document.getElementById('orientationScope'),freezeTrainingExposure=document.getElementById('freezeTrainingExposure');const mappingLocked=!hil.available||hil.enabled||softRunning||linkPending;orientationStep.disabled=orientationRate.disabled=orientationScope.disabled=freezeTrainingExposure.disabled=mappingLocked;['backlashAzPositive','backlashAzNegative','backlashElNegative','backlashElPositive','applyBacklashSeed'].forEach(id=>document.getElementById(id).disabled=softRunning);if(!orientationStep.dataset.pending&&cal.status==='running'&&cal.step_degrees)orientationStep.value=String(cal.step_degrees);if(!orientationRate.dataset.pending&&cal.status==='running'&&cal.slew_rate)orientationRate.value=String(cal.slew_rate);const learnOrientation=document.getElementById('learnOrientation'),reloadOrientation=document.getElementById('reloadOrientation'),abortOrientation=document.getElementById('abortOrientation'),clearOrientation=document.getElementById('clearOrientation'),selectedOperation=orientationScope.value,operationAxisMeasurements=cal.axis_measurements||{},selectedAxes=selectedOperation.endsWith('both')?['azimuth','elevation']:[selectedOperation.endsWith('elevation')?'elevation':'azimuth'];let operationBlock='';if(hil.enabled)operationBlock='Tracking is active. Click STOP TRACKING before running Verify or Fine Tune.';else if(softRunning)operationBlock='A learning/validation operation is already active; use Abort active axis if it must stop.';else if(linkPending)operationBlock='Motor-link recovery is active; wait for both fresh encoder replies.';else if(hil.connection!=='live'||!hil.feedback_live)operationBlock='Fresh replies from both encoders are required; use Recover Telescope Link.';else if(data.selected_track_id==null)operationBlock='Select and lock a stable live-camera feature first.';else if(selectedOperation.startsWith('verify-')){const missing=selectedAxes.filter(axis=>!operationAxisMeasurements[axis]?.valid);if(missing.length)operationBlock=`Learn ${missing.map(axis=>axis[0].toUpperCase()+axis.slice(1)).join(' and ')} before verifying.`;}else if(selectedOperation.includes('fine-tune-')){const axis=selectedAxes[0],verification=operationAxisMeasurements[axis]?.last_verification||{};if(!operationAxisMeasurements[axis]?.valid)operationBlock=`Learn ${axis[0].toUpperCase()+axis.slice(1)} before Fine Tune.`;else if(verification.classification!=='close'||!verification.candidate_measurement)operationBlock=`Fine Tune unavailable: ${axis[0].toUpperCase()+axis.slice(1)} needs a recent close/decent Verify candidate; current result is ${verification.classification||'not run'}.`;};const operationLabels={'learn-azimuth':'Run Azimuth Learn','learn-elevation':'Run Elevation Learn','learn-both':'Run Both-Axis Learn','verify-azimuth':'Verify Azimuth','verify-elevation':'Verify Elevation','verify-both':'Verify Both Axes','fine-tune-azimuth':'Fine Tune Azimuth','fine-tune-elevation':'Fine Tune Elevation','advanced-fine-tune-azimuth':'Advanced six-trial Fine Tune Azimuth','advanced-fine-tune-elevation':'Advanced six-trial Fine Tune Elevation'};learnOrientation.textContent=operationLabels[selectedOperation]||'Run selected operation';learnOrientation.disabled=Boolean(operationBlock);document.getElementById('orientationOperationAvailability').textContent=operationBlock||`${operationLabels[selectedOperation]} is ready. The selected operation will show a confirmation before motor motion.`;reloadOrientation.disabled=mappingLocked;abortOrientation.disabled=!softRunning;clearOrientation.disabled=hil.enabled||softRunning||linkPending;const sampleQuality=cal.last_sample_jitter_px!=null?` Stable centroid sample: ${Number(cal.last_sample_count||0)} frames, ${Number(cal.last_sample_jitter_px).toFixed(2)} px maximum inlier jitter.`:'';document.getElementById('orientationStatus').textContent=linkPending?'Motor link reconnecting; learning will begin after the Bridge link is live.':`${cal.status||'not learned'}: ${cal.message||'No saved mapping is loaded.'}${cal.encoder_delta_counts?` Encoder deltas AZ ${cal.encoder_delta_counts[0]}, EL ${cal.encoder_delta_counts[1]}.`:''}${sampleQuality}`;
       const historySelect=document.getElementById('orientationHistory'),orientationProfileHistory=Array.isArray(data.orientation_profile_history)?data.orientation_profile_history:[],historySignature=orientationProfileHistory.map(item=>`${item.saved_utc_epoch_s}:${(item.measured_axes||[]).join('+')}`).join('|');if(historySelect.dataset.signature!==historySignature){const prior=historySelect.value;historySelect.innerHTML='<option value="">Current saved mapping</option>';orientationProfileHistory.forEach(item=>{const option=document.createElement('option');option.value=String(item.saved_utc_epoch_s);const axes=(item.measured_axes||[]).map(name=>name[0].toUpperCase()+name.slice(1)).join(' + ')||'partial';option.textContent=`${new Date(Number(item.saved_utc_epoch_s)*1000).toLocaleString()} — ${axes}${item.valid?' — complete':''}`;historySelect.appendChild(option);});if([...historySelect.options].some(option=>option.value===prior))historySelect.value=prior;historySelect.dataset.signature=historySignature;}historySelect.disabled=mappingLocked||orientationProfileHistory.length===0;document.getElementById('loadOrientationHistory').disabled=mappingLocked||!historySelect.value;
@@ -750,13 +909,24 @@
       const envelopeEnabled=document.getElementById('travelEnvelopeEnabled'),envelopeDegrees=document.getElementById('travelEnvelopeDegrees');if(!envelopeEnabled.dataset.pending)envelopeEnabled.checked=Boolean(hil.travel_envelope_enabled);if(!envelopeDegrees.dataset.pending&&hil.envelope_degrees>0)envelopeDegrees.value=hil.envelope_degrees;[envelopeEnabled,envelopeDegrees,document.getElementById('travelEnvelopeApply')].forEach(e=>e.disabled=hil.enabled||softRunning);
       const hilRate=document.getElementById('hilRate'); hilRate.disabled=!hil.available||hil.enabled; document.getElementById('hilRateButton').disabled=!hil.available||hil.enabled; if(hil.dispatch_rate_hz&&!hilRate.dataset.pending)hilRate.value=String(hil.dispatch_rate_hz);const trackingSlewLimit=document.getElementById('trackingSlewLimit');if(hil.max_tracking_slew_deg_s&&!trackingSlewLimit.dataset.pending)trackingSlewLimit.value=String(hil.max_tracking_slew_deg_s);trackingSlewLimit.disabled=!hil.available;document.getElementById('trackingSlewLimitButton').disabled=!hil.available;document.getElementById('zeroEncoderMarker').disabled=!hil.available||hil.connection!=='live'||Boolean(hil.reference_rebasing);
       const hilSpan=document.getElementById('hilSpan'); hilSpan.disabled=!hil.available||hil.enabled; document.getElementById('hilSpanButton').disabled=!hil.available||hil.enabled; if(hil.display_span_degrees&&!hilSpan.dataset.pending)hilSpan.value=String(hil.display_span_degrees);
-      const hilLoss=document.getElementById('hilLossMode'),hilCoast=document.getElementById('hilCoast'); hilLoss.disabled=!hil.available||hil.enabled; hilCoast.disabled=!hil.available||hil.enabled||hilLoss.value==='stop'; document.getElementById('hilLossButton').disabled=!hil.available||hil.enabled; if(hil.loss_mode&&!hilLoss.dataset.pending)hilLoss.value=hil.loss_mode;if(hil.coast_seconds&&!hilCoast.dataset.pending)hilCoast.value=String(hil.coast_seconds);
+      const hilLoss=document.getElementById('hilLossMode'),hilCoast=document.getElementById('hilCoast');
+      [hilLoss,hilCoast,document.getElementById('hilLossButton')].forEach(e=>e.disabled=hil.enabled||softRunning);
+      if(hil.loss_mode&&!hilLoss.dataset.pending)hilLoss.value=hil.loss_mode;
+      if(hil.coast_seconds&&!hilCoast.dataset.pending)hilCoast.value=String(hil.coast_seconds);
       const preset=document.getElementById('controlPreset'),horizon=document.getElementById('predictionHorizon'),lead=document.getElementById('proportionalLead'),derivative=document.getElementById('derivativeDamping'),deadband=document.getElementById('correctionDeadband');if(!preset.dataset.pending&&hil.control_preset)preset.value=hil.control_preset;if(!horizon.dataset.pending&&hil.prediction_horizon_seconds!=null)horizon.value=Number(hil.prediction_horizon_seconds).toFixed(2);if(!lead.dataset.pending&&hil.proportional_lead!=null)lead.value=Number(hil.proportional_lead).toFixed(2);if(!derivative.dataset.pending&&hil.derivative_damping_seconds!=null)derivative.value=Number(hil.derivative_damping_seconds).toFixed(2);if(!deadband.dataset.pending&&hil.correction_deadband_degrees!=null)deadband.value=Number(hil.correction_deadband_degrees).toFixed(2);[preset,horizon,lead,derivative,deadband].forEach(e=>e.disabled=!hil.available||hil.enabled);document.getElementById('controlPresetButton').disabled=!hil.available||hil.enabled;
-      const approach=hil.approach_taper||{},approachEnabled=document.getElementById('approachTaperEnabled'),approachZone=document.getElementById('approachZonePx'),approachMinimum=document.getElementById('approachMinimumScale'),approachExponent=document.getElementById('approachExponent'),approachRampUp=document.getElementById('approachRampUp'),approachRampDown=document.getElementById('approachRampDown');if(!approachEnabled.dataset.pending)approachEnabled.checked=approach.enabled!==false;if(!approachZone.dataset.pending&&approach.zone_px!=null)approachZone.value=Number(approach.zone_px).toFixed(0);if(!approachMinimum.dataset.pending&&approach.minimum_scale!=null)approachMinimum.value=Number(approach.minimum_scale).toFixed(2);if(!approachExponent.dataset.pending&&approach.exponent!=null)approachExponent.value=Number(approach.exponent).toFixed(2);if(!approachRampUp.dataset.pending&&approach.ramp_up_seconds!=null)approachRampUp.value=Number(approach.ramp_up_seconds).toFixed(2);if(!approachRampDown.dataset.pending&&approach.ramp_down_seconds!=null)approachRampDown.value=Number(approach.ramp_down_seconds).toFixed(2);[approachEnabled,approachZone,approachMinimum,approachExponent,approachRampUp,approachRampDown].forEach(e=>e.disabled=!hil.available||hil.enabled);document.getElementById('approachTaperApply').disabled=!hil.available||hil.enabled;const approachError=Number(approach.error_px),approachScale=Number(approach.scale),desiredApproachScale=Number(approach.desired_scale);document.getElementById('approachTaperStatus').textContent=approach.enabled===false?'Approach taper is OFF; finite targets use the full configured step.':(approach.braking?'Derivative braking requested Stop; tracking remains armed and backlash position is retained.':`Approach profile ON — zone ${Number(approach.zone_px||120).toFixed(0)} px, minimum ${(100*Number(approach.minimum_scale||.12)).toFixed(0)}%, acceleration ${Number(approach.ramp_up_seconds||.75).toFixed(2)} s, deceleration ${Number(approach.ramp_down_seconds||.25).toFixed(2)} s.${Number.isFinite(approachError)?` Current error ${approachError.toFixed(1)} px; step ${(100*approachScale).toFixed(0)}% toward ${(100*desiredApproachScale).toFixed(0)}%.`:''}`);
+      const approach=hil.approach_taper||{},approachEnabled=document.getElementById('approachTaperEnabled'),approachZone=document.getElementById('approachZonePx'),approachMinimum=document.getElementById('approachMinimumScale'),approachExponent=document.getElementById('approachExponent'),approachRampUp=document.getElementById('approachRampUp'),approachRampDown=document.getElementById('approachRampDown');if(!approachEnabled.dataset.pending)approachEnabled.checked=approach.enabled!==false;if(!approachZone.dataset.pending&&approach.zone_px!=null)approachZone.value=Number(approach.zone_px).toFixed(0);if(!approachMinimum.dataset.pending&&approach.minimum_scale!=null)approachMinimum.value=Number(approach.minimum_scale).toFixed(2);if(!approachExponent.dataset.pending&&approach.exponent!=null)approachExponent.value=Number(approach.exponent).toFixed(2);if(!approachRampUp.dataset.pending&&approach.ramp_up_seconds!=null)approachRampUp.value=Number(approach.ramp_up_seconds).toFixed(2);if(!approachRampDown.dataset.pending&&approach.ramp_down_seconds!=null)approachRampDown.value=Number(approach.ramp_down_seconds).toFixed(2);const approachLocked=!hil.available||hil.enabled;
+      [approachEnabled,approachMinimum,approachRampUp,approachRampDown].forEach(e=>e.disabled=approachLocked);
+      [approachZone,approachExponent].forEach(e=>e.disabled=approachLocked||!approachEnabled.checked);
+      document.getElementById('approachTaperApply').disabled=approachLocked;
+      const modeName=data.motion_coordination==='vector'?'Coordinated vector':'Independent axes';
+      const help=!hil.available?'Motor control unavailable.':hil.enabled?'Stop tracking to edit.':'';
+      const approachDescription=approach.enabled===false?'Distance taper off. The ramps and reversal minimum still apply.':
+        (approach.braking?'Brake requested.':(Number.isFinite(approach.error_px)&&Number.isFinite(approach.scale)?
+          `Distance taper on. Error ${approach.error_px.toFixed(1)} px. Command scale ${Math.round(100*approach.scale)}%.`:'Distance taper on.'));
+      document.getElementById('approachTaperStatus').textContent=[modeName+'. Shared across azimuth and elevation.',approachDescription,help].filter(Boolean).join(' ');
       const axisPriority=hil.axis_priority||{},dominantAxisEnabled=document.getElementById('dominantAxisPriorityEnabled'),dominantAxisRatio=document.getElementById('dominantAxisSwitchRatio'),secondaryAxisScale=document.getElementById('secondaryAxisScale');if(!dominantAxisEnabled.dataset.pending)dominantAxisEnabled.checked=Boolean(axisPriority.enabled);if(!dominantAxisRatio.dataset.pending&&axisPriority.switch_ratio!=null)dominantAxisRatio.value=Number(axisPriority.switch_ratio).toFixed(2);if(!secondaryAxisScale.dataset.pending&&axisPriority.secondary_axis_scale!=null)secondaryAxisScale.value=Number(axisPriority.secondary_axis_scale).toFixed(2);[dominantAxisEnabled,dominantAxisRatio,secondaryAxisScale].forEach(e=>e.disabled=!hil.available||hil.enabled);document.getElementById('axisPriorityApply').disabled=!hil.available||hil.enabled;const activeAxis=axisPriority.active_axis?String(axisPriority.active_axis).toUpperCase():null;document.getElementById('axisPriorityStatus').textContent=!axisPriority.enabled?'Dominant-axis-first is OFF; both independent axes may correct together.':activeAxis?`Dominant-axis-first is ON — ${activeAxis} currently has priority. The other axis is scaled to ${(100*Number(axisPriority.secondary_axis_scale||0)).toFixed(0)}%.`:'Dominant-axis-first is ON — waiting for a target error to select AZIMUTH or ELEVATION.';
-      if(approach.enabled!==false&&Number.isFinite(approachError)&&!Number.isFinite(desiredApproachScale))document.getElementById('approachTaperStatus').textContent=`Approach profile ON — zone ${Number(approach.zone_px||120).toFixed(0)} px, minimum ${(100*Number(approach.minimum_scale||.12)).toFixed(0)}%, acceleration ${Number(approach.ramp_up_seconds||.75).toFixed(2)} s, deceleration ${Number(approach.ramp_down_seconds||.25).toFixed(2)} s. Waiting for a tracking correction target.`;
-      const dynamicProfiles=Array.isArray(hil.dynamic_tracking_profiles)?hil.dynamic_tracking_profiles:[],dynamicProfileSelect=document.getElementById('dynamicProfileSelect'),dynamicProfileSignature=dynamicProfiles.map(item=>`${item.name}:${item.saved_utc_epoch_s||0}`).join('|');if(dynamicProfileSelect.dataset.signature!==dynamicProfileSignature){const prior=dynamicProfileSelect.value;dynamicProfileSelect.innerHTML='<option value="">No saved profile selected</option>';dynamicProfiles.forEach(item=>{const option=document.createElement('option');option.value=item.name;option.textContent=item.saved_utc_epoch_s?`${item.name} — ${new Date(Number(item.saved_utc_epoch_s)*1000).toLocaleString()}`:item.name;dynamicProfileSelect.appendChild(option);});const preferred=hil.active_dynamic_tracking_profile||prior;if([...dynamicProfileSelect.options].some(option=>option.value===preferred))dynamicProfileSelect.value=preferred;dynamicProfileSelect.dataset.signature=dynamicProfileSignature;}document.getElementById('loadDynamicProfile').disabled=hil.enabled||!dynamicProfileSelect.value;document.getElementById('saveDynamicProfile').disabled=!document.getElementById('dynamicProfileName').value.trim();document.getElementById('dynamicProfileStatus').textContent=hil.active_dynamic_tracking_profile?`Active profile: ${hil.active_dynamic_tracking_profile}. Loading rebases an enabled travel boundary from current encoders.`:'No Dynamic Tracking profile is active. Current controls remain usable and can be saved.';
-      const backlash=hil.backlash_compensation||{};const dynamicBacklashText=name=>{const item=backlash[name]||{},direction=Number(item.direction),phase=Number(item.slack_fraction),remaining=Number(item.remaining_takeup_degrees);return `${name.toUpperCase()}: ${item.engaged?'engaged':direction?'taking up slack':'face unknown'}${direction?` ${direction>0?'+':'−'}`:''}${Number.isFinite(phase)?`; band ${(100*phase).toFixed(0)}%`:''}${Number.isFinite(remaining)?`; ${remaining.toFixed(3)}° remaining`:''}`;};document.getElementById('dynamicBacklashStatus').textContent=`Directional backlash state — ${dynamicBacklashText('azimuth')} | ${dynamicBacklashText('elevation')}. The controller retains this state across braking Stops and uses only the estimated remaining slack after a reversal.`;
+      const dynamicProfiles=Array.isArray(hil.dynamic_tracking_profiles)?hil.dynamic_tracking_profiles:[],dynamicProfileSelect=document.getElementById('dynamicProfileSelect'),dynamicProfileSignature=dynamicProfiles.map(item=>`${item.name}:${item.saved_utc_epoch_s||0}`).join('|');if(dynamicProfileSelect.dataset.signature!==dynamicProfileSignature){const prior=dynamicProfileSelect.value;dynamicProfileSelect.innerHTML='<option value="">No saved profile selected</option>';dynamicProfiles.forEach(item=>{const option=document.createElement('option');option.value=item.name;option.textContent=item.saved_utc_epoch_s?`${item.name} — ${new Date(Number(item.saved_utc_epoch_s)*1000).toLocaleString()}`:item.name;dynamicProfileSelect.appendChild(option);});const preferred=hil.active_dynamic_tracking_profile||prior;if([...dynamicProfileSelect.options].some(option=>option.value===preferred))dynamicProfileSelect.value=preferred;dynamicProfileSelect.dataset.signature=dynamicProfileSignature;}document.getElementById('loadDynamicProfile').disabled=hil.enabled||!dynamicProfileSelect.value;document.getElementById('saveDynamicProfile').disabled=!document.getElementById('dynamicProfileName').value.trim();document.getElementById('dynamicProfileStatus').textContent=hil.active_dynamic_tracking_profile?`Active profile: ${hil.active_dynamic_tracking_profile}`:'No saved profile active.';
+      const backlash=hil.backlash_compensation||{};const dynamicBacklashText=name=>{const item=backlash[name]||{},direction=Number(item.direction),phase=Number(item.slack_fraction),remaining=Number(item.remaining_takeup_degrees);return `${name.toUpperCase()}: ${item.engaged?'engaged':direction?'taking up slack':'face unknown'}${direction?` ${direction>0?'+':'−'}`:''}${Number.isFinite(phase)?`; band ${(100*phase).toFixed(0)}%`:''}${Number.isFinite(remaining)?`; ${remaining.toFixed(3)}° remaining`:''}`;};document.getElementById('dynamicBacklashStatus').textContent=`Directional backlash state — ${dynamicBacklashText('azimuth')} | ${dynamicBacklashText('elevation')}.`;
       const trajectory=hil.initial_trajectory||{},trajectoryEnabled=document.getElementById('initialTrajectoryEnabled'),trajectoryWindow=document.getElementById('initialTrajectoryWindow');if(!trajectoryEnabled.dataset.pending)trajectoryEnabled.checked=Boolean(trajectory.enabled);if(!trajectoryWindow.dataset.pending&&trajectory.configured_window_seconds)trajectoryWindow.value=String(trajectory.configured_window_seconds);[trajectoryEnabled,trajectoryWindow,document.getElementById('initialTrajectoryApply')].forEach(e=>e.disabled=!hil.available||hil.enabled);const trajectoryRate=trajectory.mount_rate?` AZ ${Number(trajectory.mount_rate.azimuth_deg_s).toFixed(4)}°/s, EL ${Number(trajectory.mount_rate.elevation_deg_s).toFixed(4)}°/s; confidence ${(100*Number(trajectory.confidence||0)).toFixed(0)}%.`:'';document.getElementById('initialTrajectoryStatus').textContent=`${trajectory.message||'Initial trajectory status unavailable.'}${trajectoryRate}`;
       const blink=data.synthetic_blink||{},blinkEnabled=document.getElementById('blinkEnabled'); ['blinkEnabled','fadeOut','hiddenTime','fadeIn','blinkPeriod','blinkButton'].forEach(id=>document.getElementById(id).disabled=hil.enabled); if(!blinkEnabled.dataset.pending)blinkEnabled.checked=Boolean(blink.enabled); document.getElementById('blinkStatus').textContent=blink.enabled?`Blink test: ${blink.phase}; grayscale intensity ${blink.intensity}; detector threshold ${data.threshold}.`:'Synthetic blink test disabled.';
       const scene=data.synthetic_scene||{},sceneSelect=document.getElementById('syntheticScene');if(!sceneSelect.dataset.pending&&scene.scene)sceneSelect.value=scene.scene;sceneSelect.disabled=document.getElementById('syntheticSceneButton').disabled=hil.enabled;const sceneError=Array.isArray(scene.tracker_error)?` Tracker versus known point: X ${Number(scene.tracker_error[0]).toFixed(2)} px, Y ${Number(scene.tracker_error[1]).toFixed(2)} px.`:'';document.getElementById('syntheticSceneStatus').textContent=scene.scene==='moon'?`Textured Moon active. Select Feature ROI, then click a crater; the image motion and selected point ground truth are deterministic.${sceneError}`:'Moving threshold objects active. Select an object box or use the object list.';
@@ -790,6 +960,10 @@
       const curve=data.image_curve||{},curveBlack=document.getElementById('curveBlack'),curveWhite=document.getElementById('curveWhite'),curveGamma=document.getElementById('curveGamma');if(!curveBlack.dataset.pending&&curve.black!=null)curveBlack.value=curve.black;if(!curveWhite.dataset.pending&&curve.white!=null)curveWhite.value=curve.white;if(!curveGamma.dataset.pending&&curve.gamma!=null)curveGamma.value=curve.gamma;[curveBlack,curveWhite,curveGamma].forEach(e=>e.disabled=false);document.getElementById('applyCurve').disabled=false;document.getElementById('curveSummary').textContent=`Black ${curveBlack.value}; white ${curveWhite.value}; gamma ${Number(curveGamma.value).toFixed(2)}.`;
       const imageOrientation=data.image_orientation||{},previewMirror=document.getElementById('previewMirror'),previewFlip=document.getElementById('previewFlip');if(!previewMirror.dataset.pending)previewMirror.checked=imageOrientation.horizontal==='reversed';if(!previewFlip.dataset.pending)previewFlip.checked=imageOrientation.vertical==='reversed';document.getElementById('applyPreviewOrientation').disabled=false;
       const aim=document.getElementById('aimMode'),liveTracker=document.getElementById('liveTracker'),liveSelectionMode=document.getElementById('liveSelectionMode');if(!aim.dataset.pending)aim.value=data.aim_mode||'center';if(!liveTracker.dataset.pending)liveTracker.value=data.feature_algorithm||'TEMPLATE';if(!liveSelectionMode.dataset.pending)liveSelectionMode.value=data.tracking_mode||'feature-roi';liveTracker.disabled=Boolean(hil.enabled)||liveSelectionMode.value!=='feature-roi';liveSelectionMode.disabled=Boolean(hil.enabled);
+      const pickingCandidate = liveSelectionMode.value === 'threshold';
+      liveTracker.closest('label').hidden = pickingCandidate;
+      document.getElementById('liveBoxSize').closest('label').hidden = pickingCandidate;
+      document.getElementById('candidateSettings').hidden = !pickingCandidate;
       const vectorText=v=>{if(!Array.isArray(v)||v.length<2)return'Not measured';const dx=Number(v[0]),dy=Number(v[1]);return `${dx>=0?'Right':'Left'} ${Math.abs(dx).toFixed(1)} px; ${dy>=0?'Down':'Up'} ${Math.abs(dy).toFixed(1)} px`;};const backlashText=measurement=>{const b=measurement?.backlash_characterization;if(!b||!Number.isFinite(Number(b.degrees)))return'Not measured';const positive=Number(b.positive_degrees??b.directional?.positive?.degrees),negative=Number(b.negative_degrees??b.directional?.negative?.degrees),median=Number(b.degrees),spread=Number(b.spread_degrees),source=String(b.source||'unverified prior');const values=Number.isFinite(positive)&&Number.isFinite(negative)?`+ ${positive.toFixed(3)}°; − ${negative.toFixed(3)}°; median ${median.toFixed(3)}°${Number.isFinite(spread)?`; spread ${spread.toFixed(3)}°`:''}`:`median ${median.toFixed(3)}°; directional values unavailable`;return b.measured?`MEASURED — ${values}`:`NOT MEASURED IN THIS RUN — prior/seed (${source}): ${values}`;};const axisMeasurements=cal.axis_measurements||{};document.getElementById('azimuthMapping').textContent=vectorText(cal.azimuth_vector_px);document.getElementById('elevationMapping').textContent=vectorText(cal.elevation_vector_px);document.getElementById('azimuthBacklash').textContent=backlashText(axisMeasurements.azimuth);document.getElementById('elevationBacklash').textContent=backlashText(axisMeasurements.elevation);const methodName=m=>({"directional-prior-assisted-adaptive-probe":'restored adaptive probe (directional-prior assisted)',"simple-two-direction-optical-onset":'fast optical-onset experiment',"robust-breakpoint-fit":'six-trial breakpoint experiment'}[m]||m||'legacy/unknown learner');const axisEvidence=(name,m)=>{const saved=Number(m?.saved_utc_epoch_s),stamp=Number.isFinite(saved)?new Date(saved*1000).toISOString().replace('T',' ').replace('.000Z',' UTC'):'time unknown',verify=m?.last_verification,fine=m?.last_fine_tune,b=m?.backlash_characterization||{};return `${name}: ${methodName(b.method)}, saved ${stamp}, backlash ${b.measured?'measured in this run':`prior/seed (${b.source||'unverified'})`}, Verify ${verify?(verify.classification||'run'):'not run'}, Fine Tune ${fine?(fine.accepted?'accepted':'rolled back'):'not run'}`;};const measuredEntries=Object.entries(axisMeasurements).filter(([,v])=>v&&v.valid);const evidence=measuredEntries.map(([k,v])=>axisEvidence(k[0].toUpperCase()+k.slice(1),v));const profileState=cal.valid?'Complete measured profile':(measuredEntries.length===2?(cal.return_to_start_succeeded===false?'Measured pair retained; UNARMED because return-to-start failed':'Measured pair retained; combined profile not armed'):(measuredEntries.length?'Partial saved mapping':'No valid measured mapping'));document.getElementById('mappingSource').textContent=evidence.length?`${profileState}. ${evidence.join(' | ')}`:profileState;
       // A connected socket with stale encoder replies is not sufficient for a
       // calibrated probe or manual jog.  Keep Stop available, but make the
@@ -914,6 +1088,30 @@
         const centroid=drawObjectIdentityOverlay(object,selected);
         if (selected && state.ui_mode!=='live') { ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(centroid.x,centroid.y); ctx.stroke(); }
       });
+      const recovery = state.target_recovery;
+      if (recovery && recovery.remaining_seconds > 0) {
+        const [x,y,w,h] = recovery.bbox;
+        ctx.save();
+        ctx.strokeStyle = ctx.fillStyle = '#ffbf59';
+        ctx.setLineDash([5,4]);
+        ctx.strokeRect(x,y,w,h);
+        ctx.fillText('Reacquiring', x, Math.max(14,y-5));
+        ctx.restore();
+      }
+      const feature = (state.objects || []).find(o => o.track_id === state.selected_track_id);
+      if (feature && (headingDrag || state.heading_hint)) {
+        const x = feature.x, y = feature.y, ray = state.heading_hint;
+        const dx = headingDrag ? headingDrag.x*overlay.width-x : ray.dx*80;
+        const dy = headingDrag ? headingDrag.y*overlay.height-y : ray.dy*80;
+        const len = Math.hypot(dx,dy);
+        if (len >= 3) {
+          ctx.save(); ctx.translate(x,y); ctx.rotate(Math.atan2(dy,dx)); ctx.strokeStyle=ctx.fillStyle='#bd8cff';
+          ctx.lineWidth=2; ctx.setLineDash([3,5]); ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(len,0); ctx.stroke();
+          ctx.setLineDash([]);
+          for(let pos=Math.min(18,len);pos<=len;pos+=24){ctx.beginPath();ctx.moveTo(pos-6,-4);ctx.lineTo(pos,0);ctx.lineTo(pos-6,4);ctx.stroke();}
+          ctx.beginPath();ctx.arc(len,0,4,0,2*Math.PI);ctx.fill();ctx.restore();
+        }
+      }
       const held=state.hardware_loop?.manual_lock_hold;
       if(held){const size=Number(held.box_fraction||.12),w=overlay.width*size,h=overlay.height*size,x=held.x*overlay.width-w/2,y=held.y*overlay.height-h/2;ctx.strokeStyle='#bd8cff';ctx.fillStyle='#bd8cff';ctx.lineWidth=4;ctx.setLineDash([8,4]);ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);ctx.font='bold 14px system-ui';ctx.fillText('Manual — Center Here',x,Math.min(overlay.height-5,y+h+18));}
       if(roiStart&&roiCurrent){ctx.strokeStyle='#4cc9f0';ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.strokeRect(Math.min(roiStart.x,roiCurrent.x),Math.min(roiStart.y,roiCurrent.y),Math.abs(roiCurrent.x-roiStart.x),Math.abs(roiCurrent.y-roiStart.y));ctx.setLineDash([]);}
@@ -977,6 +1175,43 @@
     }
 
     let liveClickTimer=null,liveHoldTimer=null,liveHoldActive=false,suppressNextClick=false,lastHoldSend=0;
+    let headingDrawing=false, headingDrag=null, headingPointer=null;
+    const precisionCommand = () => {
+      const t=document.getElementById('precisionTolerance'), s=document.getElementById('precisionShake');
+      if(!t.reportValidity()) return;
+      send({action:'set_precision_track',enabled:document.getElementById('trackingAccuracy').value==='precision',
+            jitter_px:Number(t.value),shake_filter:s.checked});
+      delete t.dataset.pending; delete s.dataset.pending;
+    };
+    document.getElementById('trackingAccuracy').onchange=precisionCommand;
+    document.getElementById('precisionTolerance').oninput=e=>e.target.dataset.pending='1';
+    document.getElementById('precisionShake').onchange=e=>e.target.dataset.pending='1';
+    document.getElementById('precisionApply').onclick=precisionCommand;
+    document.getElementById('drawHeading').onclick=()=>{
+      headingDrawing=!headingDrawing; headingDrag=null;
+      document.getElementById('drawHeading').setAttribute('aria-pressed',String(headingDrawing));
+      drawOverlay();
+    };
+    for (const kind of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
+      overlay.addEventListener(kind,event=>{
+        if(!headingDrawing || (headingPointer!==null && event.pointerId!==headingPointer)) return;
+        event.stopImmediatePropagation(); event.preventDefault();
+        if(kind==='pointerdown'){
+          headingPointer=event.pointerId; suppressNextClick=false; overlay.setPointerCapture(event.pointerId);
+          headingDrag=normalizedPointer(event);
+        } else if(headingPointer===null) return;
+        else if(kind==='pointermove') headingDrag=normalizedPointer(event);
+        else {
+          const feature=(state.objects||[]).find(o=>o.track_id===state.selected_track_id);
+          if(kind==='pointerup' && feature){
+            const p=normalizedPointer(event), dx=p.x*overlay.width-feature.x, dy=p.y*overlay.height-feature.y;
+            if(Math.hypot(dx,dy)>=3) send({action:'set_heading_hint',dx,dy});
+          }
+          headingDrawing=false; headingDrag=null; headingPointer=null; suppressNextClick=kind==='pointerup';
+        }
+        drawOverlay();
+      },true);
+    }
     function normalizedPointer(event){const rect=overlay.getBoundingClientRect();return{x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))};}
     function liveFeatureClick(event,center){
       const rect=overlay.getBoundingClientRect(),x=(event.clientX-rect.left)/rect.width,y=(event.clientY-rect.top)/rect.height;
@@ -1111,7 +1346,7 @@
     document.getElementById('alignEncoderToTarget').onclick=()=>send({action:'align_encoder_marker_to_selected_target'});
     document.getElementById('hilSpan').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('hilSpanButton').onclick=()=>{const e=document.getElementById('hilSpan');send({action:'set_hil_display_span',value:Number(e.value)});delete e.dataset.pending;};
-    document.getElementById('hilLossMode').onchange=e=>{e.target.dataset.pending='1';document.getElementById('hilCoast').disabled=e.target.value==='stop'||e.target.disabled;};
+    document.getElementById('hilLossMode').onchange=e=>{e.target.dataset.pending='1';};
     document.getElementById('hilCoast').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('hilLossButton').onclick=()=>{const m=document.getElementById('hilLossMode'),c=document.getElementById('hilCoast');send({action:'set_hil_loss_behavior',mode:m.value,coast_seconds:Number(c.value)});delete m.dataset.pending;delete c.dataset.pending;};
     ['controlPreset','predictionHorizon','proportionalLead','derivativeDamping','correctionDeadband'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');
@@ -1122,6 +1357,8 @@
     document.getElementById('loadDynamicProfile').onclick=()=>{const name=document.getElementById('dynamicProfileSelect').value;if(name&&confirm(`Load Dynamic Tracking profile "${name}" and apply every setting in this menu?`))send({action:'load_dynamic_tracking_profile',name});};
     ['approachTaperEnabled','approachZonePx','approachMinimumScale','approachExponent','approachRampUp','approachRampDown'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');
     document.getElementById('approachTaperApply').onclick=()=>{const enabled=document.getElementById('approachTaperEnabled'),zone=document.getElementById('approachZonePx'),minimum=document.getElementById('approachMinimumScale'),exponent=document.getElementById('approachExponent'),rampUp=document.getElementById('approachRampUp'),rampDown=document.getElementById('approachRampDown');send({action:'set_hil_approach_taper',enabled:enabled.checked,zone_px:Number(zone.value),minimum_scale:Number(minimum.value),exponent:Number(exponent.value),ramp_up_seconds:Number(rampUp.value),ramp_down_seconds:Number(rampDown.value)});[enabled,zone,minimum,exponent,rampUp,rampDown].forEach(e=>delete e.dataset.pending);};
+    document.getElementById('motionCoordination').onchange = event =>
+      send({action:'set_motion_coordination', mode:event.target.value});
     ['dominantAxisPriorityEnabled','dominantAxisSwitchRatio','secondaryAxisScale'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');
     document.getElementById('axisPriorityApply').onclick=()=>{const enabled=document.getElementById('dominantAxisPriorityEnabled'),ratio=document.getElementById('dominantAxisSwitchRatio'),secondary=document.getElementById('secondaryAxisScale');send({action:'set_hil_axis_priority',enabled:enabled.checked,switch_ratio:Number(ratio.value),secondary_axis_scale:Number(secondary.value)});[enabled,ratio,secondary].forEach(e=>delete e.dataset.pending);};
     document.getElementById('initialTrajectoryEnabled').onchange=e=>e.target.dataset.pending='1';document.getElementById('initialTrajectoryWindow').onchange=e=>e.target.dataset.pending='1';document.getElementById('initialTrajectoryApply').onclick=()=>{const enabled=document.getElementById('initialTrajectoryEnabled'),windowElement=document.getElementById('initialTrajectoryWindow');send({action:'set_initial_trajectory_learning',enabled:enabled.checked,window_seconds:Number(windowElement.value)});delete enabled.dataset.pending;delete windowElement.dataset.pending;};

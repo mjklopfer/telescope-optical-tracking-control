@@ -1,0 +1,106 @@
+[
+  {
+    "width": 1280,
+    "height": 960,
+    "lock": true,
+    "build": "tools.vision_dashboard",
+    "processed_fps": 1.38,
+    "median_ms": {}
+  },
+  {
+    "width": 1280,
+    "height": 960,
+    "lock": true,
+    "build": "vision_candidate",
+    "processed_fps": 3.05,
+    "median_ms": {
+      "capture_and_metadata": 0.04,
+      "camera_controls_and_transform": 0.02,
+      "brightness": 7.55,
+      "frame_motion_and_audit": 42.03,
+      "tracking_and_lock": 191.05,
+      "mount_and_exposure_lock": 0.04,
+      "preview_jpeg": 36.49,
+      "focus": 46.73,
+      "publication_prep": 0.25
+    }
+  },
+  {
+    "width": 1280,
+    "height": 960,
+    "lock": false,
+    "build": "tools.vision_dashboard",
+    "processed_fps": 1.94,
+    "median_ms": {}
+  },
+  {
+    "width": 1280,
+    "height": 960,
+    "lock": false,
+    "build": "vision_candidate",
+    "processed_fps": 7.49,
+    "median_ms": {
+      "capture_and_metadata": 0.04,
+      "camera_controls_and_transform": 0.02,
+      "brightness": 7.21,
+      "frame_motion_and_audit": 40.93,
+      "tracking_and_lock": 0.1,
+      "mount_and_exposure_lock": 0.04,
+      "preview_jpeg": 36.51,
+      "focus": 46.55,
+      "publication_prep": 0.26
+    }
+  },
+  {
+    "width": 640,
+    "height": 480,
+    "lock": true,
+    "build": "tools.vision_dashboard",
+    "processed_fps": 5.25,
+    "median_ms": {}
+  },
+  {
+    "width": 640,
+    "height": 480,
+    "lock": true,
+    "build": "vision_candidate",
+    "processed_fps": 11.28,
+    "median_ms": {
+      "capture_and_metadata": 0.04,
+      "camera_controls_and_transform": 0.02,
+      "brightness": 2.77,
+      "frame_motion_and_audit": 20.98,
+      "tracking_and_lock": 40.98,
+      "mount_and_exposure_lock": 0.04,
+      "preview_jpeg": 9.39,
+      "focus": 11.75,
+      "publication_prep": 0.22
+    }
+  },
+  {
+    "width": 640,
+    "height": 480,
+    "lock": false,
+    "build": "tools.vision_dashboard",
+    "processed_fps": 6.85,
+    "median_ms": {}
+  },
+  {
+    "width": 640,
+    "height": 480,
+    "lock": false,
+    "build": "vision_candidate",
+    "processed_fps": 21.94,
+    "median_ms": {
+      "capture_and_metadata": 0.04,
+      "camera_controls_and_transform": 0.02,
+      "brightness": 2.45,
+      "frame_motion_and_audit": 20.72,
+      "tracking_and_lock": 0.11,
+      "mount_and_exposure_lock": 0.05,
+      "preview_jpeg": 9.44,
+      "focus": 10.95,
+      "publication_prep": 0.23
+    }
+  }
+]

@@ -8,6 +8,7 @@ without either dependency still start normally.
 from __future__ import annotations
 
 import glob
+from collections import deque
 from fractions import Fraction
 import os
 from pathlib import Path
@@ -19,6 +20,95 @@ import time
 
 import cv2
 import numpy as np
+
+
+class CameraFrameBuffer:
+    """Continuously drain one device. Each consumer can skip to its newest frame."""
+
+    def __init__(self, device, source):
+        self.device = device
+        self.source = source
+        self.frames = deque(maxlen=3)
+        self.ready = threading.Condition()
+        self.io_lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.error = None
+        self.worker = threading.Thread(target=self._run, name='camera-acquisition', daemon=True)
+        self.worker.start()
+
+    def _read(self):
+        with self.io_lock:
+            if self.source == 'picamera2':
+                request = self.device.capture_request(wait=2.0)
+                try:
+                    return request.make_array('main').copy(), dict(request.get_metadata())
+                finally:
+                    request.release()
+            ok, frame = self.device.read()
+            if not ok:
+                raise OSError(getattr(self.device, 'last_error', None) or 'Camera returned no frame')
+            metadata = dict(self.device.metadata) if self.source in ('zwoasi', 'picamera') else {}
+            if self.source == 'zwoasi':
+                metadata['sdk_read_ms'] = getattr(self.device, 'sdk_read_ms', None)
+            return frame.copy(), metadata
+
+    def _run(self):
+        sequence = failures = 0
+        times = deque(maxlen=256)
+        try:
+            while not self.stopping.is_set():
+                try:
+                    image, metadata = self._read()
+                except OSError:
+                    failures += 1
+                    if self.source != 'zwoasi' or failures > 5:
+                        raise
+                    self.stopping.wait(.05)
+                    continue
+                failures = 0
+                stamp = time.monotonic_ns()
+                sequence += 1
+                times.append(stamp)
+                while len(times) > 2 and stamp - times[1] >= 3000000000:
+                    times.popleft()
+                fps = (len(times)-1)*1e9/(stamp-times[0]) if stamp > times[0] else None
+                with self.ready:
+                    self.frames.append((sequence, stamp, image, metadata, fps))
+                    self.ready.notify_all()
+        except Exception as error:
+            with self.ready:
+                self.error = error
+                self.ready.notify_all()
+
+    def latest(self, after, timeout=.25):
+        with self.ready:
+            self.ready.wait_for(lambda: self.error is not None or self.stopping.is_set()
+                                or (self.frames and self.frames[-1][0] > after), timeout)
+            if self.error is not None:
+                raise self.error
+            if not self.stopping.is_set() and self.frames and self.frames[-1][0] > after:
+                return self.frames[-1]
+            return None
+
+    def control(self, method, *args):
+        with self.io_lock:
+            if self.stopping.is_set():
+                raise RuntimeError('Camera is closing')
+            return getattr(self.device, method)(*args)
+
+    def close(self):
+        self.stopping.set()
+        with self.ready:
+            self.ready.notify_all()
+        self.worker.join()
+        with self.io_lock:
+            if self.source == 'picamera2':
+                try:
+                    self.device.stop()
+                finally:
+                    self.device.close()
+            else:
+                self.device.release()
 
 
 CAMERA_ROLES = (
@@ -630,13 +720,20 @@ class ZwoCapture:
                 }
                 self.last_error = None
                 return True, frame
+            read_started = time.monotonic()
             exposure = self.camera.get_control_value(self.asi.ASI_EXPOSURE)[0]
             timeout = max(750, int(exposure / 1000 * 2 + 500))
+            wait_started = time.monotonic()
             frame = self.camera.capture_video_frame(timeout=timeout)
+            wait_ended = time.monotonic()
             self.metadata = {
                 'ExposureTime': exposure,
                 'AnalogueGain': self.camera.get_control_value(self.asi.ASI_GAIN)[0],
                 'DroppedFrames': self.camera.get_dropped_frames(),
+            }
+            self.sdk_read_ms = {
+                'frame_wait': round((wait_ended - wait_started) * 1000, 3),
+                'metadata': round(((wait_started - read_started) + (time.monotonic() - wait_ended)) * 1000, 3),
             }
             self.last_error = None
             return True, frame

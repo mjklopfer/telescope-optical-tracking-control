@@ -6,6 +6,8 @@ working camera or tracker from a package name alone: the preflight tool checks
 the actual import, OpenCV symbols and camera backends available to the running
 Python interpreter.
 
+The December 1 deployed build uses the existing Python threading, NumPy and OpenCV dependencies for acquisition buffering and preview. The operator menu requires JavaScript in the browser. For a runtime check, compare successive raw sequence numbers and processed frame IDs on `/api/status` while a viewer requests `/video_feed`. The [integrated Pi test](evidence/2026-12-01-camera-throughput/README.md) gives the camera mode, workload and measured rates.
+
 ## Required for every dashboard installation
 
 - Supported Python: 3.10 or newer.

@@ -1,4 +1,4 @@
-# Telescope Optical Tracking Control
+# Celestron Telescope Optical Tracking Control
 
 Optical tracking for a Celestron Wi-Fi GoTo mount using a Raspberry Pi.
 
@@ -34,16 +34,9 @@ host:
 - synthetic Moon, moving-object, transfer-function and hybrid test modes;
 - JSONL audit logging, telemetry charts and API/MCP observation endpoints.
 
-Current automated verification on the deployed Pi: **189 tests discovered, 187 passed, and 2
-optional OpenCV-contrib tracker tests skipped**. The built-in Template and
-threshold trackers remain available when optional KCF/MOSSE/CSRT symbols are
-not installed.
+At **1280×960**, the Raspberry Pi 3B+ with a ZWO ASI120MM Mini and 50 mm spotter delivered **8.43 preview FPS** over the LAN during a 30-second vector-tracking run. The camera worker acquired **13.99 FPS** and the tracker processed **8.47 FPS** (median rates, 15 FPS requested). The earlier serial build delivered about **1.5 processed FPS** with a full-resolution template lock. The selected camera now feeds a three-frame buffer. Tracking takes the newest image, and viewers share an on-demand JPEG of the processed frame. [Measurements and run traces](docs/evidence/2026-12-01-camera-throughput/README.md)
 
-The remaining work is controller refinement and release validation—not initial
-proof of concept. In particular, the static-target closeout brake needs physical
-acceptance, and smooth lunar/stellar/planetary or other slowly moving targets
-still need the planned observed-vector/native-rate controller. See
-[`TODO.md`](TODO.md) for the authoritative queue.
+Coordinated vector tracking is the default. **Independent axes** remains available beside Start Tracking. In one bounded intercept, vertical error fell from +82.5 to +9.6 pixels without crossing zero. The later diagonal run improved throughput but finished about 85 pixels from center. The next comparison repeats matched approaches along each calibrated mount axis. Sustained moving-target acceptance and celestial arc guidance remain open. [Tracking plan](docs/VECTOR-TRACKING-IMPLEMENTATION-PLAN.md)
 
 ## How the two projects fit together
 
@@ -71,7 +64,7 @@ connects to the Control Bridge rather than opening a second telescope socket.
 
 ![Live camera, encoder marker and controls](docs/images/live-camera-encoder-controls.png)
 
-The live workspace combines the selected target, fixed aim point,
+Choose a task in **Settings**. For tuning, select **Dynamic Tracking Parameters**, then choose an **Adjustment**. The screenshots illustrate a demonstrated session from the earlier layout. The live workspace combines the selected target, fixed aim point,
 encoder-reported marker, current encoder values, manual pointing controls and
 camera-specific settings. Preview mirror/flip controls change the operator view
 and tracking image together; separate jog-button reversal switches affect only
@@ -223,13 +216,13 @@ changes, mapping, tracking, link recovery and Emergency Stop.
   Binned/resampled modes require explicit backend geometry rather than a guess.
 - Finite targets accumulate only until fresh encoder motion is observed, then
   rebase from that feedback.
-- A per-axis capture brake currently holds inside a 20-pixel-equivalent radius
-  and releases beyond 30 pixels to suppress an extra coarse final step.
-- The capture brake is static-target containment. Smooth coherent target motion
-  still requires the planned observed-vector/feed-forward and low native-rate
-  hybrid controller.
-- Lost-target handling freezes or briefly coasts according to the selected
-  policy; it does not blindly hunt arbitrary image points.
+- A static target engages capture braking at 20 pixels and releases at 30.
+  Coordinated mode applies these radii to the whole error vector and releases
+  the hold when measured drift calls for motion. Independent mode brakes each
+  axis separately.
+- A brief optical dropout can recover within the selected interval. At timeout
+  the dashboard clears the lock and stops optical tracking. The operator
+  selects a target to start again while the motor link stays available.
 - Tracking profiles never rewrite the measured camera-to-mount matrix.
 
 ## API and diagnostics
@@ -260,7 +253,7 @@ The automated tests use simulated adapters and do not move telescope hardware:
 python -m unittest discover
 ```
 
-Latest result: **189 tests; 187 passed, 2 optional tracker skips**. Reusable
+December 1 result on both the workstation and Pi (isolated test directory): **212 tests discovered, 210 passed, two optional tracker tests skipped**. Reusable
 physical/synthetic test evidence is cataloged in
 [`docs/TEST-CATALOG.md`](docs/TEST-CATALOG.md).
 Sanitized, schema-correct examples of the measured ZWO/50 mm camera mapping and
@@ -284,8 +277,8 @@ changing the optical train, camera orientation or field of view.
 ## Current release gates
 
 - physically accept the new closeout capture brake;
-- implement smooth observed-vector/native-rate tracking for coherent moving
-  targets;
+- validate finite-position drift following on the mount and evaluate continuous
+  native rates for very slow drift;
 - complete sustained non-zenith closed-loop and forced link-recovery runs;
 - implement discovery-backed named telescope profiles and the scope-selector
   popup for legacy, modern, wired/ESP32 and multiple-scope deployments;

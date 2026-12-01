@@ -1,7 +1,9 @@
 import unittest
+import threading
+import numpy as np
 from unittest.mock import patch
 
-from camera_sources import (LegacyPiCapture, ZwoCapture,
+from camera_sources import (CameraFrameBuffer, LegacyPiCapture, ZwoCapture,
                             enumerate_legacy_picamera, enumerate_zwo_cameras)
 
 
@@ -127,6 +129,38 @@ class FakeLegacyModule:
 
 
 class CameraSourceTests(unittest.TestCase):
+    def test_buffer_drains_camera_while_consumer_holds_an_older_frame(self):
+        class Device:
+            def __init__(self):
+                self.image = np.zeros((8, 8), np.uint8)
+                self.advance = threading.Semaphore(1)
+                self.released = False
+
+            def read(self):
+                if not self.advance.acquire(timeout=1):
+                    return False, None
+                self.image += 1
+                return True, self.image
+
+            def release(self):
+                self.released = True
+
+        device = Device()
+        buffer = CameraFrameBuffer(device, 'v4l2')
+        try:
+            first = buffer.latest(0, timeout=1)
+            for _ in range(5):
+                device.advance.release()
+            last = buffer.latest(5, timeout=1)
+            self.assertEqual((first[0], last[0]), (1, 6))
+            self.assertGreater(last[1], first[1])
+            self.assertEqual((int(first[2][0, 0]), int(last[2][0, 0])), (1, 6))
+            self.assertEqual(len(buffer.frames), 3)
+        finally:
+            device.advance.release()
+            buffer.close()
+        self.assertTrue(device.released)
+
     @patch('camera_sources.subprocess.run')
     def test_legacy_picamera_inventory_and_capture(self, run):
         run.return_value.stdout = 'supported=1 detected=1, libcamera interfaces=0\n'

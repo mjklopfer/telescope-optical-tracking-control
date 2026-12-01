@@ -5,7 +5,11 @@ initial values for the **Dynamic Tracking Parameters** menu. The estimator is a
 tuning aid, not an autonomous authority to move the telescope or silently
 replace a working profile.
 
-## Straight current status
+## December 1 vector evidence
+
+Two recorded [vector intercepts](evidence/2026-12-01-camera-throughput/README.md) include pixel errors, commanded target, speed profile, encoder positions and frame age. One entered the capture radius. The diagonal run stayed substantially off center. The trials used different features and approach directions and cannot establish a braking gain improvement. Use matched starts and synchronized image/encoder samples before fitting gains. The older Candidate A/B tuning data below applies to independent-axis motion.
+
+## Available measurement paths
 
 The dashboard already publishes enough *live* state to observe an instrumented
 tracking run:

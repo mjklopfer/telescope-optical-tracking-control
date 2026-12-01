@@ -1,6 +1,10 @@
 # Project status and AI handoff
 
-Status date: **November 30, 2026**
+## December 1 tracking checkpoint
+
+The deployed vector controller uses a measured image-to-mount mapping, short-window drift estimation and bounded optical reacquisition. Independent-axis tracking remains available. ZWO, Picamera2, legacy Picamera and V4L2 share the acquisition buffer for the selected camera. Full-resolution ZWO hardware and the desktop/mobile-width dashboard have been exercised. The other buffered camera backends still need physical validation.
+
+At 1280×960 the second run acquired 13.99 FPS, processed 8.47 FPS and delivered 8.43 MJPEG FPS. Median frame age at publication was 145 ms. The diagonal target remained roughly 80–85 pixels off center even as the controller sent corrections. The earlier primarily vertical run stayed locked and entered the capture radius. Use the [paired traces and test conditions](evidence/2026-12-01-camera-throughput/README.md) for the next encoder/image timing comparison. Full discovery on both the workstation and the Pi ran 212 tests each. Each environment passed 210 and skipped two optional tracker cases. The Pi tests used an isolated data directory and the dashboard service interpreter.
 
 ## November 30 camera-control and vector clarification
 
@@ -20,10 +24,9 @@ Status date: **November 30, 2026**
 - The current finite-position correction already converts the image error
   through the measured 2x2 mapping and scales the resulting azimuth/elevation
   components as one bounded vector. Selectable Vector Output Methods,
-  continuous native-rate/hybrid vector output, observed moving-object bias,
-  G-code-style short-vector-to-arc blending and celestial motion priors remain
-  documented implementation work; recent vector commits specified that design
-  but did not implement those selectors.
+  continuous native-rate/hybrid vector output, velocity-continuous segment
+  joins and celestial priors remain planned. The December 1 local controller
+  already biases its finite waypoints using credible observed motion.
 
 This is the authoritative technical handoff for the repository. Read this file,
 [`../TODO.md`](../TODO.md), and [`TEST-CATALOG.md`](TEST-CATALOG.md) before
@@ -74,8 +77,7 @@ convergence. They overshoot, reverse near intercept and retain nonzero residual
 error, so the Dynamic Tracking Parameters controller adds finite
 target-step taper, acceleration/deceleration ramps, derivative braking,
 deadband, vibration filtering and backlash-phase telemetry. Software and Pi
-tests pass; physical tuning/acceptance remains pending. The controls are now a
-collapsed, full-width menu. Named profiles persist the full dynamic-control
+tests pass; physical tuning/acceptance remains pending. The controls are under **Settings → Dynamic Tracking Parameters → Adjustment**. Named profiles persist the full dynamic-control
 set, including rate limit, prediction, vibration, lost-lock and optional travel
 boundary; loading a boundary intentionally rebases it from fresh encoders.
 The active profile name and its complete values now restore after the
@@ -169,11 +171,9 @@ camera restarted normally, but the telescope accepted TCP without returning AUX
 motor replies even after a clean 25-second client/Bridge shutdown. Treat that
 as an upstream telescope/AUX recovery condition, not a dashboard-camera failure.
 
-The brake is for static closeout. Smooth Moon/star/planet or other coherent
-moving-target following still requires automatic observed-vector/feed-forward
-motion and the planned low-native-rate hybrid controller. Until then, a slow
-target can traverse the capture/release hysteresis and receive discrete
-corrections rather than a continuous baseline rate.
+The November 30 brake was designed for static closeout. The local vector build
+releases it for credible measured drift. Low-rate motion below the short-window
+jitter threshold and sustained celestial following still require validation.
 
 The latest Verify exposed a separate release blocker: a feature-ROI approaching
 the frame boundary could clamp visually and shift its centroid. The deployed
@@ -240,7 +240,7 @@ or WiFly configuration logic here.
 ## Current architecture
 
 ```text
-camera backend -> capture worker -> tracker/centroid -> control law
+camera backend -> acquisition worker -> three-frame buffer -> tracker/centroid -> control law
       |                                                   |
       +---------------- browser MJPEG/status ------------+
                                                           |

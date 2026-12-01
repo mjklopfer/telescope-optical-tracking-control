@@ -1,11 +1,46 @@
 # Test and reusable-tool catalog
 
-Status date: **November 30, 2026**
+Status date: **December 1, 2026**
 
-This catalog identifies the test code that must remain reusable. Generated logs,
-captures and local credentials are intentionally excluded from Git.
+This catalog identifies the test code that must remain reusable. Reviewed run excerpts and profiles are retained under `docs/evidence/` and `examples/`. Full runtime logs, local configuration and credentials stay outside Git.
 
 ## Automated suite
+
+### Physical reference for comparison
+
+On December 1, 2026, the operator confirmed that a stationary feature stayed
+selected during a vector correction with the ZWO ASI120MM Mini and 50 mm
+spotter scope. Between 12:21:34 and 12:22:40 p.m. Pacific, the dashboard
+entered optical recovery twice and recorded zero terminal expirations or
+target reselections. The interval ended when the operator raised the slew
+ceiling from 0.0753 to 1.010633 degrees/s with tracking still enabled.
+Use the lower ceiling to repeat this lock-retention test. Centering accuracy,
+overshoot and moving-target interception need separate measurements.
+
+- [Run settings, calibration matrix, build hash and evidence interval](evidence/2026-12-01-static-target-vector/run.json)
+- [Repeatable vector tuning profile](evidence/2026-12-01-static-target-vector/dynamic-profile.json)
+- [Timestamped Pi audit excerpt, including camera exposure and gain](evidence/2026-12-01-static-target-vector/events.jsonl)
+
+### Dashboard regressions
+
+The two [full-resolution live runs](evidence/2026-12-01-camera-throughput/README.md#buffered-live-runs-on-the-zwo-asi120mm-mini-50-mm-spotter) include sampled commands, image errors, encoder feedback, processing times and measured MJPEG intervals. Reuse the JSON traces to compare latency and settling. The second run improved throughput and failed diagonal convergence. The dashboard suite covers slow-frame scene corroboration, diagonal template matching and ramp reset on capture braking. The camera-source suite checks that acquisition continues with a slow reader and that reused camera buffers cannot mutate an earlier frame.
+
+The [Pi frame-rate investigation](evidence/2026-12-01-camera-throughput/README.md)
+records locked and unlocked frame-loop replays at two resolutions.
+`test_histogram_statistics_match_pixel_reductions` checks the luminance metrics
+and focus calculation against direct pixel reductions.
+
+The December 1 local vector regressions live in `test_vision_dashboard.py`.
+Run `python -m unittest test_vision_dashboard.VisionDashboardTests.test_vector_dispatch_catches_drift_and_coasts_only_for_configured_loss_window`
+for moving-target dispatch through a brief dropout. The same class includes
+`test_expired_lock_discards_even_a_perfect_late_match` and
+`test_loss_timeout_stops_optical_output_when_no_more_frames_arrive` for the
+terminal deadline. The physical comparison and required evidence are in the
+[tracking implementation plan](VECTOR-TRACKING-IMPLEMENTATION-PLAN.md).
+December 1 full discovery on the workstation and in an isolated checkout on the Pi ran 212 tests in each environment. Both passed 210 and skipped two optional tracker cases.
+On the deployed Pi's Python 3.7 runtime, four isolated cases passed covering
+vector dispatch through a dropout, direction changes and rejection of apparent
+motion caused by mount travel, late matches, and expiry after frames stop.
 
 Run all tests from the repository root:
 

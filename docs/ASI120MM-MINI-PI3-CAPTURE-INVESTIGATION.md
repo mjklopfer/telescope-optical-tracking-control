@@ -1,6 +1,6 @@
 # ASI120MM Mini on Raspberry Pi 3B+ capture investigation
 
-Status date: **November 29, 2026**
+Transport investigation through November 29, 2026. The [December 1 integrated benchmarks](evidence/2026-12-01-camera-throughput/README.md) cover the subsequent buffered dashboard with live mount commands.
 
 This is the durable hardware and test record for the ZWO capture problem. It
 separates camera enumeration, occasional recovered frames, and genuinely useful
@@ -16,7 +16,7 @@ continuous video. A driver seeing the camera is not a video-pass result.
 | Allsky compatibility/recovery capture | **Works slowly; diagnostic only** |
 | Normal ZWO SDK continuous video | **Host-dependent: passes on Configuration B; fails on Configuration A** |
 | INDI/KStars live video | **Failed on Configuration A; not yet retested on Configuration B** |
-| ZWO source suitable for optical tracking | **Live dashboard integration passes on Configuration B; closed-loop motor tracking remains** |
+| ZWO source suitable for optical tracking | **Live optical correction demonstrated on Configuration B. Sustained moving-target and repeatable diagonal convergence tests remain open.** |
 | CSI/Picamera2 and generic USB/UVC camera support | **Must remain independent and usable** |
 
 The camera and cable are no longer the core blocker. The same ASI120MM Mini and

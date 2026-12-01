@@ -1,0 +1,110 @@
+{
+  "result": "Operator confirmed stationary target retained through brief optical reacquisition",
+  "start_utc": "2026-12-01T20:21:34Z",
+  "end_utc_exclusive": "2026-12-01T20:22:40Z",
+  "elapsed_seconds": 66.41,
+  "end_reason": "Operator raised the slew ceiling while tracking remained enabled",
+  "audit_file": "vision-audit-20261201T201554Z-20003.jsonl",
+  "controller_sha256": "b2995f2fbcfa54d791389daadfd1635afd8b54b9615cf017d7b0c91e6246e2b9",
+  "event_counts": {
+    "command_completed": 1,
+    "camera_image_sample": 58,
+    "optical_recovery_started": 2,
+    "live_backlash_optically_engaged": 2,
+    "command_requested": 1
+  },
+  "terminal_expirations": 0,
+  "operator_selection": {
+    "action": "set_feature_point",
+    "box_fraction": 0.12,
+    "x": 0.18025457552785784,
+    "y": 0.7173480771245533
+  },
+  "camera_device": "zwoasi:0",
+  "camera_mode": {
+    "width": 640,
+    "height": 480,
+    "fps": 30.0
+  },
+  "estimated_processed_fps_from_run_samples": 5.15,
+  "feature_lock_size_fixed": true,
+  "aim_mode": "center",
+  "settings_at_selection": {
+    "camera_auto_exposure": true,
+    "camera_exposure_strategy": "integrate",
+    "camera_manual_exposure_us": 10000,
+    "camera_manual_gain": 1,
+    "feature_algorithm": "TEMPLATE",
+    "hil_dispatch_rate_hz": 4.0,
+    "hil_feedback_timeout_seconds": 10.0,
+    "hil_max_tracking_slew_deg_s": 0.0753,
+    "image_curve": {
+      "black": 0,
+      "gamma": 1.0,
+      "white": 255
+    },
+    "image_orientation": {
+      "horizontal_reversed": false,
+      "vertical_reversed": false
+    },
+    "maximum_candidates": 20,
+    "minimum_contour_area": 2.0,
+    "polarity": "bright",
+    "target_lock_exposure_enabled": true,
+    "target_lock_exposure_timeout_seconds": 30.0,
+    "threshold": 160,
+    "tracking_mode": "feature-roi"
+  },
+  "active_tuning_profile_name": "Independent Axis Candidate B - Dominant First",
+  "runtime_method": "vector",
+  "settings_provenance": "Audit at selection and next ceiling-change event, saved tuning profile, and subsequent API readback. No methodology or tuning change was recorded between selection and readback apart from the later slew ceiling.",
+  "calibration_from_followup_readback": {
+    "width": 640,
+    "height": 480,
+    "status": "loaded",
+    "valid": true,
+    "matrix_px_per_degree": [
+      [
+        -444.0526341143164,
+        -48.8147858621366
+      ],
+      [
+        47.63222026192145,
+        339.6285996224695
+      ]
+    ],
+    "inverse_degrees_per_pixel": [
+      [
+        -0.00228724891372185,
+        -0.00032874606573430015
+      ],
+      [
+        0.00032078200767940245,
+        0.0029904987570019154
+      ]
+    ],
+    "image_horizontal_reversed": false,
+    "image_vertical_reversed": false
+  },
+  "axis_source_resolutions": {
+    "azimuth": [
+      640,
+      480
+    ],
+    "elevation": [
+      640,
+      480
+    ]
+  },
+  "optical_recovery_seconds": 1.0,
+  "next_setting_change": {
+    "event": "tracking_slew_ceiling_changed",
+    "monotonic_ns": 55451136728663,
+    "origin": "operator",
+    "previous_deg_s": 0.0753,
+    "requested_deg_s": 1.010633,
+    "tracking_remains_enabled": true,
+    "utc": "2026-12-01T20:22:40Z",
+    "utc_epoch_s": 1796156560.5465457
+  }
+}

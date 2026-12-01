@@ -1,11 +1,15 @@
 # Camera failure paths and recovery evidence
 
-Status date: **November 30, 2026**
+Updated December 1, 2026.
 
 This file records observed camera failures, how to distinguish them, and the
 least disruptive recovery. A running dashboard process is not proof of live
 video. A cached recovery message is not proof either: the frame sequence must
 advance across several reads.
+
+## Distinguishing acquisition, tracking and preview
+
+On the selected hardware camera compare successive `raw_frame_sequence` and processed `frame` values from `GET /api/status`. A rising raw sequence with a slower processed sequence means acquisition is advancing. Inspect `pipeline_ms` and `frame_age_at_publication_ms` to locate processing delays. An increasing `raw_frames_skipped` counts buffered frames the consumer bypassed. SDK transport drops have their own counter. `preview_fps` can be empty when nobody requests JPEGs. Compare a single frame or an active viewer with these counters before attempting camera recovery. [Worked example](evidence/2026-12-01-camera-throughput/README.md)
 
 ## Common evidence
 

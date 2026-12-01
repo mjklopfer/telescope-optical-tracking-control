@@ -1,5 +1,9 @@
 # Active work ledger
 
+## December 1 vector tracking
+
+The dashboard and camera changes are deployed. The 1280×960 buffered ZWO run sustained a median 8.47 processed FPS. One physical intercept entered the capture radius and the diagonal comparison failed to converge. Documented next steps are matched axis runs, encoder/image timing comparison and a sustained moving-target trial. [Run evidence](evidence/2026-12-01-camera-throughput/README.md) · [Tracking plan](VECTOR-TRACKING-IMPLEMENTATION-PLAN.md)
+
 ## Future hardware correction path
 
 - **Pending:** optional ST-4-style guide corrections through the guide-output
@@ -10,7 +14,7 @@
   firmware must own tracking and anti-backlash; the dashboard emits bounded
   correction pulses only and disables application backlash compensation.
 
-Updated: 2026-11-30
+## Stabilization decisions first recorded November 30
 
 This ledger captures requests made during the current stabilization run so they
 are not lost while another fix is in progress. `Implemented` means code exists
@@ -23,14 +27,14 @@ explicitly says so.
 | Purple manual box | Implemented, live recheck pending | Hold freezes corrections; drag moves the manual point; release reseeds the feature tracker. Add explicit command/result status. |
 | Center selected point | Backend command exists; physical result unverified | Last command was accepted during a motor-link disruption. Add visible commanded/waiting/correcting/failure state and retest with fresh encoders. |
 | Finite mapped pixel-offset GoTo without continued feature recognition | Pending | Distinct from optical reseed/tracking; retain as an explicit future operation. |
-| Keep vibration, lost-lock and optional session-origin travel bound in mainline | Verified in code and deployed | UI controls, backend setters, filtering/reacquisition and travel clamp remain wired in the collapsed Dynamic Tracking Parameters menu. Physical tuning remains pending. |
+| Keep vibration, lost-lock and optional session-origin travel bound in mainline | Verified in code and deployed | UI controls, backend setters, filtering/reacquisition and travel clamp remain wired under Settings → Dynamic Tracking Parameters. Physical tuning remains pending. |
 | Group image curve with candidate detector controls | Implemented | Consolidated under Detection and tracking image processing. |
 | Make Verify/Fine Tune behavior truthful | Implemented UI/dispatch; physical acceptance pending | Verify and ordinary Fine Tune use the adaptive probe; the preserved six-trial refinement is explicitly experimental. The UI names missing prerequisites and tracking-active lockout instead of silently ignoring Run. |
 | Load and verify saved calibration profiles | Implemented; physical recheck pending | Latest profile auto-load and timestamped history selection exist. Verify does not silently replace the saved measurement. |
 | Retain calibration history for ten days | Implemented | Timestamped calibration snapshots are retained and exposed to the UI; expiry/history behavior remains covered by tests. |
 | Clarify Celestron slew levels 1–9 | Implemented | General Celestron scale; displayed degrees/second are labeled approximate implementation references that vary by mount and load. |
 | Separate motor-link status from optical correction authorization | Implemented and deployed | Tracking state now requires a current credible visible lock; the motor/encoder link remains independently supervised. |
-| Dynamic near-center response control | Implemented containment; physical acceptance pending | Finite-target taper, ramps, PD/deadband, vibration and backlash-phase status are deployed. A correction accumulates until fresh encoder motion, then rebases from feedback. A 20/30-pixel-equivalent capture/release brake now suppresses the observed extra final AZ/EL step. Native rate-band hybrid and coherent moving-target baseline remain TODO. |
+| Dynamic near-center response control | Implemented containment; physical acceptance pending | Finite-target taper, ramps, PD/deadband, vibration and backlash-phase status are deployed. A correction accumulates until fresh encoder motion, then rebases from feedback. A 20/30-pixel-equivalent capture/release brake now suppresses the observed extra final AZ/EL step. Native rate-band control and physical acceptance of the implemented drift estimate remain open. |
 | Save/load complete Dynamic Tracking parameter profiles | Implemented; restart proof passed | Named JSON profiles round-trip controller, prediction, dominant-axis priority, vibration, lost-lock, rate-limit and travel-bound settings. The active name and exact Candidate B values restore after PositionController startup; loading an enabled bound rebases from fresh encoders. |
 | Start independent-axis acquisition on the larger calibrated error | Implemented and deployed; physical A/B pending | Candidate B compares mount-space AZ/EL error, uses 1.15 switch hysteresis and initially suppresses the secondary axis. Current priority is exposed in telemetry. It is not coordinated-vector motion. |
 | Retain/re-establish backlash position | Partial; release-quality behavior pending | Direction and fractional slack persist during the live process; each new correction requires fresh encoder movement before rebasing, so stale engagement cannot suppress take-up. Continuous post-Stop coast observation and Establish Backlash Position remain TODO; restart/power loss/unobserved manual movement must invalidate phase. |

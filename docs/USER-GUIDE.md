@@ -3,6 +3,105 @@
 This guide covers normal use of the optical dashboard. It assumes the companion
 Celestron Control Bridge is installed and configured for the mount.
 
+## Finding live controls
+
+Use **Settings** in the right panel to select **Camera selection**, **Exposure and gain**, **Tracking aim**, **Target selection and image**, **Learn and verify mapping**, or **Dynamic Tracking Parameters**. Changing this menu only changes what is visible. The target lock, camera, motor link and any unapplied settings remain as they were. **Help** opens a short explanation for the selected task by tap, click or keyboard. Start, Stop, Clear Target and manual pointing remain beside the image.
+
+Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of controls. The default view is **Approach and braking**. **Independent-axis priority** is available only with independent-axis motion. In vector mode a single taper scales both mount-axis components to preserve the calibrated path. There are no independent azimuth and elevation ramp settings. Directional backlash is maintained separately for each motor.
+
+| Adjustment | Operator use |
+| --- | --- |
+| Approach and braking | Set where the correction begins to taper in pixels, the minimum step fraction and the taper exponent. The ramps limit how quickly the scale changes. Turning distance taper off disables the zone and exponent. The minimum still affects reversals, and the ramps still apply. A capture brake resets commanded speed to zero and retains the backlash position. |
+| Maximum slew rate | Set the automatic tracking ceiling separately from jog speed. The displayed angular rates are approximate and depend on the mount and load. |
+| Control response | Choose a response preset or adjust position gain, derivative braking, look-ahead and deadband. |
+| Vibration and backlash | Set the image jitter threshold and inspect the estimated gear engagement for each axis. |
+| Lost target | Choose whether to stop, coast briefly, or return to the last encoder position. After optical recovery expires, select the target again. |
+| Travel boundary | Apply captures fresh encoder positions as the session origin. Loading a profile with a boundary rebases that origin. |
+| Saved profiles | Save or recall the method and its tuning. Stop tracking before loading a profile. |
+| Independent-axis priority | Prioritize the axis with the larger calibrated mount error. Secondary scale zero waits to correct the smaller error. |
+
+**Tracking frame rate** measures processed tracking images. **Raw camera acquisition** measures frames returned by the selected camera worker. It keeps the three newest frames in memory. Processing takes the newest available, and preview encodes the processed image on demand. **Preview JPEG rate** counts distinct encoded images when a viewer requests them. Static focus measurements refresh twice per second at most.
+
+## Motion coordination
+
+Above **Start Tracking**, choose **Mount tracking method**. **Coordinated vector** is
+the default. Select **Independent axes (legacy axis-by-axis)** to use the previous
+controller. Stop Tracking to change methods. A saved Dynamic Tracking profile
+includes the chosen method and its tuning. With a selected target, the measured mapping gives the azimuth and
+elevation direction to the aim point. The controller uses a common speed limit
+and braking response to advance along that direction. Both axes enter the
+capture radius together for a stationary feature. Each waypoint goes through the existing position
+dispatcher. Actual travel and arrival times depend on the two mount motors.
+
+When changing resolution, the dashboard prefers a native measurement for each
+axis. It can combine azimuth from one resolution with elevation from another
+for the same camera, mount and preview orientation. On a ZWO unbinned ROI the
+pixel scale stays constant. Other cameras may resize or bin the image, so a
+borrowed scale is approximate. The mapping indicator lists the source sizes.
+Verify compares each retained axis at the new resolution. An accepted Fine Tune
+updates its measurement there. The profile file retains the individual sizes,
+and the JSONL audit records the saved axis measurements and matrix.
+
+**Precision Track** is an optional choice under **Tracking accuracy**, beside
+the mount tracking method. Center aim uses the center cross. Hold aim uses the
+selected feature’s original image position. Standard capture remains the
+default. Precision Track uses the median of three recent centroid errors on
+the final approach and corrects a persistent offset inside the standard
+20-pixel capture area. Start with the 3-pixel jitter tolerance. After settling
+inside this tolerance, corrections resume beyond 1.4 times the tolerance.
+The optional post-move shake filter holds correction on a substantial reversal
+in the two seconds after a tracking command. A steady offset can resume
+correction as soon as the samples agree. Save the settings in a Dynamic
+Tracking profile to recall them. Actual accuracy depends on image sampling,
+mount backlash and the repeatability of the selected feature.
+
+For a moving object with a known initial direction, select the feature with
+vector tracking stopped, click **Draw starting direction**, and drag toward
+the direction the object is traveling in the preview. Purple arrows show the
+heading from the green centroid. Release to set it, then click **Start Tracking**.
+During acquisition the controller can bias the approach by up to three image
+pixels in that direction. The bias fades over 0.75 seconds and measured
+motion takes precedence. The gesture supplies a direction only. Normal
+click-and-hold still performs manual target placement.
+
+During tracking, the controller combines the mapped image offset with the
+encoder position to estimate where the selected feature is moving. Two
+successive intervals with displacement above the jitter threshold provide
+speed evidence. The controller reserves speed for that drift while closing
+the remaining gap. Consistent headings add one command period of lead.
+On a sharp turn the speed estimate can persist while the directional lead
+falls toward zero. The selected slew limit still applies.
+
+An unexpected jump gets checked against recent image motion before it can
+steer the mount. A distant rejected box follows the selected lost-lock
+behavior. **Settings → Dynamic Tracking Parameters → Lost target → Motor loss/coast interval** sets the motor
+recovery budget (0.25 seconds by default, adjustable up to 5 seconds). The
+optical search allows six recent credible frame intervals from the last lock,
+bounded to 1–5 seconds and at least the chosen coast interval. At 0.7 seconds
+per processed frame this gives 4.2 seconds to confirm the original feature.
+After a recent mount command, a wider search can recover a displaced patch
+when surrounding textured features also support the shift. With **Predictive coast**, the mount
+continues along the last credible drift for at most the selected motor coast interval when a rate estimate is available. The camera can keep searching until the optical deadline. The dashed amber box shows where the camera is looking.
+While vector tracking is armed, the feature tracker searches
+for the original patch along the short path from its trusted position to its
+expected position. It requires two consistent matches and rejects competing
+matches with similar scores. A confirmed return before the deadline turns the
+box green and continues the track. At the deadline the dashboard reports
+**Target lost**, removes the recovery box and stops optical tracking. The
+motor link stays connected. Click the target again and press **Start Tracking**
+to begin a new run. Allow time for two camera frames when choosing the interval.
+Threshold tracking uses position and its reserved object ID. Visually identical
+points crossing within the position tolerance can still be ambiguous.
+The status API reports the motion estimate in `hardware_loop.observed_target_motion`. For tuning, the
+latest centroid check in `hardware_loop.target_identity_check` reports the
+prediction error, expected travel, jitter threshold, gross jump limit (pixels)
+and whether the movement agreed with a measured whole-frame shift.
+
+To compare the previous response, stop tracking, choose **Independent axes**,
+then start tracking again. Its priority settings appear under **Dynamic Tracking Parameters → Independent-axis priority**. Save a named Dynamic Tracking profile to retain your mode across
+restart. Startup uses vector mode with tuning from older profiles. Explicitly
+loading one of those older profiles selects the historical independent mode.
+
 ## Open the dashboard
 
 Browse to `http://<raspberry-pi-address>:8000/`. A normal ready state shows:
@@ -110,10 +209,11 @@ Tracking**. The controller sends bounded corrections toward the aim point.
 - **Emergency Stop** cancels learning/tracking/manual motion, clears queued
   targets and requests redundant Stops on both axes.
 
-The current capture brake holds an axis near center to prevent one extra coarse
-position step. It is intended for static interception. Slowly moving astronomical
-or terrestrial targets are not yet guaranteed smooth continuous following; the
-observed-vector/native-rate controller remains active development work.
+For stationary targets, capture braking holds near center to prevent an extra
+coarse step. Vector mode releases that hold while there is measured drift.
+Motion below the short-window jitter threshold can still accumulate before
+the mount responds. Continuous native-rate guiding and longer celestial arc
+fits remain development items.
 
 ## Recover the telescope link
 

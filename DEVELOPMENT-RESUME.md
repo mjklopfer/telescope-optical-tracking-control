@@ -1,6 +1,6 @@
 # Development resume and evidence history
 
-Current checkpoint: **November 30, 2026**
+Current checkpoint: **December 1, 2026**
 
 For a new human or AI session, start with
 [`docs/PROJECT-STATUS-AND-HANDOFF.md`](docs/PROJECT-STATUS-AND-HANDOFF.md), then
@@ -10,7 +10,13 @@ The dated sections below preserve evidence and decision history. Their IP
 addresses, paths and incomplete conclusions are historical unless repeated in
 the current handoff.
 
-## Current handoff — 2026-11-30
+## December 1 deployment
+
+The deployed hardware capture worker publishes the newest of three timestamped frames. Preview JPEG encoding runs on demand. The dashboard now separates camera, processed and preview rates and groups operator settings by task. Live and Test share vector correction after the camera-to-mount transform. Independent axes remains selectable.
+
+The [two live runs](docs/evidence/2026-12-01-camera-throughput/README.md) document the faster preview and the outstanding diagonal centering error. Start the next motion investigation with their image errors, encoder positions and commanded targets. Use the [operator guide](docs/USER-GUIDE.md) for the current menu layout.
+
+## Historical handoff — 2026-11-30
 
 - Latest deployed checkpoint: 138 focused dashboard tests were discovered;
   136 passed and 2 optional OpenCV-contrib cases skipped;
@@ -63,10 +69,14 @@ the current handoff.
   releases beyond 30; focused tests cover isolation and hysteresis. Physical
   acceptance is pending because the telescope stopped returning AUX replies
   after deployment even though its TCP endpoint remained reachable.
-- Do not mistake that static capture brake for moving-target tracking. Coherent
-  drift still needs an automatic observed-vector/feed-forward baseline and the
-  planned low-native-rate hybrid output; otherwise slow motion produces a
-  capture/release sawtooth.
+- The subsequent local vector controller measures drift and can follow through
+  the capture radius. In the deterministic dispatch regression, a simulated
+  feature drifts at 0.12°/s. It starts 88.9 px off center, averages 4.2 px
+  absolute error over the 15 frames preceding the false lock, and finishes
+  3.1 px off center after reacquisition within the 0.5 s recovery window. Reproduce with
+  `python -m unittest test_vision_dashboard.VisionDashboardTests.test_vector_dispatch_catches_drift_and_coasts_only_for_configured_loss_window`.
+  Hardware acceptance, very slow drift, native-rate output and celestial arcs
+  remain open.
 - Added experimental `Independent Axis Candidate B - Dominant First`. It
   compares calibrated AZ/EL errors in mount degrees, begins with the larger
   error, uses 1.15 switch hysteresis, and initially scales the smaller axis to
@@ -205,7 +215,7 @@ the current handoff.
 
 ## Historical checkpoint — 2026-11-29
 
-## Current handoff — 2026-11-29
+## Historical handoff — 2026-11-29
 
 - The core ASI120MM Mini live-video problem is solved on Configuration B, a
   Raspberry Pi 3B+ (`192.168.1.209` during verification). The full dashboard on port

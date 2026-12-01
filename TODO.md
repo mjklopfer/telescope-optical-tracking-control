@@ -1,9 +1,18 @@
 # Development priorities
 
-Status date: **November 30, 2026**
+Tracking checkpoint: **December 1, 2026**
 
 This is the authoritative list of unfinished work. Completed ZWO transport
 experiments remain in the investigation log, not in this queue.
+
+## Next tracking milestone
+
+Follow the [vector tracking implementation and acceptance plan](docs/VECTOR-TRACKING-IMPLEMENTATION-PLAN.md).
+The finite-vector controller, short-window drift estimate and optical-loss
+deadline were deployed to the Pi and verified on December 1. The [two full-resolution traces](docs/evidence/2026-12-01-camera-throughput/README.md) establish a capture-rate baseline and an outstanding diagonal error. Record matched
+finite-vector and independent-axis runs, then use the results to tune the
+approach. Blended waypoint joins, celestial arc fits and native-rate output
+have separate implementation and acceptance steps below.
 
 ## Backlash ownership and known-position initialization
 
@@ -241,8 +250,10 @@ experiments remain in the investigation log, not in this queue.
   target at a 4 Hz dispatcher. Physical Rate-6/7 moving-target acceptance is
   still required before calling the high-rate path complete. A subsequent
   field-of-view guard converts each proposed mount increment back through the
-  active plant/mapping and caps one dispatch to the smaller of 80 pixels or
-  35% of the remaining image error (with a 3-pixel minimum). This preserves
+  active mapping. For a stationary feature it allows 35% of the residual
+  error, with a 3-pixel floor and 80-pixel ceiling. The local vector build
+  includes the supported one-period drift in this allowance while retaining
+  the same ceiling. This preserves
   repeated Rate-8/9 pulses for sustained large error while preventing one
   high-rate dispatch from consuming the whole visible intercept. Physically
   validate all four high levels against stationary and moving targets and tune
@@ -252,9 +263,8 @@ experiments remain in the investigation log, not in this queue.
       multi-frame motion should establish an observed mount-space velocity
       vector and keep a low baseline rate active, with optical error trimming
       that rate. Do not wait for a slowly moving Moon/star/planet/aircraft to
-      leave the release radius and then jump toward it. Fuse short vectors into
-      a smoothed arc only after direction/rate consistency passes an outlier and
-      lock-quality gate; fall back to optical acquisition when it does not.
+      leave the release radius and then jump toward it. Blend successive short
+      AZ/EL moves as credible observations change the direction of travel.
 - [ ] Physically validate **Independent Axis Candidate B - Dominant First**.
   The implementation is complete and deployed: it compares calibrated
   azimuth/elevation error in mount degrees, begins with the larger-error axis,
@@ -346,18 +356,11 @@ experiments remain in the investigation log, not in this queue.
 - [ ] Run a 30-minute ASI120MM Mini camera-only soak on Configuration B at 640x480.
   Record achieved processing FPS, SDK dropped frames, stale-frame events and
   recovery count.
-- [ ] Profile the current synchronous full-dashboard camera cycle before the
-  ring-buffer rewrite. The November 30 live sample requested 30 FPS at 640x480
-  with frame-rate-preserving AE selected and reported exposure near 3.9 ms,
-  safely below the 33.33 ms 30-FPS budget (and the 33.39 ms budget at
-  29.95 FPS), yet delivered only about 4-7 processed FPS while the integrated
-  capture/metadata/tracking/statistics/JPEG cycle reported roughly 124-303 ms.
-  Instrument separate durations for SDK frame wait, exposure/gain/dropped-frame
-  reads, software AE, feature tracking/detection, image statistics, motor
-  telemetry, JPEG encoding and publication. Run the same scene with preview
-  disconnected, tracking OFF, telemetry reads throttled and feature tracking
-  disabled one variable at a time. Do not label this a CPU, USB, SDK or setting
-  bottleneck until these stage timings identify it.
+- [x] Profile the serial frame loop and compare buffered acquisition on the Pi.
+  Full-resolution locked processing went from about 1.5 FPS in the original
+  live build to a median 8.47 FPS on the revised 30-second run, with raw
+  acquisition at 13.99 FPS. Continue with matched-target A/B tests and the
+  640×480 soak. [Measurement conditions and samples](docs/evidence/2026-12-01-camera-throughput/README.md)
 - [ ] Unplug/reconnect the ZWO camera during a supervised test and verify the
   dashboard remains available, reports the failure clearly and recovers without
   restarting the Control Bridge.
@@ -406,19 +409,18 @@ experiments remain in the investigation log, not in this queue.
 - [ ] Give each enabled camera role an independently supervised capture worker
   so ZWO Primary tracking can run concurrently with CSI or V4L2 preview/imaging.
   A failure in one backend must not stop the others.
-- [ ] Implement one backend-neutral asynchronous acquisition/ring-buffer
-  architecture for **all** supported camera families: ZWO ASI SDK,
-  Picamera2/CSI, legacy Picamera/MMAL and generic UVC/V4L2. Each enabled camera
-  gets a dedicated worker that continuously drains hardware into a small,
-  bounded latest-frame buffer. Tracking consumes the newest available frame
-  without gating acquisition; browser preview/JPEG encoding and recording run
-  as independent consumers at their own rates; stale intermediate frames may
-  be overwritten rather than building latency. Move camera control and SDK
-  metadata reads to a slower scheduled cadence instead of querying exposure,
-  gain and dropped-frame counters on every frame. Report native acquisition
-  FPS, tracking FPS, preview FPS, frame age/latency, overwritten/dropped frames
-  and per-worker recovery independently. Preserve camera-role isolation: one
-  failed worker must not stop any other camera or the motor/Bridge path.
+- [x] Decouple the selected camera from processing. ZWO ASI, Picamera2/CSI,
+  legacy Picamera and V4L2 use a three-frame acquisition buffer. Preview encodes
+  the newest processed frame on demand outside the tracking loop. The API reports
+  raw acquisition FPS, processed FPS, preview JPEG FPS, skipped input frames and
+  age at publication. Full-resolution ZWO hardware was tested on December 1.
+- [ ] Hardware-test the CSI, legacy and UVC buffer paths. Benchmark preview load,
+  schedule nonessential SDK metadata reads separately, and isolate recording
+  from tracking. Simultaneous roles and independent recovery remain open.
+- [ ] Diagnose the December 1 diagonal intercept that stayed roughly 80 px off
+  center with confirmed finite targets. Compare camera-to-encoder timing, gear
+  engagement and commanded steps with image displacement. Repeat along both
+  calibrated mount axes before introducing per-axis braking limits.
   Acceptance on Configuration B at 640x480: ZWO exposure remains at or below
   the selected frame budget (33.39 ms for 29.95 FPS), acquisition approaches
   the already demonstrated isolated SDK rate, tracking sustains at least
@@ -570,17 +572,37 @@ experiments remain in the investigation log, not in this queue.
        direct optical error only as a bounded residual correction. This reduces
        lag, catch-up bursts and overshoot for aircraft, satellites, rockets and
        other distant objects with useful short-term directional continuity.
+       The local finite-position controller now uses a two-interval speed
+       estimate, heading agreement, and a centroid continuity check in default
+       vector mode. Regression tests cover a drifting feature, mount-induced
+       image motion, a turn, a false jump and timed reacquisition. Compare
+       capture time and settled error against independent-axis mode on the
+       physical mount, recording actual frame cadence, encoder ages, gear
+       reversals and lock rejections. Check low-light cadence and fast turns
+       where the feature moves farther than the association gate between frames.
+       Record true feature positions during tripod shake, brief occultations
+       and look-alike crossings. Use the logged jump distances and scene-shift
+       agreement to compare false selections against missed reacquisitions at
+       each camera scale before changing default tolerances.
+       Long-window sub-jitter drift estimation and celestial arc fitting
+       remain open.
     3. **Celestial-guided vector:** choose Stellar/sidereal, Lunar, Solar, or a
-       named Planet/ephemeris subtype. Generate its characteristic baseline
-       AZ/EL vector from time, observing location and explicit object identity,
-       then apply direct optical error only as a bounded residual correction.
+       named planet. Support a learned local arc when the observer's site,
+       absolute time or mount alignment is unknown. The operator's selection
+       supplies a prior for smooth apparent sky drift. For a star, expect
+       sidereal motion; for the Moon, Sun or a planet, allow drift relative
+       to that background. Learn the local tangent, speed and curvature from
+       observations. Object identity alone does not specify their AZ/EL values.
+       With sufficient site, time, pointing and object information, also
+       support an ephemeris-derived baseline.
        Never infer the Sun or another celestial object from imagery alone. Solar
        selection must carry an explicit eye/equipment warning; this software
        cannot make unfiltered solar viewing safe.
   - Put **Motion Coordination**, **Vector Output Method**, **Tracking
     Behavior**, and the optional straight-vector/curved-arc model inside the
-    existing **Dynamic Tracking Parameters** menu. They are not implemented
-    controls today and must not appear as inert selectors. Once implemented,
+    existing **Dynamic Tracking Parameters** menu. Motion Coordination is
+    available. The separate output, behavior and arc selectors remain open.
+    As each becomes available,
     include them in Dynamic Tracking named-profile save/load data, status
     telemetry and audit logs so a recalled profile states exactly which motion
     architecture produced its commands.
@@ -592,8 +614,8 @@ experiments remain in the investigation log, not in this queue.
   - Treat **Observed moving-object vector** and the celestial modes as
     two sources for the same coordinated AZ/EL baseline vector. Moving-object
     mode derives direction and rate from recent accepted optical motion.
-    Celestial modes derive their characteristic vector from time, location and
-    the selected object. Both then add only a bounded optical residual correction
+    Celestial mode takes the local tangent from the observed arc or the
+    ephemeris. Both then add only a bounded optical residual correction
     and send one coordinated two-axis command vector.
   - Moving-object vector mode uses past credible direction and speed to bias the
     near future. Most distant aircraft, satellites, rockets and other moving
@@ -605,9 +627,13 @@ experiments remain in the investigation log, not in this queue.
     credible samples. This **is** short-horizon prediction from observed motion;
     it is not an unlimited trajectory extrapolation, acceleration model, object
     classifier, or assumption that the path cannot change.
-  - Add an optional **observed curved-path / arc model** after the straight
-    moving-object vector is stable. Treat successive credible short vectors as
-    path segments and blend them with G-code-style look-ahead: fit a bounded
+  - Use short, coordinated linear AZ/EL segments for smooth paths, including
+    curves. Carry the commanded velocity across segment boundaries and turn
+    it progressively within the mount's acceleration limits. Choose segment
+    length for the actual update cadence and acceptable image-space path error.
+    Check measured speed through the joins as well as the shape on screen.
+  - An optional **observed curved-path / arc model** can refine the expected
+    direction when the target follows a sustained turn. For that extension, fit a bounded
     local circular arc or constant-turn-rate model, then command the tangent to
     that path rather than repeatedly aiming at isolated segment endpoints. Use
     a robust fit and compare it with the straight-vector residual; keep the
@@ -617,29 +643,62 @@ experiments remain in the investigation log, not in this queue.
     the short-vector mode when support drops below the required sample count.
     This spatial path arc is distinct from the controller's S-curve acceleration
     ramp, which only smooths motor speed along whatever path was selected.
+  - Carry speed through intermediate waypoints. Use a common path-speed
+    schedule for both axes. A tangent line-to-arc transition should retain
+    speed when both axes can sustain it. If curvature or an axis limit requires
+    a lower speed, start slowing before the transition. Brake to rest at a
+    stationary destination. For a moving target, match its apparent angular
+    velocity at intercept and continue tracking.
+  - During acquisition, use the mount's current motion and the target's
+    estimated sky motion to choose the approach. Estimate sky motion from
+    credible centroid samples together with time-aligned, mapped mount motion:
+    a centered feature can be moving across the sky while its image stays still.
+    Blend out the closing velocity as the image error shrinks. A side-on
+    approach can curve into the direction of travel; a mount already moving
+    along that direction can close the gap on a straight path. Favor a short
+    approach that retains the feature in view. Reduce the moving-target bias
+    smoothly when estimated drift is small relative to measurement uncertainty.
+  - Exercise acquisition from behind, from the side, and with the mount
+    initially moving the opposite way. Include stationary and slowly drifting
+    controls. Count acquisition as settled only while both centroid error
+    and residual image velocity stay inside the test tolerances for a dwell
+    interval. Record time to settle, field-of-view losses and any extra
+    reversals after the first aim-point crossing.
+  - Compare the planner and independent-axis fallback on the same synthetic
+    straight line, constant-speed arc, and tangent line-to-arc trajectory.
+    Keep the reference path and timestamps independent of the tracker. Record
+    cross-track error, along-track lag, and variation in measured path speed
+    at waypoint boundaries. Repeat with mount feedback and optical measurements
+    to distinguish smooth commands from smooth telescope travel.
   - Use vector confidence and age to limit that bias. Reduce the horizon or blend
     toward Direct optical correction when recent samples curve, accelerate, disagree,
     become noisy, or approach the frame boundary. A credible new direction must
     transition smoothly rather than causing an immediate reversal. Expired or
     low-confidence history must never keep moving the telescope indefinitely.
-  - For a known object, compute or accept its smooth baseline azimuth/elevation
-    rate from time, observing location and object identity/ephemeris. Start that
+  - Fit the observed celestial path in a local mount-relative frame using
+    elapsed frame times, credible centroids and synchronized encoder motion
+    through the measured mapping. Start with the measured tangent. Give
+    curvature weight once it improves prediction on subsequent samples over
+    a straight tangent by more than the measured jitter. Use its changing
+    tangent for short, blended AZ/EL commands. Refine the fit while locked.
+    Report the baseline source (observed tangent, observed arc or ephemeris)
+    and confidence. For an ephemeris, compute the local rate using the
+    observing site, absolute time, mount pointing and object identity. Start the
     baseline only after the user deliberately enables tracking. The image loop
     then supplies small residual corrections instead of repeatedly creating the
     entire motion from accumulated pixel error.
-  - For an unidentified slow object, observe a configurable stable pre-motion
-    window, robustly fit image velocity, convert it through the measured 2x2
-    mapping, show confidence and proposed axis rates, and require explicit user
-    acceptance before applying the estimated baseline. Once accepted, prefer
-    that moving-object vector over repeated stop-and-catch-up position corrections.
-    Optical error should trim the vector slowly; it should not replace the
-    baseline on every frame.
+  - For an unidentified slow object, extend the estimator with a longer
+    observation window and compare its residuals with measured static jitter.
+    An optional pre-motion measurement can show confidence and proposed axis
+    rates before Start Tracking. The normal observed-motion behavior should
+    acquire its estimate during tracking without a separate approval or wait.
   - When optical lock is credible, blend the measured residual smoothly into the
     baseline. Reject one-frame jumps and implausible accelerations/reversals. If
     lock is lost, continue only the last credible baseline for the configured
-    bounded coast interval, visibly report COASTING, then Stop or hold according
-    to policy. Reacquisition must reconcile gradually instead of applying the
-    full accumulated error in one correction.
+    recovery interval under the selected loss policy. Show the predicted box
+    as Reacquiring. At the deadline clear the box and selection, stop optical
+    output and keep the Bridge warm. Only a confirmed return before expiry may
+    resume automatically. Blend that return over bounded corrections.
 
   **Controller work still required:**
   - Separate `baseline_rate`, `optical_residual`, `backlash_takeup`, and final
@@ -667,8 +726,9 @@ experiments remain in the investigation log, not in this queue.
     credible locked samples; reject feature jumps, frame-edge geometry failure,
     exposure transients and mount-shake intervals. If new measurements disagree
     persistently, reduce confidence and blend toward the new vector rather than
-    abruptly reversing both motors. When confidence expires, fall back to the
-    configured Direct optical correction/Stop behavior.
+    abruptly reversing both motors. If velocity confidence expires while the
+    same optical feature is still credible, use direct correction. Optical
+    identity expiry ends the run and requires manual reselection.
   - Track positive/negative backlash position separately for each axis. A
     baseline that keeps an axis loaded in one direction should not repeatedly
     pay the full reversal take-up. If a genuine reversal is required, command
@@ -676,11 +736,17 @@ experiments remain in the investigation log, not in this queue.
   - Define behavior near the Alt-Az zenith keyhole, where smooth apparent motion
     may require an impractically large azimuth rate. Report the condition and
     degrade or Stop explicitly rather than allowing a violent correction.
-  - Save the selected motion model and controller values with the camera/mapping
-    profile, but require time, location and object identity to be refreshed for
-    each observing session. Do not silently reuse a stale ephemeris.
+  - Save motion-model preferences with the camera/mapping profile. Reinitialize
+    the observed fit for each new target. Refresh site, time, pointing and
+    object inputs for each ephemeris session.
 
   **Required telemetry and acceptance:**
+  - Replay a curved celestial path using only elapsed time, mount-relative
+    encoders and a selected feature. Withhold site, UTC and sky alignment.
+    Compare next-position prediction and tracking RMS against a tangent-only
+    baseline. Include a nearly straight segment with jitter, where estimated
+    curvature should carry little weight, and a centered moving target, where
+    encoder motion should sustain the learned drift.
   - Display baseline AZ/EL rate, optical residual, final commanded AZ/EL rate,
     measured encoder rate, pixel error, confidence, coast age, backlash phase,
     dispatch timing, Motion Coordination, Tracking Behavior, Vector Output
@@ -699,8 +765,9 @@ experiments remain in the investigation log, not in this queue.
   - Complete physical terrestrial and below-70-degree celestial runs. Acceptance
     requires sustained smooth tracking without large catch-up moves, uncontrolled
     reversals, loss of Stop authority, encoder-gated dispatch or Bridge dropouts.
-    A long-duration celestial run must still pass if optical corrections are
-    temporarily absent but the bounded baseline remains valid.
+    During a short optical dropout, permit the selected coast behavior only
+    within the recovery window. Confirm that even a valid celestial fit cannot
+    restart the run after the optical identity deadline.
 - [ ] Add durable Dynamic Tracking run capture and a first-pass parameter
   estimator. The current browser graph histories disappear on reload, the live
   `/api/status` and `/ws` payloads expose only the latest sample, and the existing
@@ -713,8 +780,12 @@ experiments remain in the investigation log, not in this queue.
   directional backlash estimates. Never silently apply an estimate; display its
   evidence/confidence, require operator confirmation and retain automatic
   rollback to the previous named profile.
-- [ ] Make **Coordinated smooth two-axis motion** the default for optical and
-  celestial tracking. Preserve the azimuth/elevation correction as one vector:
+- [x] Default Live and Test optical corrections to coordinated finite-position
+  vectors. The controller brakes on radial closing speed and uses one image
+  capture radius for both axes. Dynamic Tracking Parameters exposes the legacy
+  independent-axis fallback. Bench coverage includes a shallow diagonal.
+- [ ] Validate the finite-vector path on the mount and implement coordinated
+  native-rate motion for sustained tracking. Preserve the correction as one vector:
   scale both components by the same factor, dispatch both axes back-to-back
   without synchronous encoder gating, and ramp both together so the shorter
   axis does not complete while the longer axis repeatedly catches up. The

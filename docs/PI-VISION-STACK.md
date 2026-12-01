@@ -206,16 +206,14 @@ sensor-bounded presets.
   640x480 and approximately 24-25 processed FPS with a 30 FPS requested cap.
   A persistent vendor-scoped udev rule fixes the reboot-time USB permission;
   the separate port-8010 Camera Capture Lab remains stopped during normal use.
-- A later full-stack run with feature tracking, image statistics, JPEG preview,
-  motor telemetry and per-frame SDK metadata enabled measured approximately
-  5-7 processed FPS even though the requested rate was 30 FPS and the live ZWO
-  exposure was only about 3.9 ms. The dashboard now displays actual frame
-  interval, requested frame budget, exposure duration, integrated cycle time
-  and the evidence-based limiting category. This does not overturn the isolated
-  54 FPS camera result; it identifies the synchronous integrated loop as the
-  optimization target. The planned fix is a bounded asynchronous latest-frame
-  buffer for every camera backend, with acquisition, tracking, preview and
-  recording rates reported separately.
+- The November 30 serial dashboard measured 5–7 processed FPS at 640×480 with
+  30 FPS requested and about 3.9 ms exposure. The December 1 deployment splits
+  acquisition from analysis for the selected hardware camera. Each raw frame
+  has a sequence number, timestamp and metadata. The tracker takes the newest
+  frame, and preview clients share an on-demand JPEG. Recording still needs
+  independent scheduling. At 1280×960 the tested build delivered 8.43 preview
+  FPS, with 8.47 processed and 13.99 raw FPS during a 30-second run.
+  [Live results and measurements](evidence/2026-12-01-camera-throughput/README.md)
 - A native Allsky `capture_ZWO` recovery process returns real frames at only
   approximately 0.25 FPS. It is diagnostic, not tracking-ready.
 - The authoritative test matrix, suspected causes, remaining experiments,
@@ -708,30 +706,19 @@ shows at least 0.002 degrees of fresh encoder motion, then rebases immediately
 from that encoder value. This allows backlash/minimum-motion take-up while
 preventing the old command target from winding up after real motion begins.
 
-Two baseline-vector sources are planned. **Observed moving-object vector**
-robustly measures recent image direction and speed, converts them
-through the 2x2 map, and uses that history as a bounded constant-velocity
-prediction of near-future AZ/EL motion while credible measurements support it.
-It may adapt gradually to a new direction or speed, but it does not invent an
-unbounded trajectory, infer the object class, or continue after confidence/age
-expires. **Celestial vector** computes the characteristic AZ/EL rate for an
-explicitly selected Sun, Moon, star or planet from session time/location/object
-data. Both feed the same coordinated two-axis actuator and accept only bounded
-optical residual corrections. The existing controller look-ahead is a separate
-latency-compensation horizon layered onto the command; it is not the source of
-either baseline vector.
+The deployed vector controller estimates target drift from image errors mapped
+into the encoder frame. Two consistent observations of velocity can bias the
+next finite waypoint. The default uses coordinated azimuth/elevation commands.
+The operator can also select independent axes in Live Mode. Its optional
+priority control starts with the larger calibrated error. Axis-isolated
+calibration probes remain separate from these tracking methods.
 
-The planned UI has two independent layers. **Motion Coordination** chooses the
-actuator geometry:
+Celestial arc priors and selectable motion behaviors are planned. A known
+Sun, Moon, star or planet can constrain a future optical arc fit. A full
+ephemeris-based trajectory additionally needs the observing site, time and
+mount pointing. See the [implementation plan](VECTOR-TRACKING-IMPLEMENTATION-PLAN.md).
 
-- **Axis-isolated / legacy test** deliberately commands only one selected axis
-  and is retained for mapping, backlash and diagnostics. It belongs in Test Mode.
-- **Coordinated vector** is the normal tracking default. It preserves the AZ/EL
-  ratio and dispatches both changed axes back-to-back in one scheduler cycle.
-  AUX packets remain serial/interleaved; the software must not wait for one
-  axis's encoder reply before sending the other.
-
-Within Coordinated vector, **Tracking Behavior** chooses the source of that
+In the proposed design, **Tracking Behavior** chooses the source of that
 vector, not a vague "optical-only" toggle:
 
 1. **Direct optical correction — shortest vector** recomputes the current

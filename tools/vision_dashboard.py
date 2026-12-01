@@ -33,7 +33,7 @@ import time
 import cv2
 import numpy as np
 
-from camera_sources import (CAMERA_ROLES, LegacyPiCapture, ZwoCapture,
+from camera_sources import (CameraFrameBuffer, CAMERA_ROLES, LegacyPiCapture, ZwoCapture,
                             enumerate_legacy_picamera, enumerate_zwo_cameras)
 from network_info import route_source_address
 
@@ -154,6 +154,9 @@ class TemplateFeatureTracker:
         if width < 5 or height < 5:
             return False
         self.template = gray[y:y + height, x:x + width].copy()
+        self.small_template = (cv2.resize(self.template, None, fx=.25, fy=.25,
+                                          interpolation=cv2.INTER_AREA)
+                               if min(height, width) >= 64 else None)
         self.bbox = (float(x), float(y), float(width), float(height))
         return bool(float(self.template.std()) >= 2.0)
 
@@ -171,6 +174,24 @@ class TemplateFeatureTracker:
         template_height, template_width = self.template.shape[:2]
         if search.shape[0] < template_height or search.shape[1] < template_width:
             return False, None
+        # Locate large features over the original search area cheaply. Refine
+        # only an unambiguous coarse peak and confirm it at sensor resolution.
+        if self.small_template is not None:
+            small = cv2.resize(search, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA)
+            scores = cv2.matchTemplate(small, self.small_template, cv2.TM_CCOEFF_NORMED)
+            _, peak, _, (sx, sy) = cv2.minMaxLoc(scores)
+            rx, ry = max(2, template_width // 8), max(2, template_height // 8)
+            scores[max(0, sy-ry):sy+ry+1, max(0, sx-rx):sx+rx+1] = -1
+            if peak >= .82 and peak - float(scores.max()) >= .06:
+                lx, ly = max(0, 4*sx-7), max(0, 4*sy-7)
+                region = search[ly:4*sy+template_height+8, lx:4*sx+template_width+8]
+                if region.shape[0] >= template_height and region.shape[1] >= template_width:
+                    refined = cv2.matchTemplate(region, self.template, cv2.TM_CCOEFF_NORMED)
+                    _, quality, _, (px, py) = cv2.minMaxLoc(refined)
+                    if quality >= .85:
+                        self.bbox = (float(left+lx+px), float(top+ly+py),
+                                     float(template_width), float(template_height))
+                        return True, self.bbox
         result = cv2.matchTemplate(search, self.template, cv2.TM_CCOEFF_NORMED)
         _, score, _, location = cv2.minMaxLoc(result)
         if not math.isfinite(score) or score < .35:
@@ -505,7 +526,7 @@ class BrightObjectTracker:
         found.sort(key=lambda item: item['area'], reverse=True)
         return found[:self.max_objects]
 
-    def detect(self, gray):
+    def detect(self, gray, selected_prediction=None, retain_selected=False):
         candidates = self._candidates(gray)
         frame_height, frame_width = gray.shape[:2]
         available = set(self.tracks)
@@ -532,20 +553,21 @@ class BrightObjectTracker:
         # stealing it when a blinking target reappears near its predicted path.
         if self.selected_id in available and remaining:
             track = self.tracks[self.selected_id]
+            expected_x, expected_y = selected_prediction or (track['x'], track['y'])
             gate = min(self.match_distance, 30) * (1 + min(track.get('missed', 0), 8) * .05)
             candidate = min(remaining, key=lambda item: math.hypot(
                 self._restore_selected_edge_geometry(
-                    item, frame_width, frame_height)['x'] - track['x'],
+                    item, frame_width, frame_height)['x'] - expected_x,
                 self._restore_selected_edge_geometry(
-                    item, frame_width, frame_height)['y'] - track['y']))
+                    item, frame_width, frame_height)['y'] - expected_y))
             restored_candidate = self._restore_selected_edge_geometry(
                 candidate, frame_width, frame_height)
-            distance = math.hypot(restored_candidate['x'] - track['x'],
-                                  restored_candidate['y'] - track['y'])
+            distance = math.hypot(restored_candidate['x'] - expected_x,
+                                  restored_candidate['y'] - expected_y)
+            available.remove(self.selected_id)
             if distance <= gate:
                 assign(candidate, self.selected_id)
                 remaining.remove(candidate)
-                available.remove(self.selected_id)
 
         for candidate in remaining:
             nearest = None
@@ -567,7 +589,7 @@ class BrightObjectTracker:
             if not any(item['track_id'] == track_id for item in assignments):
                 track = dict(track)
                 track['missed'] = track.get('missed', 0) + 1
-                if track['missed'] <= self.max_missed:
+                if track['missed'] <= self.max_missed or (retain_selected and track_id == self.selected_id):
                     track['x'] += track.get('vx', 0)
                     track['y'] += track.get('vy', 0)
                     track['bbox'][0] = round(track['bbox'][0] + track.get('vx', 0))
@@ -854,8 +876,13 @@ class VisionDashboardEngine:
         self.thread = None
         self.capture = None
         self.jpeg = None
+        self.preview_gray = None
+        self.preview_encoded_gray = None
+        self.preview_lock = threading.Lock()
+        self.preview_times = deque(maxlen=120)
         self.camera_last_credible_gray = None
         self.camera_last_credible_mean = None
+        self.camera_last_credible_statistics = None
         self.camera_transient_candidate_count = 0
         self.camera_transient_rejected_count = 0
         self.camera_transient_last = None
@@ -868,6 +895,13 @@ class VisionDashboardEngine:
             'response': 0.0, 'monotonic': None,
         }
         self.target_selection_generation = 0
+        self.optical_frame_periods = deque(maxlen=7)
+        self.optical_last_seen = None
+        self.optical_loss_deadline = None
+        self.optical_loss_timer = None
+        self.optical_motion_timer = None
+        self.optical_selection_expired = False
+        self.optical_last_box = None
         # Keep the first WebSocket snapshot schema complete even when camera
         # discovery or CSI recovery has not produced a frame yet.  The browser
         # must remain usable for Bridge status and recovery controls.
@@ -990,8 +1024,15 @@ class VisionDashboardEngine:
         # Optional independent-axis acquisition policy. It compares the two
         # calibrated mount-space errors, starts with the larger error, and
         # retains that axis until the other is larger by the hysteresis ratio.
-        # This is deliberately separate from the future coordinated-vector
-        # dispatcher: it changes axis priority, not the learned 2x2 mapping.
+        # These priority settings apply only to the independent-axis fallback.
+        self.motion_coordination = 'vector'
+        self.precision_track = False
+        self.precision_jitter_px = 3.0
+        self.precision_shake_filter = True
+        self.precision_samples = deque(maxlen=3)
+        self.precision_state = 'ready'
+        self.heading_hint = None
+        self._reset_vector_observations()
         self.hil_dominant_axis_priority_enabled = False
         self.hil_dominant_axis_ratio = 1.15
         self.hil_secondary_axis_scale = 0.0
@@ -1099,20 +1140,27 @@ class VisionDashboardEngine:
     @staticmethod
     def _image_statistics(gray):
         """Compact luminance evidence suitable for logs and the live API."""
-        histogram = np.bincount(gray.reshape(-1), minlength=256)
-        bins = histogram.reshape(16, 16).sum(axis=1)
-        pixel_count = max(1, int(gray.size))
+        # Derive all statistics from a single pass over the 8-bit image.
+        # OpenCV's float32 bin counts are exact up to 2**24 pixels per tile.
+        tile_rows = max(1, (1 << 24) // gray.shape[1])
+        counts = np.zeros(256, dtype=np.int64)
+        for start in range(0, gray.shape[0], tile_rows):
+            tile = gray[start:start + tile_rows]
+            counts += cv2.calcHist([tile], [0], None, [256], [0, 256]).ravel().astype(np.int64)
+        levels = np.arange(256, dtype=np.float64)
+        n = gray.size
+        mean = np.dot(counts, levels) / n
+        midpoint = np.searchsorted(counts.cumsum(), [(n + 1) // 2, (n + 2) // 2])
+        occupied = np.flatnonzero(counts)
         return {
-            'mean': round(float(np.mean(gray)), 3),
-            'median': round(float(np.median(gray)), 3),
-            'stddev': round(float(np.std(gray)), 3),
-            'minimum': int(np.min(gray)),
-            'maximum': int(np.max(gray)),
-            'saturated_percent': round(
-                100.0 * float(np.count_nonzero(gray >= 248)) / pixel_count, 4),
-            'dark_percent': round(
-                100.0 * float(np.count_nonzero(gray <= 7)) / pixel_count, 4),
-            'histogram_16_bins': [int(value) for value in bins],
+            'mean': round(float(mean), 3),
+            'median': round(float(midpoint.mean()), 3),
+            'stddev': round(float(np.sqrt(np.dot(counts, (levels - mean)**2) / n)), 3),
+            'minimum': int(occupied[0]),
+            'maximum': int(occupied[-1]),
+            'saturated_percent': round(100.0 * float(counts[248:].sum()) / n, 4),
+            'dark_percent': round(100.0 * float(counts[:8].sum()) / n, 4),
+            'histogram_16_bins': counts.reshape(16, 16).sum(axis=1).tolist(),
             'histogram_bin_width': 16,
         }
 
@@ -1228,6 +1276,7 @@ class VisionDashboardEngine:
         self.orientation_cancel.set()
         self.stop_event.set()
         with self.frame_ready:
+            self._cancel_optical_loss_timer()
             self.frame_ready.notify_all()
         if self.thread:
             self.thread.join(3)
@@ -1237,8 +1286,9 @@ class VisionDashboardEngine:
                 self.hil_controller.thread.join(4)
         if self.bridge_monitor_thread:
             self.bridge_monitor_thread.join(2)
-        self._close_capture()
-        self._close_recording()
+        if not self.thread or not self.thread.is_alive():
+            self._close_capture()
+            self._close_recording()
         self._audit('application_stopped')
 
     def _audit_settings_snapshot(self):
@@ -1289,10 +1339,6 @@ class VisionDashboardEngine:
             return profile
         frame_scale_x = float(self.width) / old_width
         frame_scale_y = float(self.height) / old_height
-        if abs(frame_scale_x - frame_scale_y) > max(
-                frame_scale_x, frame_scale_y) * .02:
-            raise ValueError(
-                'Saved mapping has a different image aspect ratio; run Learn')
         if (abs(frame_scale_x - 1.0) < 1e-9 and
                 abs(frame_scale_y - 1.0) < 1e-9):
             return profile
@@ -1335,6 +1381,55 @@ class VisionDashboardEngine:
         profile['height'] = self.height
         return profile
 
+    def _select_orientation_profile(self, payload):
+        """Prefer a native measurement for each axis of the same camera setup."""
+        key = self._orientation_profile_key()
+        family, mount, device, size, horizontal, vertical = key.split('|')
+        compatible = []
+        for saved_key, item in payload.items():
+            parts = saved_key.split('|')
+            if (len(parts) == 6 and parts[:3] == [family, mount, device]
+                    and parts[4:] == [horizontal, vertical]
+                    and not item.get('provisional')):
+                compatible.append(item)
+        if not compatible:
+            return None
+        current = [self.width, self.height]
+        compatible.sort(key=lambda item: (
+            [item.get('width'), item.get('height')] == current,
+            item.get('saved_utc_epoch_s', 0)), reverse=True)
+        profile = dict(compatible[0])
+        axes = {}
+        for name in ('azimuth', 'elevation'):
+            choices = []
+            for item in compatible:
+                axis = (item.get('axis_measurements') or {}).get(name) or {}
+                if not axis.get('valid'):
+                    continue
+                source = axis.get('measured_resolution') or item.get(
+                    'rescaled_from_resolution') or [item.get('width'), item.get('height')]
+                choices.append((source == current, axis.get('saved_utc_epoch_s', 0),
+                                dict(axis, measured_resolution=source)))
+            if choices:
+                axes[name] = max(choices, key=lambda choice: choice[:2])[2]
+        if len(axes) == 2:
+            # Always rebuild a mixed pair so an older inverse cannot override
+            # the newly selected native column.
+            original = profile.get('axis_measurements') or {}
+            if any(original.get(name, {}).get('vector_px') != axis.get('vector_px')
+                   or original.get(name, {}).get('step_degrees') != axis.get('step_degrees')
+                   for name, axis in axes.items()):
+                profile.pop('inverse_degrees_per_pixel', None)
+            profile['axis_measurements'] = axes
+        elif not profile.get('inverse_degrees_per_pixel'):
+            complete = next((item for item in compatible
+                             if item.get('inverse_degrees_per_pixel')), None)
+            if complete:
+                profile = dict(complete)
+            elif axes:
+                profile['axis_measurements'] = axes
+        return profile
+
     def _load_orientation_profile(self):
         try:
             profile_path = self.orientation_profile_path
@@ -1343,29 +1438,7 @@ class VisionDashboardEngine:
                 if legacy_path.exists():
                     profile_path = legacy_path
             payload = json.loads(profile_path.read_text(encoding='utf-8'))
-            profile = payload.get(self._orientation_profile_key())
-            if not profile:
-                # The bridge computer's LAN address can change.  The mapping is
-                # a relationship between this camera/resolution and the mount,
-                # so do not strand a measured mapping under an old bridge IP.
-                profile = next((candidate for candidate in payload.values()
-                                if candidate.get('camera_device') == self.device
-                                and candidate.get('width')
-                                and candidate.get('height')
-                                and abs((float(candidate.get('width')) /
-                                         float(candidate.get('height'))) -
-                                        (float(self.width) / float(self.height))) < .02
-                                and bool(candidate.get(
-                                    'image_horizontal_reversed', False)) ==
-                                    self.image_horizontal_reversed
-                                and bool(candidate.get(
-                                    'image_vertical_reversed', False)) ==
-                                    self.image_vertical_reversed
-                                and candidate.get('profile_source', 'camera') ==
-                                    ('transfer-function-test'
-                                     if self.ui_mode == 'transfer' else 'camera')
-                                and (candidate.get('inverse_degrees_per_pixel') or
-                                     candidate.get('axis_measurements'))), None)
+            profile = self._select_orientation_profile(payload)
             if profile:
                 profile = dict(profile)
                 profile.setdefault('backlash_seed', dict(
@@ -1546,6 +1619,11 @@ class VisionDashboardEngine:
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding='utf-8')
         temporary.replace(self.orientation_profile_path)
         self._archive_orientation_profile(profile_key, profile)
+        self._audit('orientation_mapping_saved', profile_key=profile_key,
+                    resolution=[self.width, self.height],
+                    axis_measurements=profile.get('axis_measurements'),
+                    matrix_px_per_degree=profile.get('matrix_px_per_degree'),
+                    inverse_degrees_per_pixel=profile.get('inverse_degrees_per_pixel'))
 
     def set_backlash_seed(self, azimuth_positive, azimuth_negative,
                           elevation_positive, elevation_negative):
@@ -2019,6 +2097,7 @@ class VisionDashboardEngine:
                 self.bridge_client_recovery_thread.is_alive()):
             return
         resume_tracking = bool(self.hil_enabled and self.last_selected)
+        selection_generation = self.target_selection_generation
         self.bridge_client_recovery_in_progress = True
 
         def worker():
@@ -2029,13 +2108,16 @@ class VisionDashboardEngine:
                 while time.monotonic() < deadline:
                     status = self.hil_controller.status()
                     if self._motor_feedback_confirmed(status):
-                        if resume_tracking:
-                            self.set_hil_enabled(True)
+                        with self.lock:
+                            resume = (resume_tracking and selection_generation == self.target_selection_generation
+                                      and not self.optical_selection_expired)
+                            if resume:
+                                self.set_hil_enabled(True)
                         self.bridge_service_restart_result = (
                             'Dashboard motor client recovered; the Control '
                             'Bridge was not restarted.' +
                             (' Tracking resumed automatically.'
-                             if resume_tracking else ''))
+                             if resume else ''))
                         self.hil_error = None
                         self.bridge_feedback_stale_since = None
                         return
@@ -2066,13 +2148,15 @@ class VisionDashboardEngine:
                         'Dashboard client reconnect did not restore both encoders; '
                         'escalating to a Control Bridge restart.')
                     self.restart_bridge_service(
-                        automatic=True, resume_tracking=resume_tracking)
+                        automatic=True, resume_tracking=resume_tracking,
+                        selection_generation=selection_generation)
             except (ConnectionError, RuntimeError, ValueError) as error:
                 self.bridge_service_restart_result = (
                     f'Dashboard client recovery failed: {error}; escalating '
                     'to a Control Bridge restart.')
                 self.restart_bridge_service(
-                    automatic=True, resume_tracking=resume_tracking)
+                    automatic=True, resume_tracking=resume_tracking,
+                    selection_generation=selection_generation)
             finally:
                 self.bridge_client_recovery_in_progress = False
 
@@ -2114,13 +2198,16 @@ class VisionDashboardEngine:
                 (positions.get(name) or {}).get('encoder') is not None
                 for name in ('Azimuth', 'Elevation')))
 
-    def restart_bridge_service(self, automatic=False, resume_tracking=False):
+    def restart_bridge_service(self, automatic=False, resume_tracking=False,
+                               selection_generation=None):
         """Restart the Pi user service, then rebuild and verify the motor link.
 
         The command and unit name are fixed; the browser cannot provide shell
         input.  This works without sudo because both services run under the
         same systemd user manager as the dashboard.
         """
+        if selection_generation is None:
+            selection_generation = self.target_selection_generation
         if self.bridge_service_restart_thread and self.bridge_service_restart_thread.is_alive():
             return
         if not self.hil_host and not self.hil_route_target:
@@ -2188,12 +2275,15 @@ class VisionDashboardEngine:
                 while time.monotonic() < deadline:
                     recovered_status = self.hil_controller.status()
                     if self._motor_feedback_confirmed(recovered_status):
-                        if resume_tracking and self.last_selected:
-                            self.set_hil_enabled(True)
+                        with self.lock:
+                            resume = (resume_tracking and self.last_selected and
+                                      selection_generation == self.target_selection_generation)
+                            if resume:
+                                self.set_hil_enabled(True)
                         self.bridge_service_restart_result = (
                             'Control Bridge and motor link recovered successfully.' +
                             (' Tracking resumed automatically.'
-                             if resume_tracking and self.last_selected else ''))
+                             if resume else ''))
                         self.hil_error = None
                         return
                     time.sleep(.1)
@@ -2309,11 +2399,25 @@ class VisionDashboardEngine:
             raise RuntimeError('Camera/video source could not be opened: ' + str(self.device))
         return capture
 
+    def _start_capture(self):
+        device = self._open_capture()
+        if not self.stop_event.is_set() and self.source in ('v4l2', 'picamera2', 'picamera', 'zwoasi'):
+            return CameraFrameBuffer(device, self.source)
+        return device
+
+    def _camera_control(self, method, *args):
+        capture = self.capture
+        if isinstance(capture, CameraFrameBuffer):
+            return capture.control(method, *args)
+        return getattr(capture, method)(*args)
+
     def _close_capture(self):
         capture, self.capture = self.capture, None
         if not capture:
             return
-        if self.source == 'picamera2':
+        if isinstance(capture, CameraFrameBuffer):
+            capture.close()
+        elif self.source == 'picamera2':
             try:
                 capture.stop()
             finally:
@@ -2322,6 +2426,7 @@ class VisionDashboardEngine:
             capture.release()
         self.camera_last_credible_gray = None
         self.camera_last_credible_mean = None
+        self.camera_last_credible_statistics = None
         self.camera_transient_candidate_count = 0
 
     def _synthetic(self, index):
@@ -2623,6 +2728,8 @@ class VisionDashboardEngine:
         return determinant if math.isfinite(determinant) else None
 
     def set_hil_enabled(self, enabled):
+        if enabled and self.optical_selection_expired:
+            raise ValueError('Target lost. Select the target again before starting tracking.')
         if not self.hil_controller:
             raise ValueError('Hardware-loop mode was not enabled at launch')
         if enabled:
@@ -2665,6 +2772,7 @@ class VisionDashboardEngine:
                 self.hil_controller.reference(180, 0)
             self.hil_controller.arm()
             self.hil_enabled = True
+            self._reset_vector_observations()
             self._reset_tracking_motion_profile()
             self.hil_dominant_axis = None
             self.hil_closeout_axis_latched = [False, False]
@@ -2684,6 +2792,7 @@ class VisionDashboardEngine:
             self.orientation_cancel.set()
             self.hil_enabled = False
             self.hil_controller.pause()
+            self.heading_hint = None
             self._reset_tracking_motion_profile()
             self.hil_dominant_axis = None
             self.hil_axis_priority_state['active_axis'] = None
@@ -2837,6 +2946,7 @@ class VisionDashboardEngine:
                     advanced_fine_tune=advanced_fine_tune)
             return
         self.hil_link_action_cancel.clear()
+        selection_generation = self.target_selection_generation
         self.hil_link_action = action
         self.hil_error = ('Reconnecting motor control; waiting for fresh azimuth and '
                           'elevation encoder replies.')
@@ -2848,7 +2958,10 @@ class VisionDashboardEngine:
                 while time.monotonic() < deadline and not self.hil_link_action_cancel.is_set():
                     if self.hil_controller.status().get('connection') == 'live':
                         if action == 'enable':
-                            self.set_hil_enabled(True)
+                            with self.lock:
+                                if (selection_generation == self.target_selection_generation
+                                        and not self.hil_link_action_cancel.is_set()):
+                                    self.set_hil_enabled(True)
                         else:
                             self.start_orientation_learning(
                                 step, rate, freeze_exposure,
@@ -2955,7 +3068,205 @@ class VisionDashboardEngine:
         self.vibration_candidate = None
         self.vibration_candidate_frames = 0
 
-    def _filter_selected(self, selected):
+    def set_precision_track(self, enabled, jitter_px, shake_filter):
+        jitter_px = float(jitter_px)
+        if not math.isfinite(jitter_px) or not .5 <= jitter_px <= 25:
+            raise ValueError('Precision jitter tolerance must be 0.5 to 25 pixels')
+        self.precision_track = bool(enabled)
+        self.precision_jitter_px = jitter_px
+        self.precision_shake_filter = bool(shake_filter)
+        self.precision_samples.clear()
+        self.precision_state = 'ready'
+        self.hil_closeout_axis_latched = [False, False]
+        self.hil_control_error_state = None
+        self.hil_filtered_error_rate = (0., 0.)
+
+    def _precision_error(self, x, y, now):
+        samples = self.precision_samples
+        if samples and now - samples[-1][0] > .75:
+            samples.clear()
+        samples.append((now, x, y))
+        # Close in normally across the field. Filter the final approach in
+        # camera pixels so rotation of the guide camera cannot swap the axes.
+        if math.hypot(x, y) > max(2 * self.hil_closeout_release_px, 6 * self.precision_jitter_px):
+            self.precision_state = 'approaching'
+            return x, y
+        if len(samples) < 3:
+            self.precision_state = 'sampling centroid'
+            return 0., 0.
+        a, b, c = samples
+        tolerance = self.precision_jitter_px
+        if self.precision_shake_filter and 0 <= now - self.hil_last_submit <= 2.:
+            u = (b[1]-a[1], b[2]-a[2])
+            v = (c[1]-b[1], c[2]-b[2])
+            if (min(math.hypot(*u), math.hypot(*v)) > tolerance and
+                    u[0]*v[0] + u[1]*v[1] < -.5 * math.hypot(*u)*math.hypot(*v)):
+                self.precision_state = 'holding through post-move shake'
+                return 0., 0.
+        mx = sorted(item[1] for item in samples)[1]
+        my = sorted(item[2] for item in samples)[1]
+        if math.hypot(mx, my) <= tolerance or x*mx + y*my <= 0:
+            self.precision_state = 'within jitter or crossing aim'
+            return 0., 0.
+        self.precision_state = 'correcting persistent offset'
+        return mx, my
+
+    def _reset_vector_observations(self):
+        self.precision_samples.clear()
+        self.vector_image_sample = None
+        self.vector_scene_reference = None
+        self.vector_image_rate = (0., 0.)
+        self.vector_pending_point = None
+        self.vector_identity = {}
+        self.vector_mount_samples = deque(maxlen=32)
+        self.hil_control_error_state = None
+        self.hil_filtered_error_rate = (0., 0.)
+        self.vector_observation = {'state': 'collecting', 'speed_deg_s': 0.,
+                                   'rate_deg_s': (0., 0.)}
+        self.hil_last_visible_target = None
+        self.hil_target_rate = None
+        self.hil_previous_target = None
+
+    def _expected_vector_point(self, now):
+        """Predict only within the configured coast interval and field."""
+        if not (self.hil_enabled and self.motion_coordination == 'vector'
+                and self.vector_image_sample):
+            return None
+        seen, x, y = self.vector_image_sample
+        dt = max(0., min(now - seen, self.hil_coast_seconds))
+        vx, vy = self.vector_image_rate
+        scene = self.frame_motion_state
+        if (scene.get('available') and scene.get('response', 0.) >= .35 and
+                0 < now - seen < .25 and abs(now - scene['monotonic']) < .25):
+            # The scene shift is an alternative one-frame estimate when a
+            # pointing step moves the field underneath a nearly fixed target.
+            dx, dy = scene['shift_px']
+            if math.hypot(dx, dy) > max(self.vibration_threshold_px, math.hypot(vx, vy) * dt):
+                return x + dx, y + dy
+        field = min(self.telemetry.get('width', self.width),
+                    self.telemetry.get('height', self.height))
+        scale = min(dt, .15 * field / max(1e-9, math.hypot(vx, vy)))
+        return x + vx * scale, y + vy * scale
+
+    def _background_supports_step(self, gray, dx, dy):
+        """Check textured neighborhoods outside the ROI at the proposed displacement."""
+        reference = getattr(self, 'vector_scene_reference', None)
+        if gray is None or reference is None:
+            return False
+        previous, bbox = reference
+        if gray.shape != previous.shape or math.hypot(dx, dy) > min(gray.shape[:2]) * .25:
+            return False
+        x, y, w, h = (int(round(v)) for v in bbox)
+        dx, dy = int(round(dx)), int(round(dy))
+        size = max(12, min(32, min(w, h) // 2))
+        matches = 0
+        for left, top in ((x-size, y), (x+w, y), (x-size, y+h-size),
+                          (x+w, y+h-size), (x, y-size), (x+w-size, y-size),
+                          (x, y+h), (x+w-size, y+h), (x-size, y-size),
+                          (x+w, y-size), (x-size, y+h), (x+w, y+h)):
+            if (min(left, left+dx) < 0 or min(top, top+dy) < 0 or
+                    max(left, left+dx)+size > gray.shape[1] or
+                    max(top, top+dy)+size > gray.shape[0]):
+                continue
+            patch = previous[top:top+size, left:left+size]
+            if patch.std() < 6:
+                continue
+            shifted = gray[top+dy:top+dy+size, left+dx:left+dx+size]
+            unchanged = gray[top:top+size, left:left+size]
+            if shifted.std() < 6:
+                continue
+            score = cv2.matchTemplate(shifted, patch, cv2.TM_CCOEFF_NORMED)[0, 0]
+            stationary = cv2.matchTemplate(unchanged, patch, cv2.TM_CCOEFF_NORMED)[0, 0]
+            if score >= .80 and score >= stationary + .10:
+                matches += 1
+                if matches >= 2:
+                    return True
+        return False
+
+    def _vector_centroid(self, selected, now, gray=None):
+        """Validate image continuity before a new centroid can steer the mount."""
+        point = (float(selected['x']), float(selected['y']))
+        previous = self.vector_image_sample
+        if previous:
+            dt = max(.001, now - previous[0])
+            dx, dy = point[0] - previous[1], point[1] - previous[2]
+            vx, vy = self.vector_image_rate
+            horizon = min(dt, .35)
+            innovation = math.hypot(dx - vx * horizon, dy - vy * horizon)
+            noise = max(2., self.vibration_threshold_px)
+            width = self.telemetry.get('width', self.width)
+            height = self.telemetry.get('height', self.height)
+            gate = max(12., min(.08 * min(width, height),
+                                math.hypot(*selected['bbox'][2:4])))
+            # Allow credible turns at an established speed. A far-away box
+            # cannot build a new velocity by repeatedly reporting itself.
+            travel = min(.15 * min(width, height), math.hypot(vx, vy) * horizon)
+            frame_motion = self.frame_motion_state
+            # A finite motor step can shift the entire image between camera
+            # frames. Corroborating background motion explains that shift.
+            scene_dx, scene_dy = frame_motion.get('shift_px', (0., 0.))
+            scene_agrees = (frame_motion.get('available') and
+                            frame_motion.get('response', 0.) >= .35 and
+                            frame_motion.get('previous_monotonic') == previous[0] and
+                            frame_motion.get('monotonic') == now and
+                            math.hypot(dx - scene_dx, dy - scene_dy) <= noise)
+            context_agrees = (not scene_agrees and innovation > 2 * noise
+                              and self.tracking_mode == 'feature-roi'
+                              and self.hil_enabled and self.hil_current_target is not None
+                              and self._background_supports_step(gray, dx, dy))
+            scene_agrees = scene_agrees or context_agrees
+            self.vector_identity = dict(innovation_px=innovation, jitter_threshold_px=noise,
+                                        surrounding_features_agree=bool(context_agrees),
+                                        expected_travel_px=travel, gross_jump_limit_px=gate + 2 * travel,
+                                        scene_motion_agrees=bool(scene_agrees))
+            if math.hypot(dx, dy) > gate + 2 * travel and innovation > gate and not scene_agrees:
+                self.vector_pending_point = None
+                self.vector_observation['state'] = 'jump rejected'
+                if self.tracking_mode == 'feature-roi' and self.feature_reference_patch is not None:
+                    self.feature_tracker = None
+                    self.feature_reacquiring = True
+                return None
+            if innovation > max(2 * noise, travel) and not scene_agrees:
+                pending = self.vector_pending_point
+                fps = self.telemetry.get('capture_fps') or 10.
+                check_window = max(.5, min(2.5, 2. / max(.1, fps)))
+                if (pending is None or now - pending[0] > check_window or
+                        math.hypot(point[0] - pending[1], point[1] - pending[2]) >
+                        max(gate, travel)):
+                    self.vector_pending_point = (now, *point)
+                    self.vector_observation['state'] = 'checking centroid'
+                    return None
+                # Seeing a distractor sitting at its new location repeatedly
+                # supplies no evidence that the selected feature moved there.
+                step_x, step_y = point[0] - pending[1], point[1] - pending[2]
+                local_radius = max(2 * noise, gate * .4)
+                if (min(innovation, math.hypot(dx, dy)) > local_radius and
+                        math.hypot(step_x, step_y) <= noise):
+                    self.vector_observation['state'] = 'waiting for original feature'
+                    if self.tracking_mode == 'feature-roi' and self.feature_reference_patch is not None:
+                        self.feature_tracker = None
+                        self.feature_reacquiring = True
+                    return None
+            self.vector_image_rate = (0., 0.) if scene_agrees else (dx / dt, dy / dt)
+            if self.vibration_filter_enabled and math.hypot(dx, dy) <= noise:
+                anchor = self.vibration_filtered_point or point
+                if math.hypot(anchor[0] - point[0], anchor[1] - point[1]) <= noise:
+                    self.vibration_filtered_point = tuple(
+                        .8 * old + .2 * new for old, new in zip(anchor, point))
+                else:
+                    self.vibration_filtered_point = point
+            else:
+                self.vibration_filtered_point = point
+        else:
+            self.vibration_filtered_point = point
+        self.vector_pending_point = None
+        self.vector_image_sample = (now, *point)
+        self.vector_scene_reference = (gray, tuple(selected['bbox'])) if gray is not None else None
+        x, y = self.vibration_filtered_point
+        return dict(selected, raw_x=point[0], raw_y=point[1], x=x, y=y,
+                    vibration_filtered=self.vibration_filter_enabled)
+
+    def _filter_selected(self, selected, now=None, gray=None):
         if selected and self.tracking_mode == 'feature-roi':
             # CSRT can continue returning a mathematically valid rectangle
             # after most of the selected feature has left the image.  That is
@@ -2974,6 +3285,8 @@ class VisionDashboardEngine:
                              0 <= selected['y'] < frame_height)
             if not center_inside or visible_fraction < .72:
                 return None
+        if selected and self.hil_enabled and self.motion_coordination == 'vector':
+            return self._vector_centroid(selected, time.monotonic() if now is None else now, gray)
         if not selected or not self.vibration_filter_enabled:
             if selected:
                 self.vibration_filtered_point = (float(selected['x']), float(selected['y']))
@@ -3034,7 +3347,13 @@ class VisionDashboardEngine:
         self.feature_reacquire_confirmations = 0
         self.feature_last_confirmed = None
         if clear_reference:
+            self.heading_hint = None
+            self.precision_samples.clear()
             self.feature_reference_patch = None
+            self.optical_frame_periods.clear()
+            self._cancel_optical_loss_timer()
+            self.optical_last_seen = None
+            self.optical_last_box = None
 
     def set_tracking_mode(self, mode, algorithm='CSRT', lock_size=True):
         if self.hil_enabled:
@@ -3061,6 +3380,7 @@ class VisionDashboardEngine:
         if mode not in ('live', 'hybrid', 'transfer', 'demo'):
             raise ValueError('Select Live, Hybrid Camera, Transfer-Function, or Demo Mode')
         self.ui_mode = mode
+        self.optical_selection_expired = False
         # Hybrid and Transfer-Function Test deliberately keep the physical
         # camera capture draining. Their synthetic targets replace detector
         # output for control, but the live background exposes CSI/USB capture
@@ -3092,6 +3412,7 @@ class VisionDashboardEngine:
     def set_aim_mode(self, mode):
         if mode not in ('center', 'hold'):
             raise ValueError('Select Center target or Hold current frame position')
+        self._reset_vector_observations()
         self.aim_mode = mode
         if mode == 'center':
             self.aim_point = (.5, .5)
@@ -4459,6 +4780,7 @@ class VisionDashboardEngine:
         measurement = {
             'valid': True,
             'vector_px': [float(vector[0]), float(vector[1])],
+            'measured_resolution': [self.width, self.height],
             'encoder_delta_counts': int(counts),
             'step_degrees': float(step),
             'adaptive_probe_attempts': list(attempts),
@@ -4595,6 +4917,7 @@ class VisionDashboardEngine:
         saved['last_verification'] = {
             **comparison,
             'passed': comparison['classification'] in ('good', 'close'),
+            'verified_resolution': [self.width, self.height],
             'verified_utc_epoch_s': time.time(),
             'measured_vector_px': measured['vector_px'],
             'measured_backlash': measured.get('backlash_characterization'),
@@ -5275,8 +5598,12 @@ class VisionDashboardEngine:
         # controller first so the mount cannot continue a latched correction,
         # then remove every optical-selection representation while retaining
         # the Bridge client and its encoder polling.
-        if corrections_were_on:
+        if corrections_were_on and self.hil_controller:
             self.set_hil_enabled(False)
+        self.hil_enabled = False
+        self.hil_link_action_cancel.set()
+        self.manual_lock_hold_generation += 1
+        self.manual_lock_hold = None
         self._manual_target_changed('Target lock cleared')
         self._update_target_lock_exposure(False)
         self.tracker.clear_selection()
@@ -5302,6 +5629,11 @@ class VisionDashboardEngine:
     def _manual_target_changed(self, reason):
         """Invalidate an in-flight measurement after operator reselection."""
         self.target_selection_generation += 1
+        self._cancel_optical_loss_timer()
+        self.optical_selection_expired = False
+        self.optical_last_seen = None
+        self.optical_last_box = None
+        self._reset_vector_observations()
         thread = self.orientation_calibration_thread
         if thread and thread.is_alive():
             self.orientation_cancel.set()
@@ -5429,7 +5761,7 @@ class VisionDashboardEngine:
         self.feature_roi_pending = None
         self.feature_selected_id = None
         self._reset_feature_guard(clear_reference=True)
-        self._invalidate_orientation('Camera or resolution changed; soft start must be relearned.')
+        self._invalidate_orientation('Looking for measured axes matching this camera and orientation.')
         self._load_orientation_profile()
 
     def set_camera_exposure(self, automatic, exposure_value=0,
@@ -5483,7 +5815,7 @@ class VisionDashboardEngine:
                         hardware_applied=False)
             return
         if self.source == 'zwoasi':
-            self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
+            self.camera_exposure_limit_us = self._camera_control('set_auto_exposure_strategy',
                 self.camera_exposure_strategy)
             camera_automatic = automatic and self.camera_exposure_strategy != 'frame-rate'
             if automatic and self.camera_exposure_strategy == 'frame-rate':
@@ -5492,16 +5824,16 @@ class VisionDashboardEngine:
                     int(self.camera_exposure_limit_us or exposure_time_us))
                 analogue_gain = float(self.camera_metadata.get(
                     'AnalogueGain', analogue_gain))
-            self.capture.set_exposure(
+            self._camera_control('set_exposure',
                 camera_automatic, exposure_time_us, analogue_gain)
             self.camera_software_ae_last = 0.0
             self._audit('camera_exposure_state_changed', **audit_values,
                         hardware_applied=True)
             return
         if self.source == 'picamera':
-            self.camera_exposure_limit_us = self.capture.set_auto_exposure_strategy(
+            self.camera_exposure_limit_us = self._camera_control('set_auto_exposure_strategy',
                 self.camera_exposure_strategy)
-            self.capture.set_exposure(
+            self._camera_control('set_exposure',
                 automatic, exposure_time_us, analogue_gain, exposure_value)
             self._audit('camera_exposure_state_changed', **audit_values,
                         hardware_applied=True)
@@ -5520,7 +5852,7 @@ class VisionDashboardEngine:
                 else max(frame_us, exposure_max))
             controls['FrameDurationLimits'] = (
                 frame_us, self.camera_exposure_limit_us)
-        self.capture.set_controls(controls)
+        self._camera_control('set_controls', controls)
         self._audit('camera_exposure_state_changed', **audit_values,
                     hardware_applied=True)
 
@@ -5583,7 +5915,7 @@ class VisionDashboardEngine:
         if exposure == current:
             return
         self.camera_manual_exposure_us = exposure
-        self.capture.set_controls({
+        self._camera_control('set_controls', {
             'AeEnable': False, 'ExposureTime': exposure,
             'AnalogueGain': self.camera_manual_gain})
 
@@ -5630,7 +5962,7 @@ class VisionDashboardEngine:
         gain = float(np.clip(gain, minimum_gain, maximum_gain))
         self.camera_manual_exposure_us = exposure
         self.camera_manual_gain = gain
-        self.capture.set_exposure(False, exposure, gain)
+        self._camera_control('set_exposure', False, exposure, gain)
 
     def set_image_curve(self, black, white, gamma):
         black, white, gamma = int(black), int(white), float(gamma)
@@ -5733,6 +6065,7 @@ class VisionDashboardEngine:
             self.camera_transient_candidate_count = 0
         self.camera_last_credible_gray = gray.copy()
         self.camera_last_credible_mean = mean
+        self.camera_last_credible_statistics = statistics
         if self.camera_transient_candidate_count >= 3:
             self.camera_transient_candidate_count = 0
             self.camera_transient_last = {
@@ -5771,6 +6104,10 @@ class VisionDashboardEngine:
             'approach_ramp_up_seconds': self.hil_approach_ramp_up_seconds,
             'approach_ramp_down_seconds': self.hil_approach_ramp_down_seconds,
             'dominant_axis_priority_enabled': self.hil_dominant_axis_priority_enabled,
+            'motion_coordination': self.motion_coordination,
+            'precision_track': self.precision_track,
+            'precision_jitter_px': self.precision_jitter_px,
+            'precision_shake_filter': self.precision_shake_filter,
             'dominant_axis_switch_ratio': self.hil_dominant_axis_ratio,
             'secondary_axis_scale': self.hil_secondary_axis_scale,
             'vibration_filter_enabled': self.vibration_filter_enabled,
@@ -5802,7 +6139,7 @@ class VisionDashboardEngine:
         if not name or name not in self.dynamic_tracking_profiles:
             return
         try:
-            self.load_dynamic_tracking_profile(name)
+            self.load_dynamic_tracking_profile(name, restoring=True)
         except (KeyError, RuntimeError, TypeError, ValueError) as error:
             self.active_dynamic_tracking_profile = None
             self.hil_error = (
@@ -5834,13 +6171,20 @@ class VisionDashboardEngine:
         self.active_dynamic_tracking_profile = name
         self._write_dynamic_tracking_profiles()
 
-    def load_dynamic_tracking_profile(self, name):
+    def load_dynamic_tracking_profile(self, name, *, restoring=False):
         if self.hil_enabled:
             raise ValueError('Stop tracking before loading a Dynamic Tracking profile')
         name = str(name or '')
         if name not in self.dynamic_tracking_profiles:
             raise ValueError('Select a saved Dynamic Tracking profile')
         settings = self.dynamic_tracking_profiles[name]
+        # Upgrade startup to the new default. Explicitly recalling a historical
+        # profile still reproduces its original controller for comparisons.
+        self.set_motion_coordination(settings.get(
+            'motion_coordination', 'vector' if restoring else 'independent'))
+        self.set_precision_track(settings.get('precision_track', False),
+                                 settings.get('precision_jitter_px', 3.),
+                                 settings.get('precision_shake_filter', True))
         self.set_hil_max_tracking_slew(settings['max_tracking_slew_deg_s'])
         self.set_hil_control_strategy(
             settings['control_preset'], settings['prediction_horizon_seconds'],
@@ -5915,8 +6259,9 @@ class VisionDashboardEngine:
         self.hil_control_error_state = (
             float(now), azimuth_error, elevation_error)
 
+        deadband = 0. if self.precision_track else self.hil_correction_deadband
         def axis(error, rate):
-            if abs(error) <= self.hil_correction_deadband:
+            if abs(error) <= deadband:
                 return 0.0
             correction = (self.hil_proportional_lead * error +
                           self.hil_derivative_damping * rate)
@@ -5926,8 +6271,20 @@ class VisionDashboardEngine:
                 correction = 0.0
             return correction
 
-        correction = (axis(azimuth_error, derivative_azimuth),
-                      axis(elevation_error, derivative_elevation))
+        if self.motion_coordination == 'vector':
+            distance = math.hypot(azimuth_error, elevation_error)
+            scale = 0.0
+            if distance > deadband:
+                # Project the derivative onto the line to the aim point.
+                # Transverse centroid jitter should not steer the command.
+                radial_rate = (azimuth_error * derivative_azimuth +
+                               elevation_error * derivative_elevation) / distance
+                advance = axis(distance, radial_rate)
+                scale = min(1.0, advance / distance)
+            correction = (azimuth_error * scale, elevation_error * scale)
+        else:
+            correction = (axis(azimuth_error, derivative_azimuth),
+                          axis(elevation_error, derivative_elevation))
         self.hil_control_terms = {
             'raw_error_degrees': [azimuth_error, elevation_error],
             'error_rate_degrees_per_second': [derivative_azimuth,
@@ -5935,7 +6292,7 @@ class VisionDashboardEngine:
             'correction_degrees': list(correction),
             'position_gain': self.hil_proportional_lead,
             'derivative_damping_seconds': self.hil_derivative_damping,
-            'deadband_degrees': self.hil_correction_deadband,
+            'deadband_degrees': deadband,
         }
         return correction
 
@@ -5959,6 +6316,52 @@ class VisionDashboardEngine:
             float(error_x) / max(1.0, float(width) / 2.0) * scale,
             -float(error_y) / max(1.0, float(height) / 2.0) * scale)
 
+    def _observe_vector_motion(self, marker, az_error, el_error, now):
+        """Estimate target motion in the local encoder frame over two intervals."""
+        samples = self.vector_mount_samples
+        period = 1 / max(1., self.hil_dispatch_rate_hz)
+        motion = {'state': 'collecting', 'speed_deg_s': 0., 'rate_deg_s': (0., 0.)}
+        if marker.get('age_seconds', 0.) > max(.5, 2 * period):
+            samples.clear()
+            motion['state'] = 'waiting for recent encoder positions'
+            self.vector_observation = motion
+            return motion
+        if samples and now - samples[-1][0] > max(.75, 2.5 * period):
+            samples.clear()
+        if samples and now - samples[-1][0] < period * .8:
+            return self.vector_observation
+        az = (marker['azimuth_degrees'] + az_error) % 360
+        el = marker['elevation_degrees'] + el_error
+        samples.append((now, az, el))
+        while now - samples[0][0] > max(.65, 2.2 * period):
+            samples.popleft()
+        if len(samples) >= 3:
+            middle = samples[len(samples) // 2]
+            rates = []
+            for start, end in ((samples[0], middle), (middle, samples[-1])):
+                da = (end[1] - start[1] + 180) % 360 - 180
+                de = end[2] - start[2]
+                pixels = self._pixel_magnitude_from_mount_step(da, de)
+                if pixels is None or pixels <= max(1., self.vibration_threshold_px):
+                    break
+                dt = end[0] - start[0]
+                rates.append((da / dt, de / dt))
+            motion['state'] = 'within jitter'
+            if len(rates) == 2:
+                first, last = rates
+                first_speed, last_speed = math.hypot(*first), math.hypot(*last)
+                # Two intervals support speed even on a turn. Only the portion
+                # supported by both headings may become a directional lead.
+                alignment = max(0., min(1., (first[0] * last[0] + first[1] * last[1])
+                                        / (first_speed * last_speed)))
+                speed = min(first_speed, last_speed)
+                lead = alignment * min(speed, self.hil_max_tracking_slew_deg_s) / last_speed
+                motion = {'state': 'moving' if alignment >= .5 else 'turning',
+                          'speed_deg_s': speed,
+                          'rate_deg_s': (last[0] * lead, last[1] * lead)}
+        self.vector_observation = motion
+        return motion
+
     def _apply_shared_dynamic_tracking(self, marker, center_error,
                                        raw_azimuth_error,
                                        raw_elevation_error, now):
@@ -5971,6 +6374,18 @@ class VisionDashboardEngine:
         """
         delta_azimuth, delta_elevation = self._damped_mount_correction(
             raw_azimuth_error, raw_elevation_error, now)
+        speed = 0.
+        lead_az = lead_el = 0.
+        precision_hold = self.precision_track and center_error == 0.
+        if precision_hold:
+            self.vector_mount_samples.clear()
+            self.vector_observation = {'state': self.precision_state, 'speed_deg_s': 0., 'rate_deg_s': (0., 0.)}
+        if self.motion_coordination == 'vector' and not precision_hold:
+            motion = self._observe_vector_motion(
+                marker, raw_azimuth_error, raw_elevation_error, now)
+            speed = motion['speed_deg_s']
+            period = 1 / max(1., self.hil_dispatch_rate_hz)
+            lead_az, lead_el = (rate * period for rate in motion['rate_deg_s'])
         ((delta_azimuth, delta_elevation),
          (priority_azimuth_error, priority_elevation_error),
          closeout_capture_started) = self._apply_closeout_capture_brake(
@@ -5978,20 +6393,45 @@ class VisionDashboardEngine:
              raw_azimuth_error,
              raw_elevation_error,
              delta_azimuth,
-             delta_elevation)
-        delta_azimuth, delta_elevation = self._prioritize_independent_axis(
-            delta_azimuth, delta_elevation,
-            priority_azimuth_error, priority_elevation_error)
+             delta_elevation, coordinated=self.motion_coordination == 'vector',
+             moving=speed > 0)
+        if self.motion_coordination == 'independent':
+            delta_azimuth, delta_elevation = self._prioritize_independent_axis(
+                delta_azimuth, delta_elevation,
+                priority_azimuth_error, priority_elevation_error)
         initial = self.hil_initial_trajectory
-        if self.hil_initial_trajectory_enabled and initial.get('valid'):
+        if speed > 0:
+            delta_azimuth += lead_az
+            delta_elevation += lead_el
+        elif not precision_hold and self.hil_initial_trajectory_enabled and initial.get('valid'):
             lead_time = max(
                 1 / max(1.0, self.hil_dispatch_rate_hz),
                 self.hil_prediction_horizon)
             rate = initial['mount_rate']
             delta_azimuth += rate['azimuth_deg_s'] * lead_time
             delta_elevation += rate['elevation_deg_s'] * lead_time
+        hint = self.heading_hint
+        if hint and self.motion_coordination == 'vector':
+            if hint['started'] is None:
+                hint['started'] = now
+            weight = max(0., 1. - (now - hint['started']) / .75)
+            if not weight or speed > 0:
+                self.heading_hint = None
+            elif center_error > self.hil_closeout_capture_px and not precision_hold:
+                # The gesture supplies only a heading. Limit its position bias
+                # to three pixels and 15 percent of remaining error.
+                span = min(3., .15 * center_error) * weight
+                da, de = self._mount_delta_from_pixels(span * hint['dx'], span * hint['dy'],
+                                                       self.width, self.height)
+                delta_azimuth += da
+                delta_elevation += de
         approach_scale = self._approach_taper_scale(
             center_error, delta_azimuth, delta_elevation, now)
+        if speed > 0:
+            # Reserve speed to match the observed drift plus authority to
+            # close the current gap. The actuator ramp and slew cap still apply.
+            approach_scale = min(1., approach_scale + speed / self.hil_max_tracking_slew_deg_s)
+            self.hil_approach_taper_state['scale'] = approach_scale
         braking_stop = (
             closeout_capture_started or
             (abs(delta_azimuth) <= 1e-12 and
@@ -6005,13 +6445,29 @@ class VisionDashboardEngine:
             self.hil_target_rate = None
             self.hil_approach_current_scale = self.hil_approach_minimum_scale
             self.hil_approach_taper_state['braking'] = True
+            self._reset_tracking_motion_profile()
             return None
         self.hil_approach_taper_state['braking'] = False
         delta_azimuth, delta_elevation = self._apply_live_backlash_takeup(
             marker, delta_azimuth, delta_elevation)
         return self._rate_limited_optical_target(
             marker, delta_azimuth, delta_elevation, approach_scale,
-            pixel_error=center_error)
+            pixel_error=center_error,
+            following_step_px=self._pixel_magnitude_from_mount_step(lead_az, lead_el) if speed else 0.)
+
+    def set_motion_coordination(self, mode):
+        if mode not in ('vector', 'independent'):
+            raise ValueError('Choose coordinated vector or independent axes')
+        if self.hil_enabled:
+            raise ValueError('Stop tracking before changing motion coordination')
+        self.heading_hint = None
+        self.motion_coordination = mode
+        self.hil_control_error_state = None
+        self.hil_filtered_error_rate = (0.0, 0.0)
+        self.hil_closeout_axis_latched = [False, False]
+        self.hil_dominant_axis = None
+        self.hil_axis_priority_state['active_axis'] = None
+        self._reset_tracking_motion_profile()
 
     def set_hil_axis_priority(self, enabled, switch_ratio=1.15,
                               secondary_axis_scale=0.0):
@@ -6056,9 +6512,10 @@ class VisionDashboardEngine:
                       else elevation_correction))]
         active = self.hil_dominant_axis
         if self.hil_dominant_axis_priority_enabled:
-            if max(errors) <= self.hil_correction_deadband:
+            deadband = 0. if self.precision_track else self.hil_correction_deadband
+            if max(errors) <= deadband:
                 active = None
-            elif active not in (0, 1) or errors[active] <= self.hil_correction_deadband:
+            elif active not in (0, 1) or errors[active] <= deadband:
                 active = 0 if errors[0] >= errors[1] else 1
             else:
                 other = 1 - active
@@ -6087,7 +6544,7 @@ class VisionDashboardEngine:
     def _apply_closeout_capture_brake(self, center_error_px,
                                       azimuth_error, elevation_error,
                                       azimuth_correction,
-                                      elevation_correction):
+                                      elevation_correction, *, coordinated=False, moving=False):
         """Suppress the last coarse step once an axis is acceptably close.
 
         The measured 2x2 mapping may rotate image X/Y relative to the mount, so
@@ -6105,19 +6562,24 @@ class VisionDashboardEngine:
             axis_error_px = [
                 abs(error) / norm * max(0.0, float(center_error_px))
                 for error in errors]
+        capture_px = self.precision_jitter_px if self.precision_track else self.hil_closeout_capture_px
+        release_px = 1.4 * capture_px if self.precision_track else self.hil_closeout_release_px
         newly_latched_axes = [False, False]
         for axis in (0, 1):
-            if self.hil_closeout_axis_latched[axis]:
-                if axis_error_px[axis] >= self.hil_closeout_release_px:
+            capture_error = center_error_px if coordinated else axis_error_px[axis]
+            if moving:
+                self.hil_closeout_axis_latched[axis] = False
+            elif self.hil_closeout_axis_latched[axis]:
+                if capture_error >= release_px:
                     self.hil_closeout_axis_latched[axis] = False
-            elif axis_error_px[axis] <= self.hil_closeout_capture_px:
+            elif capture_error <= capture_px:
                 self.hil_closeout_axis_latched[axis] = True
                 newly_latched_axes[axis] = True
             if self.hil_closeout_axis_latched[axis]:
                 corrections[axis] = 0.0
         self.hil_closeout_state = {
-            'capture_radius_px': self.hil_closeout_capture_px,
-            'release_radius_px': self.hil_closeout_release_px,
+            'capture_radius_px': capture_px,
+            'release_radius_px': release_px,
             'axis_error_px': axis_error_px,
             'latched_axes': list(self.hil_closeout_axis_latched),
             'newly_latched_axes': newly_latched_axes,
@@ -6327,6 +6789,9 @@ class VisionDashboardEngine:
                 self.hil_auto_horizon = .9 * self.hil_auto_horizon + .1 * estimate
                 horizon = self.hil_auto_horizon
         rate = self.hil_target_rate or {'azimuth_deg_s': 0.0, 'elevation_deg_s': 0.0}
+        # The vector waypoint already includes the approach and field limits.
+        if self.motion_coordination == 'vector':
+            horizon = 0.0
         commanded_azimuth = azimuth + rate['azimuth_deg_s'] * horizon
         commanded_elevation = elevation + rate['elevation_deg_s'] * horizon
         # `_damped_mount_correction` already applies the center deadband to the
@@ -6378,7 +6843,7 @@ class VisionDashboardEngine:
 
     def _rate_limited_optical_target(self, marker, delta_azimuth,
                                      delta_elevation, rate_scale=1.0,
-                                     pixel_error=None):
+                                     pixel_error=None, following_step_px=0.):
         """Advance a finite target with an accelerating/braking speed profile.
 
         Native motor position commands can sit inside mechanical backlash. If
@@ -6507,7 +6972,7 @@ class VisionDashboardEngine:
             # No one dispatch may consume more than 35% of the observed error
             # or 80 pixels. Large sustained errors can still use repeated
             # Rate-8/9 pulses, while interception automatically becomes finer.
-            maximum_pixels = max(3.0, min(80.0, float(pixel_error) * .35))
+            maximum_pixels = max(3.0, min(80.0, float(pixel_error) * .35 + (following_step_px or 0.)))
             if predicted_pixels > maximum_pixels:
                 field_scale = maximum_pixels / predicted_pixels
                 step *= field_scale
@@ -6551,6 +7016,7 @@ class VisionDashboardEngine:
             interpolation=cv2.INTER_AREA).astype(np.float32)
         sample -= float(np.mean(sample))
         previous = self.frame_motion_reference
+        previous_monotonic = self.frame_motion_state.get('monotonic')
         self.frame_motion_reference = sample
         if previous is None or previous.shape != sample.shape:
             self.frame_motion_state = {
@@ -6572,6 +7038,7 @@ class VisionDashboardEngine:
             'available': bool(credible),
             'shift_px': [float(shift_x), float(shift_y)],
             'response': float(response) if math.isfinite(response) else 0.0,
+            'previous_monotonic': previous_monotonic,
             'monotonic': float(observed_monotonic),
         }
 
@@ -6750,6 +7217,8 @@ class VisionDashboardEngine:
                 or values[2] < .01 or values[3] < .01
                 or values[0] + values[2] > 1 or values[1] + values[3] > 1):
             raise ValueError('Drag a valid feature box inside the video')
+        self.heading_hint = None
+        self.precision_samples.clear()
         learning_was_active = bool(
             self.orientation_calibration_thread and
             self.orientation_calibration_thread.is_alive())
@@ -6860,8 +7329,8 @@ class VisionDashboardEngine:
         self._audit('learning_diagnostics_updated', origin='learning-worker',
                     axis=axis_key, diagnostics=current)
 
-    def _feature_reacquisition_match(self, gray):
-        """Find the original ROI in the full frame only when the match is unique."""
+    def _feature_reacquisition_match(self, gray, now=None):
+        """Match the saved patch inside the credible part of the field."""
         reference = self.feature_reference_patch
         if reference is None or float(np.std(reference)) < 4:
             return None
@@ -6869,7 +7338,34 @@ class VisionDashboardEngine:
         ref_height, ref_width = reference.shape[:2]
         if ref_width > frame_width or ref_height > frame_height:
             return None
+        prediction = self._expected_vector_point(time.monotonic() if now is None else now)
+        left = top = 0
+        if prediction is not None:
+            # Search around the last credible path. Repeated misses cannot
+            # expand this window indefinitely or move its center to an impostor.
+            _, last_x, last_y = self.vector_image_sample
+            x, y = prediction
+            radius = max(2 * self.vibration_threshold_px,
+                         min(.25 * math.hypot(ref_width, ref_height),
+                             .04 * min(frame_width, frame_height)))
+            left = max(0, math.floor(min(x, last_x) - radius - ref_width / 2))
+            top = max(0, math.floor(min(y, last_y) - radius - ref_height / 2))
+            right = min(frame_width, math.ceil(max(x, last_x) + radius + ref_width / 2))
+            bottom = min(frame_height, math.ceil(max(y, last_y) + radius + ref_height / 2))
+            if right - left < ref_width or bottom - top < ref_height:
+                return None
+            gray = gray[top:bottom, left:right]
+        origin_x, origin_y = left, top
         scores = cv2.matchTemplate(gray, reference, cv2.TM_CCOEFF_NORMED)
+        if prediction is not None:
+            # A diagonal path's enclosing rectangle also contains unrelated
+            # features far to either side. Score only the strip around it.
+            path = np.zeros(scores.shape, dtype=np.uint8)
+            offset_x, offset_y = origin_x + ref_width / 2, origin_y + ref_height / 2
+            start = (round(last_x - offset_x), round(last_y - offset_y))
+            end = (round(x - offset_x), round(y - offset_y))
+            cv2.line(path, start, end, 1, max(1, math.ceil(2 * radius)))
+            scores[path == 0] = -1
         _, best, _, location = cv2.minMaxLoc(scores)
         threshold = max(.60, min(.82, self.feature_similarity_baseline * .70))
         if not math.isfinite(best) or best < threshold:
@@ -6881,14 +7377,49 @@ class VisionDashboardEngine:
         bottom = min(remaining.shape[0], location[1] + radius_y + 1)
         remaining[top:bottom, left:right] = -1
         second = float(np.max(remaining)) if remaining.size else -1.0
-        if best < .85 and best - second < .05:
+        if best - second < .05:
             return None
-        return ((float(location[0]), float(location[1]),
+        return ((float(origin_x + location[0]), float(origin_y + location[1]),
                  float(ref_width), float(ref_height)), float(best))
 
+    def _mount_step_patch_match(self, gray):
+        """Look outside the short path only with independent surrounding image evidence."""
+        original = self.feature_reference_patch
+        if (not self.hil_enabled or self.motion_coordination != 'vector'
+                or self.vector_scene_reference is None or original is None
+                or self.vector_image_sample is None or self.optical_loss_deadline is None
+                or time.monotonic() - self.hil_last_submit > self._optical_recovery_seconds() + .5):
+            return None
+        _, x, y = self.vector_image_sample
+        h, w = original.shape
+        radius = int(.25 * min(gray.shape))
+        left, top = max(0, int(x-w/2)-radius), max(0, int(y-h/2)-radius)
+        roi = gray[top:min(gray.shape[0], int(y+h/2)+radius),
+                   left:min(gray.shape[1], int(x+w/2)+radius)]
+        if min(h, w) < 8 or roi.shape[0] < h or roi.shape[1] < w or original.std() < 4:
+            return None
+        # Quarter-scale discovery keeps the recovery search affordable on the Pi.
+        small = cv2.resize(roi, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA)
+        patch = cv2.resize(original, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA)
+        scores = cv2.matchTemplate(small, patch, cv2.TM_CCOEFF_NORMED)
+        _, peak, _, (sx, sy) = cv2.minMaxLoc(scores)
+        scores[max(0,sy-h//8):sy+h//8+1, max(0,sx-w//8):sx+w//8+1] = -1
+        if peak < .75 or peak - float(scores.max()) < .05:
+            return None
+        ax, ay = max(0, sx*4-6), max(0, sy*4-6)
+        neighborhood = roi[ay:sy*4+h+7, ax:sx*4+w+7]
+        if neighborhood.shape[0] < h or neighborhood.shape[1] < w:
+            return None
+        scores = cv2.matchTemplate(neighborhood, original, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (rx, ry) = cv2.minMaxLoc(scores)
+        bx, by = left+ax+rx, top+ay+ry
+        if score < .80 or not self._background_supports_step(gray, bx+w/2-x, by+h/2-y):
+            return None
+        return (bx, by, w, h), float(score)
+
     def _attempt_feature_reacquisition(self, gray, feature_frame):
-        """Require two consistent full-frame matches before resuming motion."""
-        match = self._feature_reacquisition_match(gray)
+        """Require two consistent matches to the original patch before resuming."""
+        match = self._feature_reacquisition_match(gray) or self._mount_step_patch_match(gray)
         if not match:
             self.feature_reacquire_candidate = None
             self.feature_reacquire_confirmations = 0
@@ -6936,7 +7467,98 @@ class VisionDashboardEngine:
         self.feature_similarity_baseline = max(.60, score)
         self.feature_error = None
         self.feature_last_confirmed = (center[0], center[1], time.monotonic())
+        self._reset_vector_observations()
         return self._feature_detection(bbox, score)
+
+    def _optical_recovery_seconds(self):
+        # Three missed observations and two independent patch confirmations
+        # must fit even when processing full-resolution frames on a slow Pi.
+        period = float(np.median(self.optical_frame_periods)) if self.optical_frame_periods else 0.
+        return max(1., self.hil_coast_seconds, min(5., 6 * period))
+
+    def _cancel_optical_loss_timer(self):
+        if self.optical_motion_timer is not None:
+            self.optical_motion_timer.cancel()
+        self.optical_motion_timer = None
+        if self.optical_loss_timer is not None:
+            self.optical_loss_timer.cancel()
+        self.optical_loss_timer = None
+        self.optical_loss_deadline = None
+
+    def _expire_optical_lock(self):
+        if self.orientation_calibration_thread and self.orientation_calibration_thread.is_alive():
+            self._cancel_optical_loss_timer()
+            self.optical_last_seen = None
+            return
+        recovery_seconds = self._optical_recovery_seconds()
+        self.clear_target()
+        self.optical_selection_expired = True
+        self.hil_error = 'Target lost. Select it again, then click Start Tracking.'
+        self.center_request = {'status': 'lost', 'message': self.hil_error}
+        self._audit('optical_target_expired', recovery_seconds=recovery_seconds,
+                    motor_coast_seconds=self.hil_coast_seconds)
+        self.frame_ready.notify_all()
+
+    def _resolve_optical_lock(self, selected, now):
+        """Called under the frame lock, once per observation, before motor dispatch."""
+        if selected is None:
+            self.precision_samples.clear()
+        if self.optical_selection_expired:
+            return None
+        deadline = self.optical_loss_deadline
+        if deadline is not None and now >= deadline:
+            self._expire_optical_lock()
+            return None
+        if selected is not None:
+            if self.optical_last_seen is not None and deadline is None and now > self.optical_last_seen:
+                self.optical_frame_periods.append(now - self.optical_last_seen)
+            self._cancel_optical_loss_timer()
+            self.optical_last_seen = now
+            self.optical_last_box = tuple(selected['bbox'])
+            return selected
+        if self.optical_last_seen is None or deadline is not None:
+            return None
+        if self.orientation_calibration_thread and self.orientation_calibration_thread.is_alive():
+            return None  # The calibration worker owns its probe and abort sequence.
+        deadline = self.optical_last_seen + self._optical_recovery_seconds()
+        if now >= deadline:
+            self._expire_optical_lock()
+            return None
+        self.optical_loss_deadline = deadline
+        self._audit('optical_recovery_started', method=self.motion_coordination,
+                    feature_algorithm=self.feature_algorithm, invalid_frames=self.feature_invalid_frames,
+                    motion_requested=self.hil_enabled, last_box=self.optical_last_box,
+                    age_since_lock_seconds=now - self.optical_last_seen,
+                    recovery_seconds=self._optical_recovery_seconds(),
+                    vector_state=self.vector_observation.get('state'),
+                    vector_identity=dict(self.vector_identity))
+
+        # Enforce the shorter motor timeout even if the camera stops
+        # delivering frames before the original patch can be confirmed.
+        if self.hil_enabled and self.hil_controller and self.hil_coast_seconds < self._optical_recovery_seconds():
+            def stop_coast():
+                with self.frame_ready:
+                    if self.optical_motion_timer is motion_timer and self.hil_enabled:
+                        self.hil_controller.freeze()
+
+            motion_timer = threading.Timer(
+                max(0., self.optical_last_seen + self.hil_coast_seconds - now), stop_coast)
+            motion_timer.daemon = True
+            self.optical_motion_timer = motion_timer
+            motion_timer.start()
+
+        def expire():
+            with self.frame_ready:
+                if self.optical_loss_timer is timer and not self.stop_event.is_set():
+                    self._expire_optical_lock()
+
+        # One timer per dropout also expires the selection if capture stalls
+        # during recovery. A canceled callback cannot clear a newer selection.
+        timer = threading.Timer(deadline - now, expire)
+        timer.daemon = True
+        self.optical_loss_timer = timer
+        timer.start()
+        return None
 
     def _hil_update(self, selected, width, height):
         if not self.hil_controller:
@@ -6992,6 +7614,13 @@ class VisionDashboardEngine:
             feedback_live = status.get('connection') == 'live'
         self._update_initial_trajectory(selected, time.monotonic())
         if self.hil_enabled:
+            if self.motion_coordination == 'vector' and (
+                    not feedback_live or status.get('connection') != 'live'
+                    or self.hil_reference_rebasing or self.manual_lock_hold):
+                # Never fit across an encoder outage or a manual hold. A
+                # single rejected image simply contributes no sample; the
+                # observer expires its own history after a longer optical gap.
+                self.vector_mount_samples.clear()
             if self.hil_reference_rebasing:
                 self.hil_controller.freeze()
                 self.hil_error = ('Rebasing the relative encoder marker at the center cross; '
@@ -7067,6 +7696,9 @@ class VisionDashboardEngine:
                         if not marker:
                             raise RuntimeError(
                                 'Fresh encoder feedback is required for tracking corrections')
+                        marker['age_seconds'] = max(
+                            float(status.get('positions', {}).get(axis, {}).get('age_seconds') or 0.)
+                            for axis in ('Azimuth', 'Elevation'))
                         if (self.ui_mode == 'live' and
                                 not self.orientation_calibration.get('valid')):
                             raise RuntimeError(
@@ -7091,16 +7723,28 @@ class VisionDashboardEngine:
                                     'message': ('Center correction active: selected '
                                                 f'feature is {center_error:.1f} pixels '
                                                 'from frame center.')}
+                        if self.precision_track:
+                            error_x, error_y = self._precision_error(error_x, error_y, target_now)
+                            center_error = math.hypot(error_x, error_y)
                         raw_azimuth_error, raw_elevation_error = (
                             self._mount_delta_from_pixels(
                                 error_x, error_y, width, height))
-                        finite_target = self._apply_shared_dynamic_tracking(
-                            marker, center_error,
-                            raw_azimuth_error, raw_elevation_error,
-                            target_now)
+                        finite_target = None
+                        dispatch_due = (target_now - self.hil_last_submit >=
+                                        1 / self.hil_dispatch_rate_hz)
+                        if dispatch_due or self.motion_coordination == 'independent':
+                            finite_target = self._apply_shared_dynamic_tracking(
+                                marker, center_error,
+                                raw_azimuth_error, raw_elevation_error,
+                                target_now)
                         if finite_target is not None:
                             azimuth, elevation = finite_target
-                        if finite_target is not None and self.hil_previous_target:
+                        if finite_target is not None and self.motion_coordination == 'vector':
+                            coast_az, coast_el = self.vector_observation['rate_deg_s']
+                            self.hil_target_rate = (
+                                {'azimuth_deg_s': coast_az, 'elevation_deg_s': coast_el}
+                                if coast_az or coast_el else None)
+                        elif finite_target is not None and self.hil_previous_target:
                             previous_time, previous_azimuth, previous_elevation = self.hil_previous_target
                             delta_time = target_now - previous_time
                             if delta_time > 0:
@@ -7112,6 +7756,11 @@ class VisionDashboardEngine:
                             self.hil_previous_target = (target_now, azimuth, elevation)
                             self.hil_last_visible_target = (target_now, azimuth, elevation)
                             target = (azimuth, elevation)
+                        elif (not dispatch_due and self.motion_coordination == 'vector'
+                              and self.hil_last_visible_target and self.hil_target_rate):
+                            # Measure the coast timeout from the last credible
+                            # camera frame, even between command dispatches.
+                            self.hil_last_visible_target = (target_now, *self.hil_last_visible_target[1:])
                         if feedback_live:
                             self.hil_error = None
                     elif (self.hil_loss_mode == 'predictive-coast'
@@ -7125,7 +7774,9 @@ class VisionDashboardEngine:
                     elif self.hil_loss_mode == 'return-last-lock' and self.hil_last_locked_marker:
                         if self.hil_return_started is None:
                             self.hil_return_started = target_now
-                        if target_now - self.hil_return_started <= self.hil_coast_seconds:
+                        return_origin = (self.optical_last_seen if self.optical_loss_deadline is not None
+                                         else self.hil_return_started)
+                        if target_now - return_origin <= self.hil_coast_seconds:
                             target = (self.hil_last_locked_marker['azimuth_degrees'],
                                       self.hil_last_locked_marker['elevation_degrees'])
                             self.hil_error = ('Lock lost; returning to the last encoder position '
@@ -7210,6 +7861,9 @@ class VisionDashboardEngine:
                 'approach_taper': dict(self.hil_approach_taper_state),
                 'closeout_capture': dict(self.hil_closeout_state),
                 'axis_priority': dict(self.hil_axis_priority_state),
+                'motion_coordination': self.motion_coordination,
+                'observed_target_motion': dict(self.vector_observation),
+                'target_identity_check': dict(self.vector_identity),
                 'initial_trajectory': dict(self.hil_initial_trajectory,
                     enabled=self.hil_initial_trajectory_enabled,
                     configured_window_seconds=self.hil_initial_trajectory_window),
@@ -7407,9 +8061,11 @@ class VisionDashboardEngine:
                 break
 
     def _capture_once(self):
-        started = time.monotonic()
+        published_at = deque()
+        focus_sample_time = None
         frame_index = 0
         last_processed_monotonic = None
+        sequence = skipped = 0
         consecutive_capture_timeouts = 0
         try:
             # A previous source can fail before the frame loop gets a chance to
@@ -7419,7 +8075,7 @@ class VisionDashboardEngine:
             with self.lock:
                 self.source = self.desired_source
                 self.camera_reopen_requested = False
-            self.capture = self._open_capture()
+            self.capture = self._start_capture()
             while not self.stop_event.is_set():
                 cycle = time.monotonic()
                 acquired_ns = time.monotonic_ns()
@@ -7430,74 +8086,67 @@ class VisionDashboardEngine:
                 if desired_source != self.source or reopen_camera:
                     self._close_capture()
                     self.source = desired_source
-                    self.capture = self._open_capture()
-                if self.source == 'synthetic':
-                    gray = self._synthetic(frame_index)
-                elif self.source == 'picamera2':
+                    self.capture = self._start_capture()
+                    sequence = skipped = 0
+                    published_at.clear()
+                    focus_sample_time = None
+                    self.frame_motion_reference = None
+                raw_fps = None
+                if isinstance(self.capture, CameraFrameBuffer):
+                    if last_processed_monotonic is not None and self.requested_fps > 0:
+                        self.stop_event.wait(max(0., 1 / self.requested_fps - (cycle - last_processed_monotonic)))
+                    if self.stop_event.is_set():
+                        break
+                    cycle = time.monotonic()
                     try:
-                        # Picamera2 otherwise waits forever when the CSI sensor
-                        # is detected but its frontend stops delivering frames.
-                        # A bounded wait keeps Recover Camera and the service
-                        # controls usable without rebooting the Pi.
-                        request = self.capture.capture_request(wait=2.0)
-                    except TimeoutError as error:
+                        sample = self.capture.latest(sequence)
+                    except TimeoutError:
                         consecutive_capture_timeouts += 1
-                        if consecutive_capture_timeouts > 3:
-                            raise RuntimeError(
-                                'CSI camera timed out after three automatic reopen attempts') from error
+                        if self.source != 'picamera2' or consecutive_capture_timeouts > 3:
+                            raise
                         with self.frame_ready:
-                            self.telemetry = dict(
-                                self.telemetry, state='CAMERA RECOVERY',
-                                error=(f'CSI frame timeout; automatic reopen attempt '
-                                       f'{consecutive_capture_timeouts} of 3.'))
+                            self._resolve_optical_lock(None, time.monotonic())
+                            self.telemetry = dict(self.telemetry, state='CAMERA RECOVERY',
+                                                  error='CSI capture timeout; reopening camera')
                             self.frame_ready.notify_all()
                         self._close_capture()
-                        self.stop_event.wait(1)
-                        if self.stop_event.is_set():
+                        if self.stop_event.wait(1):
                             break
-                        self.capture = self._open_capture()
+                        self.capture = self._start_capture()
+                        sequence = skipped = 0
+                        continue
+                    if sample is None:
                         continue
                     consecutive_capture_timeouts = 0
-                    try:
-                        frame = request.make_array('main')
-                        self.camera_metadata = request.get_metadata()
-                    finally:
-                        request.release()
-                    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                    new_sequence, acquired_ns, frame, self.camera_metadata, raw_fps = sample
+                    skipped += new_sequence - sequence - 1
+                    sequence = new_sequence
+                    last_processed_monotonic = cycle
+                    color = cv2.COLOR_RGB2GRAY if self.source == 'picamera2' else cv2.COLOR_BGR2GRAY
+                    gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, color)
+                elif self.source == 'synthetic':
+                    gray = self._synthetic(frame_index)
                 else:
                     ok, frame = self.capture.read()
                     if not ok:
-                        consecutive_capture_timeouts += 1
-                        if self.source == 'zwoasi' and consecutive_capture_timeouts <= 5:
-                            self.stop_event.wait(.05)
-                            continue
-                        detail = getattr(self.capture, 'last_error', None)
-                        raise RuntimeError(
-                            'Camera/video source stopped returning frames' +
-                            (f': {detail}' if detail else ''))
-                    consecutive_capture_timeouts = 0
-                    if self.source in ('zwoasi', 'picamera'):
-                        self.camera_metadata = dict(self.capture.metadata)
+                        raise RuntimeError('Camera/video source stopped returning frames')
                     gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-                # Drain hardware cameras continuously so their buffers remain
-                # healthy, but cap expensive detection/JPEG/tracking work at
-                # the selected frame rate. The ASI120MM Mini can deliver well
-                # above 30 FPS at small ROIs; the tracker does not need to burn
-                # Pi CPU processing every native frame.
-                if self.source != 'synthetic' and self.requested_fps > 0:
-                    period = 1.0 / self.requested_fps
-                    if (last_processed_monotonic is not None and
-                            cycle - last_processed_monotonic < period):
+                    if (self.requested_fps > 0 and last_processed_monotonic is not None
+                            and cycle - last_processed_monotonic < 1 / self.requested_fps):
                         continue
                     last_processed_monotonic = cycle
+                capture_done = time.monotonic()
                 self._adjust_locked_gain_exposure(gray, cycle)
                 self._adjust_frame_limited_auto(gray, cycle)
                 gray = self._apply_image_curve(gray)
                 gray = self._apply_image_orientation(gray)
+                controls_done = time.monotonic()
                 gray, camera_transient_filtered = self._filter_camera_transient(gray)
-                self._update_frame_motion(gray, cycle)
-                image_statistics = self._image_statistics(gray)
+                statistics_done = time.monotonic()
+                # Use the tracker's frame timestamp so correlation can identify
+                # the exact pair of images even on slow full-resolution cycles.
+                self._update_frame_motion(gray, acquired_ns / 1e9)
+                image_statistics = self.camera_last_credible_statistics
                 if cycle - self.audit_last_camera_sample >= 1.0:
                     self.audit_last_camera_sample = cycle
                     self._audit(
@@ -7507,12 +8156,16 @@ class VisionDashboardEngine:
                         exposure_metadata=dict(self.camera_metadata),
                         transient_filtered=camera_transient_filtered)
                 height, width = gray.shape[:2]
+                tracking_start = time.monotonic()
                 with self.lock:
                     if self.tracking_mode == 'threshold':
-                        objects = self.tracker.detect(gray)
+                        objects = self.tracker.detect(
+                            gray, selected_prediction=self._expected_vector_point(acquired_ns / 1e9),
+                            retain_selected=self.optical_loss_deadline is not None)
                         selected_id = self.tracker.selected_id
                     else:
-                        feature_frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+                        feature_frame = (gray if self.feature_algorithm == 'TEMPLATE'
+                                         else cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
                         if self.feature_roi_pending:
                             roi = tuple(int(round(float(value)))
                                         for value in self.feature_roi_pending)
@@ -7609,13 +8262,24 @@ class VisionDashboardEngine:
                         selected_id = 1
                     selected = next((item for item in objects
                                      if item['track_id'] == selected_id), None)
-                    selected = self._filter_selected(selected)
+                    selected = (None if self.optical_selection_expired else
+                                self._filter_selected(selected, acquired_ns / 1e9, gray))
+                    selected = self._resolve_optical_lock(selected, time.monotonic())
+                    if selected is None and selected_id is not None:
+                        # The UI and annotated snapshots color the selected ID
+                        # green. Never publish a rejected box as that feature.
+                        objects = [item for item in objects if item['track_id'] != selected_id]
                     self.last_selected = selected
                     if selected:
                         self.feature_samples.append((time.monotonic(),
                                                      float(selected['x']),
                                                      float(selected['y'])))
-                    if selected_id is None:
+                    if self.optical_selection_expired:
+                        selected_id = None
+                        state = 'LOST'
+                    elif self.optical_loss_deadline is not None:
+                        state = 'REACQUIRING'
+                    elif selected_id is None:
                         state = 'SEARCHING'
                     elif selected:
                         state = 'LOCKED'
@@ -7632,18 +8296,20 @@ class VisionDashboardEngine:
                     error_y = selected['y'] - anchor_y if selected else None
                     if selected:
                         self.errors.append((time.monotonic(), error_x, error_y))
+                    tracking_done = time.monotonic()
                     hil = self._hil_update(selected, width, height)
                     self._check_orientation_sanity(error_x, error_y, hil)
                 # Camera controls may call into a hardware SDK. Keep that work
                 # outside the main state lock while using the credible selected
                 # target—not merely a requested or reacquiring target—as the gate.
-                self._update_target_lock_exposure(state == 'LOCKED', cycle)
-                encoded, data = cv2.imencode(
-                    '.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
-                if not encoded:
-                    raise RuntimeError('JPEG encoding failed')
-                processing_ms = (time.monotonic_ns() - acquired_ns) / 1e6
-                elapsed = max(.001, time.monotonic() - started)
+                self._update_target_lock_exposure(
+                    state == 'LOCKED' or self.optical_loss_deadline is not None, cycle)
+                mount_done = time.monotonic()
+                # The 4-neighbor Laplacian of a uint8 frame fits in int16.
+                if focus_sample_time is None or mount_done - focus_sample_time >= .5:
+                    focus_score = float(cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))[1][0, 0] ** 2)
+                    focus_sample_time = mount_done
+                focus_done = time.monotonic()
                 telemetry = {
                     'utc_epoch_s': time.time(), 'monotonic_ns': acquired_ns,
                     'frame': frame_index, 'width': width, 'height': height,
@@ -7700,13 +8366,13 @@ class VisionDashboardEngine:
                     'image_curve': {'black': self.curve_black,
                                     'white': self.curve_white,
                                     'gamma': self.curve_gamma},
-                    'focus_score': float(cv2.Laplacian(gray, cv2.CV_64F).var()),
+                    'focus_score': focus_score,
+                    'focus_sample_age_seconds': focus_done - focus_sample_time,
                     'cameras': self.cameras,
                     'feature_algorithm': self.feature_algorithm,
                     'feature_lock_size': self.feature_lock_size,
                     'error_x_px': error_x, 'error_y_px': error_y,
-                    'capture_fps': (frame_index + 1) / elapsed,
-                    'processing_ms': processing_ms, 'threshold': self.tracker.threshold,
+                    'threshold': self.tracker.threshold,
                     'polarity': self.tracker.polarity,
                     'detector': {
                         'threshold': self.tracker.threshold,
@@ -7727,7 +8393,26 @@ class VisionDashboardEngine:
                             else None)),
                 }
                 with self.frame_ready:
-                    self.jpeg = data.tobytes()
+                    self.preview_gray = gray
+                    published = time.monotonic()
+                    published_at.append(published)
+                    while len(published_at) > 2 and published - published_at[1] >= 3.:
+                        published_at.popleft()
+                    interval = published - published_at[0]
+                    telemetry['capture_fps'] = (len(published_at) - 1) / interval if interval > 0 else None
+                    telemetry['processing_ms'] = (published - cycle) * 1000
+                    boundaries = (cycle, capture_done, controls_done, statistics_done, tracking_start,
+                                  tracking_done, mount_done, focus_done, published)
+                    names = ('capture_and_metadata', 'camera_controls_and_transform', 'brightness',
+                             'frame_motion_and_audit', 'tracking_and_lock', 'mount_and_exposure_lock',
+                             'focus', 'publication_prep')
+                    telemetry['pipeline_ms'] = {name: round((end - start) * 1000, 3)
+                                                for name, start, end in zip(names, boundaries, boundaries[1:])}
+                    telemetry.update(raw_capture_fps=raw_fps, raw_frame_sequence=sequence,
+                                     raw_frames_skipped=skipped,
+                                     frame_age_at_publication_ms=(published - acquired_ns / 1e9) * 1000)
+                    if self.camera_metadata.get('sdk_read_ms'):
+                        telemetry['zwo_sdk_read_ms'] = self.camera_metadata['sdk_read_ms']
                     self.telemetry = telemetry
                     if not self.camera_recovery_in_progress:
                         self.camera_recovery_status = (
@@ -7742,6 +8427,7 @@ class VisionDashboardEngine:
                                              (time.monotonic() - cycle)))
         except Exception as error:
             with self.frame_ready:
+                self._resolve_optical_lock(None, time.monotonic())
                 self.telemetry = dict(
                     self.telemetry, state='CAMERA OFFLINE',
                     objects=[], error_x_px=None, error_y_px=None,
@@ -7820,11 +8506,40 @@ class VisionDashboardEngine:
     def snapshot(self):
         with self.lock:
             snapshot = dict(self.telemetry)
+            times = self.preview_times
+            snapshot['preview_fps'] = ((len(times) - 1) / (times[-1] - times[0])
+                                       if len(times) > 1 and times[-1] > times[0]
+                                       and time.monotonic() - times[-1] < 3. else None)
+            snapshot['target_reselection_required'] = self.optical_selection_expired
+            snapshot['target_recovery'] = None
+            if self.optical_selection_expired:
+                stale_selected = snapshot.get('selected_track_id')
+                snapshot.update(selected_track_id=None, error_x_px=None, error_y_px=None)
+                if snapshot.get('state') not in ('CAMERA OFFLINE', 'CAMERA RECOVERY'):
+                    snapshot['state'] = 'LOST'
+                snapshot['objects'] = [dict(obj, selected=False) for obj in snapshot.get('objects', [])
+                                       if obj.get('track_id') != stale_selected]
+            elif self.optical_loss_deadline is not None and self.optical_last_box:
+                now = time.monotonic()
+                if snapshot.get('state') not in ('CAMERA OFFLINE', 'CAMERA RECOVERY'):
+                    snapshot['state'] = 'REACQUIRING'
+                snapshot.update(error_x_px=None, error_y_px=None)
+                snapshot['objects'] = [obj for obj in snapshot.get('objects', [])
+                                       if obj.get('track_id') != snapshot.get('selected_track_id')]
+                x, y, width, height = self.optical_last_box
+                center = self._expected_vector_point(now) or (x + width / 2, y + height / 2)
+                snapshot['target_recovery'] = {
+                    'remaining_seconds': max(0., self.optical_loss_deadline - now),
+                    'bbox': [center[0] - width / 2, center[1] - height / 2, width, height]}
             # These are operator-controlled state, not frame-derived values.
             # Keep them current even when the last camera frame is stale.
             snapshot.update(
                 ui_mode=self.ui_mode,
                 tracking_mode=self.tracking_mode,
+                motion_coordination=self.motion_coordination,
+                precision=dict(enabled=self.precision_track, jitter_px=self.precision_jitter_px,
+                               shake_filter=self.precision_shake_filter, state=self.precision_state),
+                heading_hint=dict(self.heading_hint) if self.heading_hint else None,
                 camera_device=self.device,
                 camera_role=self.camera_role,
                 cameras=self.cameras,
@@ -7923,9 +8638,22 @@ class VisionDashboardEngine:
         persistent diagnostic overlay from the same captured frame; it is not
         the untouched sensor byte stream.
         """
-        with self.lock:
-            jpeg = bytes(self.jpeg) if self.jpeg else None
-            state = self.snapshot()
+        with self.preview_lock:
+            with self.lock:
+                gray = self.preview_gray
+                state = self.snapshot() if annotated else self.telemetry
+            if gray is not None and gray is not self.preview_encoded_gray:
+                ok, encoded = cv2.imencode('.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+                if not ok:
+                    raise RuntimeError('Preview JPEG encoding failed')
+                self.jpeg = encoded.tobytes()
+                self.preview_encoded_gray = gray
+                now = time.monotonic()
+                with self.lock:
+                    self.preview_times.append(now)
+                    while len(self.preview_times) > 1 and now - self.preview_times[0] > 3.:
+                        self.preview_times.popleft()
+            jpeg = self.jpeg
         if not jpeg:
             raise RuntimeError('No current camera frame is available')
         if not annotated:
@@ -7960,6 +8688,12 @@ class VisionDashboardEngine:
             cv2.putText(image, f"ID {item.get('track_id', '?')}",
                         (x, max(16, y - 4)), cv2.FONT_HERSHEY_SIMPLEX,
                         .5, color, 1, cv2.LINE_AA)
+        recovery = state.get('target_recovery')
+        if recovery and recovery['remaining_seconds'] > 0:
+            x, y, w, h = map(round, recovery['bbox'])
+            cv2.rectangle(image, (x, y), (x+w, y+h), (87, 200, 255), 1)
+            cv2.putText(image, 'Reacquiring', (x, max(16, y-4)),
+                        cv2.FONT_HERSHEY_SIMPLEX, .5, (87, 200, 255), 1)
         marker = (state.get('hardware_loop') or {}).get('marker')
         if marker:
             marker_point = (round(float(marker.get('x', 0))),
@@ -7984,8 +8718,12 @@ class VisionDashboardEngine:
                     self.stop_event.is_set(), timeout=1)
                 if self.stop_event.is_set():
                     break
-                last_frame = self.telemetry.get('frame', -1)
-                jpeg = self.jpeg
+                if self.telemetry.get('frame', -1) == last_frame:
+                    continue
+            try:
+                jpeg, last_frame = self.frame_snapshot()
+            except RuntimeError:
+                continue
             if jpeg:
                 yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' +
                        jpeg + b'\r\n')
@@ -8010,13 +8748,15 @@ class VisionDashboardEngine:
         action = message.get('action')
         with self.lock:
             if action == 'select_track':
-                self._manual_target_changed('Target lock manually changed')
                 self.tracker.select(message['track_id'])
-            elif action == 'select_at':
                 self._manual_target_changed('Target lock manually changed')
+            elif action == 'select_at':
+                self.heading_hint = None
+                self.precision_samples.clear()
                 x = float(message['x']) * self.telemetry.get('width', self.width)
                 y = float(message['y']) * self.telemetry.get('height', self.height)
                 self.tracker.select_at(x, y)
+                self._manual_target_changed('Target lock manually changed')
             elif action == 'clear_selection':
                 self.clear_target()
             elif action == 'set_threshold':
@@ -8170,6 +8910,18 @@ class VisionDashboardEngine:
                     message.get('exponent', 1.5),
                     message.get('ramp_up_seconds', .75),
                     message.get('ramp_down_seconds', .25))
+            elif action == 'set_precision_track':
+                self.set_precision_track(message['enabled'], message['jitter_px'], message['shake_filter'])
+            elif action == 'set_heading_hint':
+                if self.motion_coordination != 'vector' or self.hil_enabled or not self.last_selected:
+                    raise ValueError('Select a target with vector tracking stopped to set a starting direction')
+                dx, dy = float(message['dx']), float(message['dy'])
+                length = math.hypot(dx, dy)
+                if not math.isfinite(length) or length < 1:
+                    raise ValueError('Drag away from the target to indicate its direction')
+                self.heading_hint = dict(dx=dx/length, dy=dy/length, started=None)
+            elif action == 'set_motion_coordination':
+                self.set_motion_coordination(message.get('mode'))
             elif action == 'set_hil_axis_priority':
                 self.set_hil_axis_priority(
                     message.get('enabled', False),
@@ -8232,11 +8984,11 @@ def create_app(engine, static_directory=None):
                      'X-Telescope-Annotations': ('server' if annotated else 'none')})
 
     @app.get('/api/frame/raw.jpg')
-    async def raw_frame():
+    def raw_frame():
         return frame_response(False)
 
     @app.get('/api/frame/annotated.jpg')
-    async def annotated_frame():
+    def annotated_frame():
         return frame_response(True)
 
     @app.get('/api/status')

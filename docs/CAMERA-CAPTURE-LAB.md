@@ -5,6 +5,8 @@ contains no telescope or motor control. Its purpose is to establish reliable
 camera capture, preview, recording, timing, and recovery before that producer
 is integrated into optical tracking.
 
+The lab benchmarks camera transport independently. For results with a selected feature, live encoders and browser preview, see the [integrated dashboard trials](evidence/2026-12-01-camera-throughput/README.md).
+
 ## Architecture
 
 One producer thread owns the camera and continuously reads frames into a small,
