@@ -274,7 +274,98 @@ experiments remain in the investigation log, not in this queue.
     complete user-selectable celestial tracking model.
 
   **Desired operator behavior:**
-  - Add a clear **Tracking Behavior** selector with three primary modes:
+  - Keep **Motion Coordination** separate from **Tracking Behavior**:
+    - **Axis-isolated / legacy test:** deliberately command only azimuth or only
+      elevation. Preserve this for mapping, backlash measurement, manual
+      diagnostics and comparison with historical behavior. It should eventually
+      live under Test/Diagnostics rather than appear to be the normal tracker.
+      The UI must name the active axis and make clear that diagonal target motion
+      cannot be followed smoothly in this mode.
+    - **Coordinated vector — default for tracking:** calculate one AZ/EL vector,
+      preserve its component ratio, and command both axes within the same
+      scheduler cycle. Native rate commands are serialized on the AUX wire, so
+      "together" means back-to-back/interleaved without waiting for encoder
+      confirmation—not electrically simultaneous packets. The controller must
+      use common ramp/taper timing so the physical result approximates one smooth
+      vector rather than alternating large single-axis corrections.
+  - When Coordinated vector is selected, expose an advanced **Vector Output
+    Method** setting. Keep high-level Tracking Behavior independent from the
+    low-level command transport:
+    1. **Finite-position vector — current/fallback:** scale the complete vector to
+       the per-cycle correction limit and send both absolute encoder targets
+       back-to-back. This is bounded and avoids a continuously latched rate, but
+       each motor chooses its own internal position profile, so simultaneous
+       physical arrival is not guaranteed.
+    2. **Continuous native-rate vector — experimental:** convert vector magnitude
+       and direction to coordinated AZ/EL rate requests. Preserve the component
+       ratio as closely as the mount permits, renew the command through a Bridge
+       dead-man lease, and issue both-axis Stop on lease expiry. This is the
+       preferred steady-tracking implementation after physical validation.
+    3. **Hybrid automatic — intended production default after validation:** use
+       bounded finite-position vectors for gross acquisition or large errors,
+       transition with hysteresis to continuous native-rate vectors inside a
+       configurable approach zone, and return to finite acquisition only after a
+       larger exit threshold. Preserve the baseline vector through the handoff so
+       it does not Stop and restart at the method boundary.
+  - Advanced coordinated-vector settings should include dispatch rate; maximum
+    AZ-to-EL packet skew; fixed versus alternating first-axis order; common
+    acceleration, deceleration and jerk limits; approach/exit thresholds; rate
+    quantization or minimum useful per-axis rate; vector-ratio tolerance; arrival
+    skew tolerance; and fallback policy. Defaults should be conservative, and
+    normal users should need to select only Tracking Behavior.
+  - "Interleaved" has a precise meaning: both commands are calculated from the
+    same timestamped vector and transmitted in one scheduler cycle. Alternate
+    which axis packet is sent first on successive cycles, or prove fixed packet
+    skew is negligible, so the same axis is not systematically late. Encoder
+    requests run independently and never gate the second axis command. Do not
+    implement a vector by finishing one axis and catching up with the other.
+  - If native rate resolution cannot represent a small vector component,
+    evaluate bounded pulse-density/time-proportioning across scheduler cycles or
+    hold that component inside its deadband. Any modulation must preserve average
+    vector direction, avoid backlash chatter, respect the dead-man lease and be
+    explicit in telemetry; never silently round a small axis to a large minimum
+    rate.
+  - Evaluate these established coordinated-motion strategies independently and
+    select the simplest one that passes physical tests; do not combine every
+    technique into one opaque controller:
+    - **Normalized vector decomposition:** calculate a scalar vector speed, then
+      assign AZ/EL rates from the normalized component ratio. This is the basic
+      continuous-vector implementation when both requested rates are directly
+      representable.
+    - **Coordinated time-to-go:** compute a common arrival time and choose each
+      axis rate so both components finish together. Recompute on fresh optical
+      residuals without restarting the complete move every frame.
+    - **Trapezoidal or S-curve common profile:** apply one shared progress/ramp
+      variable to both axes. Trapezoidal acceleration is simpler; S-curve jerk
+      limiting may reduce tripod shake and image-lock loss during transitions.
+    - **Digital differential analyzer / pulse-density modulation:** when native
+      rates are discrete, maintain an error accumulator and schedule the smaller
+      axis on the appropriate fraction of control cycles, analogous to drawing a
+      straight line with discrete steps. Bias/alternate packet order so serialized
+      AUX transmission does not consistently delay the same axis.
+    - **Cross-track-error correction:** evaluate deviation perpendicular to the
+      desired image/mount vector, not only independent AZ and EL endpoint errors.
+      Correct cross-track error without unnecessarily changing along-track speed.
+    - **Velocity feed-forward plus bounded feedback:** use the observed-object or
+      celestial baseline vector as feed-forward, then apply proportional/
+      derivative optical residual correction. Keep derivative braking from
+      canceling the valid along-track baseline at intercept.
+    - **Gain scheduling:** use different bounded gains/rate bands for gross
+      acquisition, approach and steady tracking, with hysteresis between states.
+      Avoid rapid method/rate chatter around thresholds.
+    - **Backlash-phase-aware vector control:** maintain each axis's estimated gear
+      face/slack position and compensate only the remaining reversal slack before
+      resuming its vector component. Do not distort the 2x2 mapping to hide
+      backlash.
+    - **Latency compensation:** estimate capture, processing, Bridge and mount
+      delay and apply a separately bounded look-ahead. Keep this distinct from
+      the baseline moving-object/celestial vector and expose the estimate.
+  - Compare candidate methods using the same recorded/synthetic trajectories.
+    Prefer the method with lower RMS/cross-track error, overshoot, arrival skew,
+    reversal count and image shake while retaining immediate Stop, predictable
+    fallback and understandable telemetry. CPU complexity alone is not a benefit.
+  - Within **Coordinated vector**, add a clear **Tracking Behavior** selector
+    with three primary modes:
     1. **Direct optical correction — shortest vector:** no persistent baseline.
        On every credible frame, calculate the current feature-to-aim-point error,
        convert it through the 2x2 mapping, and command the most direct coordinated
@@ -296,7 +387,8 @@ experiments remain in the investigation log, not in this queue.
        selection must carry an explicit eye/equipment warning; this software
        cannot make unfiltered solar viewing safe.
   - Present the active behavior, baseline source, confidence and commanded vector
-    in the main tracking status. Changing behavior while motion is active must
+    plus the Motion Coordination mode in the main tracking status. Changing
+    either setting while motion is active must
     blend or Stop/re-arm explicitly; it must never silently retain an incompatible
     baseline from the previous mode.
   - Treat **Observed moving-object vector** and the celestial modes as
@@ -381,7 +473,10 @@ experiments remain in the investigation log, not in this queue.
   **Required telemetry and acceptance:**
   - Display baseline AZ/EL rate, optical residual, final commanded AZ/EL rate,
     measured encoder rate, pixel error, confidence, coast age, backlash phase,
-    dispatch timing, and whether output is finite-target or native-rate mode.
+    dispatch timing, Motion Coordination, Tracking Behavior, Vector Output
+    Method, per-axis packet timestamps/skew, first-axis order, requested versus
+    achieved vector angle/magnitude, native-rate quantization, method-transition
+    count and arrival skew.
   - Test synthetic sidereal/lunar/solar/planetary rates first, including injected
     jitter, brief loss, false feature jumps and reversals. Compare RMS pixel error,
     peak error, settling time, rate smoothness, reversal count and target loss
@@ -418,6 +513,10 @@ experiments remain in the investigation log, not in this queue.
   skew and reversal count. Acceptance requires diagonal and strongly unequal
   axis moves without azimuth-then-elevation stair-stepping, target loss, or
   synchronous encoder waits.
+  Preserve **Axis-isolated / legacy test** as an explicit diagnostic alternative,
+  not an automatic fallback. If coordinated vector operation cannot be supported,
+  report that limitation and require an operator choice rather than silently
+  reverting to alternating one-axis tracking.
 
 - [x] Add a read-only dashboard MCP observer for live troubleshooting. The
   implemented facade calls the existing dashboard API and exposes complete

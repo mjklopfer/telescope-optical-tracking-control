@@ -658,8 +658,18 @@ optical residual corrections. The existing controller look-ahead is a separate
 latency-compensation horizon layered onto the command; it is not the source of
 either baseline vector.
 
-The planned UI groups this under **Tracking Behavior**, not a vague
-"optical-only" toggle:
+The planned UI has two independent layers. **Motion Coordination** chooses the
+actuator geometry:
+
+- **Axis-isolated / legacy test** deliberately commands only one selected axis
+  and is retained for mapping, backlash and diagnostics. It belongs in Test Mode.
+- **Coordinated vector** is the normal tracking default. It preserves the AZ/EL
+  ratio and dispatches both changed axes back-to-back in one scheduler cycle.
+  AUX packets remain serial/interleaved; the software must not wait for one
+  axis's encoder reply before sending the other.
+
+Within Coordinated vector, **Tracking Behavior** chooses the source of that
+vector, not a vague "optical-only" toggle:
 
 1. **Direct optical correction — shortest vector** recomputes the current
    image-to-aim-point vector every credible frame and commands the most direct
@@ -671,9 +681,38 @@ The planned UI groups this under **Tracking Behavior**, not a vague
    sidereal/lunar/solar/planetary baseline and uses current image error as a
    residual trim.
 
-All three must use the same vector-preserving two-axis actuator. The difference
-is the source and lifetime of the baseline, not whether one axis is allowed to
-move before the other.
+All three behaviors must use the same vector-preserving two-axis actuator. The
+difference is the source and lifetime of the baseline, not whether one axis is
+allowed to move before the other. Axis-isolated mode must never become a silent
+fallback for normal tracking.
+
+Coordinated vector has a separate advanced **Vector Output Method**:
+
+- **Finite-position vector** is the implemented bounded fallback: both absolute
+  targets are vector-scaled and transmitted back-to-back, while each motor still
+  chooses its own internal position trajectory.
+- **Continuous native-rate vector** will express both components as renewed rate
+  commands and requires a Bridge-owned dead-man lease before physical use.
+- **Hybrid automatic** will use finite vectors for gross acquisition and switch
+  with hysteresis to native-rate vectors for smooth approach and steady tracking.
+
+Implementation controls include scheduler rate, maximum packet skew, alternating
+first-axis order, common acceleration/deceleration/jerk limits, transition
+thresholds, rate quantization/minimum useful component and fallback policy.
+"Interleaved" means both commands are derived from one timestamped vector and
+sent in the same scheduler cycle; encoder polling remains asynchronous and never
+gates the second axis. Telemetry must expose packet skew and requested versus
+achieved vector angle so axis-by-axis stair-stepping cannot hide behind a generic
+"vector" label.
+
+Candidate implementations to test include normalized vector-rate decomposition,
+coordinated time-to-go, shared trapezoidal/S-curve ramps, DDA/pulse-density
+scheduling for discrete rate levels, cross-track-error correction, baseline
+velocity feed-forward with bounded residual feedback, gain scheduling,
+backlash-phase compensation and separately bounded latency look-ahead. These are
+alternatives or composable layers only where evidence justifies them; the goal is
+the simplest observable controller that produces smooth motion, not maximum
+algorithmic complexity.
 
 The outer loop also provides a **correction deadband** from 0 to 0.5 degrees.
 When an axis error is inside that threshold, the dashboard holds that axis at its
