@@ -929,6 +929,37 @@ class VisionDashboardTests(unittest.TestCase):
             engine._bridge_monitor()
         self.assertEqual(calls, ['client'])
 
+    def test_bridge_monitor_bypasses_long_cooldown_for_disconnected_client_when_upstream_fresh(self):
+        engine = VisionDashboardEngine(
+            source='synthetic', hil_host='127.0.0.1',
+            hil_route_target=None)
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.return_value = {
+            'connection': 'disconnected', 'feedback_live': None}
+        engine.bridge_feedback_stale_since = 1.0
+        # Eleven seconds is inside the normal 60-second recovery cooldown but
+        # outside the client-only cooldown used when the independent Bridge
+        # heartbeat proves both upstream encoders are fresh.
+        engine.bridge_last_automatic_recovery = 89.0
+        engine.bridge_status = {
+            'management_reachable': True, 'verified_proxy': True,
+            'ready': True, 'telescope_upstream_state': 'confirmed'}
+        engine._poll_bridge_management = lambda force=False: engine.bridge_status
+        calls = []
+        engine._start_bridge_client_recovery = lambda: calls.append('client')
+
+        def stop_after_one_iteration(_seconds):
+            engine.stop_event.set()
+            return True
+
+        with patch('tools.vision_dashboard.time.monotonic', return_value=100.0):
+            engine.stop_event.wait = MagicMock(side_effect=stop_after_one_iteration)
+            engine._bridge_monitor()
+
+        self.assertEqual(calls, ['client'])
+        self.assertIn('upstream encoders are live',
+                      engine.bridge_service_restart_result)
+
     def test_bridge_monitor_does_not_restart_after_one_missed_known_heartbeat(self):
         engine = VisionDashboardEngine(
             source='synthetic', hil_host='127.0.0.1',

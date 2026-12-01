@@ -12,14 +12,18 @@ the current handoff.
 
 ## Current handoff — 2026-11-30
 
-- Latest deployed checkpoint: 133 focused dashboard tests were discovered;
-  131 passed and 2 optional OpenCV-contrib cases skipped;
+- Latest deployed checkpoint: 134 focused dashboard tests were discovered;
+  132 passed and 2 optional OpenCV-contrib cases skipped;
   embedded JavaScript parsed cleanly; the Pi file checksum matched the local
   controller; ZWO frames, Bridge identity, telescope upstream and both encoders
   were live after restart. The HTML is served `no-store` so a browser refresh
   cannot retain an obsolete control script after deployment.
-- Full local discovery then ran 184 tests: 182 passed and the
+- Full local discovery then ran 185 tests: 183 passed and the
   2 expected optional OpenCV-contrib tracker cases skipped.
+- Forced dashboard-client failure now passes physically: with Bridge management
+  ready and both cached upstream encoders fresh, automatic recovery bypassed the
+  60-second full-failure cooldown, restored the live client/encoder streams in
+  about three seconds and did not restart the Bridge.
 - Added a collapsible, full-width Dynamic Tracking Parameters menu and the first
   response-taper controller.
   It exposes PD terms, deadband, near-center taper, minimum step scale,

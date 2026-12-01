@@ -726,7 +726,10 @@ experiments remain in the investigation log, not in this queue.
 - [x] Add automatic recovery for a live dashboard socket whose telescope motor
   replies remain stale after the feedback watchdog. Recovery now requires fresh
   replies from both axes—not merely `connection=live`—and reports separate
-  Bridge, dashboard-socket and upstream-feedback state.
+  Bridge, dashboard-socket and upstream-feedback state. A November 30 forced
+  client-socket reset also verified the complementary healthy-upstream case:
+  fresh Bridge-cached encoders trigger immediate client-only recovery, restore
+  live feedback in about three seconds and do not restart the Bridge.
 - [x] Make provisional/partial mapping replaceable one axis at a time without
   clearing backlash priors; require confirmation whenever both axes will move.
   Imported editable 2x2 profile verification remains open.

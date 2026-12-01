@@ -37,9 +37,9 @@ The browser dashboard, camera abstraction, synthetic tracking modes, Celestron
 motion client, mapping learner, camera controls, recovery UI, and service files
 are implemented. The direct ZWO video path and all four bounded manual motor
 directions have worked together on the legacy Pi 3B+ deployment. The software
-test suite has passed locally: 184 discovered tests, 182 passed and 2 expected
+test suite has passed locally: 185 discovered tests, 183 passed and 2 expected
 optional OpenCV-contrib tracker cases skipped on November 30. The focused
-dashboard module discovered 133 tests: 131 passed with the same 2 skips.
+dashboard module discovered 134 tests: 132 passed with the same 2 skips.
 
 The November 30 live **Encoder following error** graph independently confirms
 that target-acquisition direction is now correct but response tuning is not
@@ -269,12 +269,15 @@ timeouts and `ARP INCOMPLETE`, then rejoined at the same address without a
 physical reset; the companion discovery verified the RN-171 and both motors.
 Automatic discovery-driven recovery remains open.
 
-The recovery state machine is implemented but not accepted as durable. A live
-November 30 interruption recovered after the dashboard client, Bridge process
-and telescope upstream temporarily diverged. A one-hour soak plus forced
-dashboard-client, Bridge-process and telescope-network interruptions is a P0
-release gate. Acceptance requires automatic recovery, truthful layer-specific
-status, preserved target/profile intent and no latched motor motion.
+The dashboard-client-only recovery is physically verified. On November 30 a
+controlled local socket reset left the Bridge ready and its telescope encoder
+cache fresh. The dashboard recognized that exact combination, bypassed the
+60-second full-failure cooldown, rebuilt only its motor client and restored both
+live encoder streams in about three seconds; neither the dashboard Bridge-restart
+counter nor systemd's Bridge restart count changed. A one-hour soak plus forced
+Bridge-process and telescope-network interruptions remains a P0 release gate.
+Acceptance still requires truthful layer-specific status, preserved
+target/profile intent and no latched motor motion.
 
 Current UI semantics are intentionally separate:
 

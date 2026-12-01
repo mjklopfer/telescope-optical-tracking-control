@@ -19,7 +19,7 @@ explicitly says so.
 
 | Request / defect | Status | Acceptance evidence or remaining work |
 | --- | --- | --- |
-| Distinguish a healthy Bridge heartbeat from a lost dashboard data client | Implemented; P0 soak pending | Reconnects only the dashboard client first, preserves target/ON intent, and escalates only if fresh encoders do not return. Current dashboard tests and Pi deployment pass; a one-hour soak plus forced client, Bridge-process and telescope-network failures remains release-blocking. |
+| Distinguish a healthy Bridge heartbeat from a lost dashboard data client | Implemented and forced-client failure passed; P0 soak pending | Fresh Bridge-cached encoders now bypass the long full-failure cooldown and reconnect only the dashboard client. A controlled socket reset restored both live encoder streams in about three seconds with no Bridge restart. One-hour soak plus forced Bridge-process and telescope-network failures remains release-blocking. |
 | Purple manual box | Implemented, live recheck pending | Hold freezes corrections; drag moves the manual point; release reseeds the feature tracker. Add explicit command/result status. |
 | Center selected point | Backend command exists; physical result unverified | Last command was accepted during a motor-link disruption. Add visible commanded/waiting/correcting/failure state and retest with fresh encoders. |
 | Finite mapped pixel-offset GoTo without continued feature recognition | Pending | Distinct from optical reseed/tracking; retain as an explicit future operation. |

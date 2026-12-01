@@ -34,7 +34,7 @@ host:
 - synthetic Moon, moving-object, transfer-function and hybrid test modes;
 - JSONL audit logging, telemetry charts and API/MCP observation endpoints.
 
-Current automated verification: **184 tests discovered, 182 passed, and 2
+Current automated verification: **185 tests discovered, 183 passed, and 2
 optional OpenCV-contrib tracker tests skipped**. The built-in Template and
 threshold trackers remain available when optional KCF/MOSSE/CSRT symbols are
 not installed.
@@ -99,6 +99,11 @@ The link panel distinguishes four states that should not be conflated:
 Recovery first rebuilds the dashboard client, then escalates to a Bridge restart
 only when required. A reachable telescope TCP socket without AUX motor replies is
 reported as an upstream telescope/AUX condition.
+
+A controlled November 30 client-socket reset physically verified the automatic
+path: the Bridge and telescope encoder cache stayed live, the dashboard rebuilt
+only its client, both live encoder streams returned in about three seconds, and
+the Bridge restart count remained unchanged.
 
 ## Supported camera backends
 
@@ -248,7 +253,7 @@ The automated tests use simulated adapters and do not move telescope hardware:
 python -m unittest discover
 ```
 
-Latest result: **184 tests; 182 passed, 2 optional tracker skips**. Reusable
+Latest result: **185 tests; 183 passed, 2 optional tracker skips**. Reusable
 physical/synthetic test evidence is cataloged in
 [`docs/TEST-CATALOG.md`](docs/TEST-CATALOG.md).
 

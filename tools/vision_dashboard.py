@@ -758,6 +758,12 @@ class VisionDashboardEngine:
         self.bridge_automatic_recovery_count = 0
         self.bridge_last_automatic_recovery = 0.0
         self.bridge_automatic_recovery_cooldown_seconds = 60.0
+        # When the independent Bridge heartbeat proves both upstream encoders
+        # are fresh, a disconnected dashboard client is a local socket fault.
+        # Repair that path promptly instead of inheriting the much longer
+        # cooldown used to protect an actually absent telescope from restart
+        # loops.
+        self.bridge_client_only_recovery_cooldown_seconds = 10.0
         # Camera enumeration can take tens of seconds on a Pi with many V4L2
         # nodes or a slow CSI frontend. Never hold HTTP startup behind it.
         self.cameras = []
@@ -1772,11 +1778,22 @@ class VisionDashboardEngine:
                 if (status.get('connection') != 'live' or
                         status.get('feedback_live') is False):
                     now = time.monotonic()
+                    bridge_upstream_confirmed = bool(
+                        self.bridge_status.get('management_reachable') and
+                        self.bridge_status.get('verified_proxy') and
+                        self.bridge_status.get('ready') and
+                        self.bridge_status.get('telescope_upstream_state') ==
+                        'confirmed')
+                    dashboard_client_disconnected = (
+                        status.get('connection') != 'live')
                     if self.bridge_feedback_stale_since is None:
                         self.bridge_feedback_stale_since = now
                     elif (now - self.bridge_feedback_stale_since >= 2.0 and
-                          now - self.bridge_last_automatic_recovery >=
-                          self.bridge_automatic_recovery_cooldown_seconds):
+                          now - self.bridge_last_automatic_recovery >= (
+                              self.bridge_client_only_recovery_cooldown_seconds
+                              if (bridge_upstream_confirmed and
+                                  dashboard_client_disconnected) else
+                              self.bridge_automatic_recovery_cooldown_seconds)):
                         self.bridge_last_automatic_recovery = now
                         self.bridge_automatic_recovery_count += 1
                         # A single missed management poll is not proof that a
@@ -1792,9 +1809,16 @@ class VisionDashboardEngine:
                             self.bridge_status.get('management_reachable') and
                             self.bridge_status.get('verified_proxy'))
                         self.bridge_service_restart_result = (
-                            ('Bridge heartbeat is live; ' if heartbeat_known else
+                            ('Bridge and upstream encoders are live; reconnecting '
+                             'the disconnected dashboard motor client. '
+                             if (bridge_upstream_confirmed and
+                                 dashboard_client_disconnected) else
+                             'Bridge heartbeat is live; ' if heartbeat_known else
                              'Bridge heartbeat is not yet confirmed; ') +
-                            'reconnecting only the dashboard motor client first. '
+                            ('' if (bridge_upstream_confirmed and
+                                    dashboard_client_disconnected) else
+                             'reconnecting only the dashboard motor client first. ')
+                            +
                             'Automatic recovery does not restart the Bridge from '
                             'one missing or startup-delayed heartbeat sample.')
                         self._start_bridge_client_recovery()
@@ -1868,9 +1892,21 @@ class VisionDashboardEngine:
                         return
                 self.bridge_service_restart_result = (
                     'Dashboard client reconnect did not restore both encoders; '
-                    'escalating to a Control Bridge restart.')
-                self.restart_bridge_service(
-                    automatic=True, resume_tracking=resume_tracking)
+                    'checking the independent Bridge heartbeat before escalation.')
+                bridge = self._poll_bridge_management(force=True)
+                if (bridge.get('management_reachable') and
+                        bridge.get('verified_proxy') and bridge.get('ready') and
+                        bridge.get('telescope_upstream_state') == 'confirmed'):
+                    self.bridge_service_restart_result = (
+                        'Bridge and telescope encoder replies remain healthy; '
+                        'the dashboard client reconnect will retry without '
+                        'restarting the Bridge.')
+                else:
+                    self.bridge_service_restart_result = (
+                        'Dashboard client reconnect did not restore both encoders; '
+                        'escalating to a Control Bridge restart.')
+                    self.restart_bridge_service(
+                        automatic=True, resume_tracking=resume_tracking)
             except (ConnectionError, RuntimeError, ValueError) as error:
                 self.bridge_service_restart_result = (
                     f'Dashboard client recovery failed: {error}; escalating '

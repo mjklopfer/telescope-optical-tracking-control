@@ -13,9 +13,9 @@ Run all tests from the repository root:
 python -m unittest -v
 ```
 
-November 30 closeout result: the full discovery set ran **184 tests: 182 passed
+November 30 closeout result: the full discovery set ran **185 tests: 183 passed
 and 2 optional OpenCV-contrib tracker tests
-skipped**. The focused dashboard module now discovers **133 tests: 131 passed and 2 optional
+skipped**. The focused dashboard module now discovers **134 tests: 132 passed and 2 optional
 cases skipped**. The skips cover unavailable CSRT symbols, not the built-in
 Template or threshold paths.
 
