@@ -29,7 +29,7 @@ Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of co
 
 ## Motion coordination
 
-In Live Mode, **Start Tracking** turns yellow when the target is locked, the primary camera is delivering frames, the measured mapping is available and both encoders are live. Click it to begin. The button turns green while tracking is active.
+In Live Mode, **Start Tracking** turns yellow when the target is locked, the primary camera is delivering frames, the measured mapping is available and both encoders are live. Click it to begin. The button turns green while tracking is active. If the motor link drops, the highlight clears and the button reports the current state, such as **Awaiting encoders**, **Reconnecting** or **Scope offline**. The line below gives the next action.
 
 Above **Start Tracking**, choose **Mount tracking method**. **Coordinated vector** is
 the default. Select **Independent axes (legacy axis-by-axis)** to use the previous

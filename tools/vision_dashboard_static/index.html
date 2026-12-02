@@ -28,6 +28,7 @@
     .rocker button:first-child { border-radius:5px 0 0 5px; }
     .rocker button:nth-child(2) { border-radius:0 5px 5px 0; }
     .rocker .active-off { background:#5b252d; border-color:#ff5d73; }
+    #topMotorOn { white-space:normal; }
     .rocker .ready-to-track { background:#ffd451; border-color:#ffe185; color:#201900; }
     .rocker .active-on { background:#17653a; border-color:#4ee38a; }
     .pilot { width:15px;height:15px;border-radius:50%;display:inline-block;margin-left:12px;background:#ff5d73;box-shadow:0 0 7px currentColor; }
@@ -812,34 +813,36 @@
       const up = b.telescope_upstream_state;
       const retry = b.telescope_upstream_next_retry_seconds;
       const endpoint = b.telescope_upstream_endpoint || 'the telescope';
-      const result = (status, action, ready = false) => ({status, action, ready});
+      const result = (status, action, buttonLabel, ready = false) => ({status, action, buttonLabel, ready});
+      if (b.service_restart_in_progress) return result('Bridge restarting', 'Wait for the Bridge status endpoint to return.', 'BRIDGE RESTARTING');
       if (b.management_reachable && b.verified_proxy) {
         if ((up === 'unreachable' || up === 'connecting') && /encoder replies missing/i.test(b.telescope_upstream_last_error || '')) {
           return result('Bridge online · telescope accepted TCP but encoders did not reply',
-            'Retrying automatically. Close other telescope clients and check whether the hand controller responds.');
+            'Retrying automatically. Close other telescope clients and check whether the hand controller responds.', 'AWAITING ENCODERS');
         }
         if (up === 'stale' || (up === 'unreachable' && /encoder replies missing/i.test(b.telescope_upstream_last_error || ''))) {
           const wait = b.automatic_recovery_wait_seconds;
           const next = wait > 0 ? `Automatic retry in about ${Math.ceil(wait)} s.` : 'Automatic recovery continues.';
           return result('Bridge online · telescope encoder replies missing',
-            `${next} Check whether the hand controller responds.`);
+            `${next} Check whether the hand controller responds.`, 'AWAITING ENCODERS');
         }
         if (up === 'unreachable' || up === 'connecting') {
           const wait = Number.isFinite(retry) ? `Retry in ${Math.ceil(retry)} s.` : 'Retrying automatically.';
           return result(up === 'connecting' ? 'Bridge online · connecting to telescope' : 'Bridge online · telescope unreachable',
-            `${wait} If ${endpoint} stays offline, check telescope power and Wi-Fi.`);
+            `${wait} If ${endpoint} stays offline, check telescope power and Wi-Fi.`,
+            up === 'connecting' ? 'CONNECTING' : 'SCOPE OFFLINE');
         }
         if (up === 'confirmed' && (!hil.feedback_live || hil.connection !== 'live')) {
           return result('Bridge sees both encoders · dashboard client reconnecting',
-            'Wait for the client to reconnect, or use Recover Telescope Link.');
+            'Wait for the client to reconnect, or use Recover Telescope Link.', 'RECONNECTING');
         }
       }
-      if (b.service_restart_in_progress) return result('Bridge restarting', 'Wait for the Bridge status endpoint to return.');
-      if (hil.connection === 'live' && hil.feedback_live) return result('Motor link and encoder feedback live', '', true);
-      if (b.activation_state === 'startup_failed') return result('Bridge startup failed', 'Use Recover Telescope Link and check Bridge diagnostics.');
-      if (b.management_reachable === false) return result('Dashboard cannot reach Bridge', 'Use Recover Telescope Link and check Bridge diagnostics.');
-      if (b.client_recovery_in_progress || hil.link_action_pending) return result('Dashboard motor client reconnecting', 'Wait for fresh encoder replies.');
-      return result('Motor / encoder link unavailable', 'Use Recover Telescope Link to check the connection.');
+      if (b.client_recovery_in_progress || hil.link_action_pending) return result('Dashboard motor client reconnecting', 'Wait for fresh encoder replies.', 'RECONNECTING');
+      if (hil.available !== false && hil.connection === 'live' && hil.feedback_live) return result('Motor link and encoder feedback live', '', '', true);
+      if (b.activation_state === 'startup_failed') return result('Bridge startup failed', 'Use Recover Telescope Link and check Bridge diagnostics.', 'BRIDGE OFFLINE');
+      if (b.management_reachable === false) return result('Dashboard cannot reach Bridge', 'Use Recover Telescope Link and check Bridge diagnostics.', 'BRIDGE OFFLINE');
+      if (hil.connection === 'live' && !hil.feedback_live) return result('Waiting for motor encoder feedback', 'Wait for fresh encoder replies.', 'AWAITING ENCODERS');
+      return result('Motor / encoder link unavailable', 'Use Recover Telescope Link to check the connection.', 'MOTORS UNAVAILABLE');
     }
 
     function openPreview() {
@@ -940,17 +943,19 @@
         update(data);
       };
     }
-    function clearTrackingReadiness(message) {
+    function clearTrackingReadiness(message, label, disconnected = false) {
       const start = document.getElementById('topMotorOn');
-      if (!start.classList.contains('ready-to-track')) return;
-      start.classList.remove('ready-to-track');
+      if (!disconnected && !start.classList.contains('ready-to-track')) return;
+      start.classList.remove('ready-to-track', 'active-on');
+      start.textContent = label;
+      start.title = message;
       start.disabled = true;
       document.getElementById('topMotorState').textContent = message;
       document.getElementById('topTrackingState').textContent = message;
       document.getElementById('topTrackingPilot').className = 'pilot';
     }
     function setSocket(text, good) {
-      if (!good) clearTrackingReadiness('Waiting for the dashboard connection.');
+      if (!good) clearTrackingReadiness('Waiting for the dashboard connection.', 'DASHBOARD OFFLINE', true);
       const badge = document.getElementById('socketBadge'); badge.textContent = text;
       badge.className = `badge ${good ? 'locked' : 'lost'}`;
     }
@@ -1105,11 +1110,21 @@
         data.camera_role === 'tracking' && !hil.bridge?.client_recovery_in_progress &&
         !data.target_reselection_required;
       liveOn.classList.toggle('ready-to-track', readyToTrack);
+      if (showLinkFault) {
+        liveOn.classList.remove('active-on');
+        liveOn.textContent = linkStatus.buttonLabel;
+        if (!liveOn.disabled) trackingStateText += ' Click to request tracking after recovery.';
+      } else if (live && softRunning) {
+        liveOn.textContent = 'CALIBRATING';
+      } else if (live && !cameraLive) {
+        liveOn.textContent = 'AWAITING CAMERA';
+      }
       if (live && !hil.enabled && !showLinkFault && !softRunning && !linkPending && !liveMappingBlocked) {
         if (data.camera_role !== 'tracking') trackingStateText = 'Select a primary tracking camera.';
         else if (hil.bridge?.client_recovery_in_progress) trackingStateText = 'Waiting for the dashboard motor client to reconnect.';
       }
       if (readyToTrack) trackingStateText = 'READY TO TRACK — CLICK START TRACKING';
+      liveOn.title = trackingStateText;
       document.getElementById('topMotorState').textContent=trackingStateText;
       document.getElementById('topTrackingPilot').className=`pilot ${hil.enabled&&data.state==='LOCKED'&&!mappingProvisional&&!showLinkFault?'green':(readyToTrack||hil.enabled||linkPending||softRunning?'amber':'')}`;document.getElementById('topTrackingState').textContent=trackingStateText;
       const centerRequest=hil.center_request||{};document.getElementById('centerSelectedStatus').textContent=centerRequest.message||'Select and lock a green feature before requesting centering.';if(centerRequest.status==='cleared'||centerRequest.status==='already-clear')document.getElementById('topClearTargetStatus').textContent=centerRequest.message;document.getElementById('centerSelected').disabled=softRunning||linkPending||!hil.available;
@@ -1748,7 +1763,7 @@
     document.getElementById('windowSeconds').onchange=drawCharts;
     setInterval(() => {
       if (Date.now()-lastFrameAdvanceMs > frameStaleAfterMs(state)) {
-        clearTrackingReadiness('Waiting for a fresh camera frame.');
+        clearTrackingReadiness('Waiting for a fresh camera frame.', 'AWAITING CAMERA');
       }
       const readout = document.getElementById('previewRate');
       const now = performance.now();
