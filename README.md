@@ -217,10 +217,11 @@ changes, mapping, tracking, link recovery and Emergency Stop.
   Binned/resampled modes require explicit backend geometry rather than a guess.
 - Finite targets accumulate only until fresh encoder motion is observed, then
   rebase from that feedback.
-- A static target engages capture braking at 20 pixels and releases at 30.
+- Standard capture on a static target engages braking at 20 pixels and releases at 30.
   Coordinated mode applies these radii to the whole error vector and releases
   the hold when measured drift calls for motion. Independent mode brakes each
   axis separately.
+- Precision Track uses the selected jitter radius (default 3 px). Its final approach uses finite slow GoTo targets and reports individual axes awaiting encoder motion. [Precision tracking and capture](docs/USER-GUIDE.md) describes the response to a persistent residual.
 - A brief optical dropout can recover within the selected interval. At timeout
   the dashboard clears the lock and stops optical tracking. The operator
   selects a target to start again while the motor link stays available.
@@ -280,7 +281,7 @@ changing the optical train, camera orientation or field of view.
 
 ## Current release gates
 
-- physically accept the new closeout capture brake;
+- repeat the [physical precision-centering test](artifacts/tracking-tuning/precision-20261202.md) from both directions and with a moving target;
 - validate finite-position drift following on the mount and evaluate continuous
   native rates for very slow drift;
 - complete sustained non-zenith closed-loop and forced link-recovery runs;

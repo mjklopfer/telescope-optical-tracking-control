@@ -2,6 +2,8 @@
 
 ## Precision centering follow-up
 
+The December 2 [hardware retest](artifacts/tracking-tuning/precision-20261202.md) traces the same streetlight feature through the precision final approach, with both remote services reloaded. It supersedes the pending physical test below for this camera, field and orientation.
+
 A live run held the selected streetlight feature well outside the configured radius with an unchanged elevation count. The servo had marked elevation backlash optically engaged at zero encoder travel. Precision mode now requires signed encoder travel to corroborate that event, extends a finite take-up request on fresh stationary replies within the directional prior, and uses the requested physical heading for reversal braking. Validate on the physical telescope at 3 px. The [preserved samples](docs/evidence/2026-12-01-bridge-encoder-loss/precision-observation.json) are the before case.
 
 ## December 1 camera recording and Bridge checkpoint
@@ -81,9 +83,9 @@ The [two live runs](docs/evidence/2026-12-01-camera-throughput/README.md) docume
   observation and Establish Backlash Position.
 - A November 30 supervised run then isolated an additional final-step failure:
   both AZ and EL approached center and overshot on one more finite target. The
-  deployed capture brake holds an axis inside 20 pixel-equivalent units and
-  releases beyond 30; focused tests cover isolation and hysteresis. Physical
-  acceptance is pending because the telescope stopped returning AUX replies
+  standard capture brake held an axis inside 20 pixel-equivalent units and
+  released beyond 30. Precision Track now uses its selected radial jitter tolerance. Physical
+  acceptance of that November run was interrupted when the telescope stopped returning AUX replies
   after deployment even though its TCP endpoint remained reachable.
 - The subsequent local vector controller measures drift and can follow through
   the capture radius. In the deterministic dispatch regression, a simulated

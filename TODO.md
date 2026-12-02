@@ -83,6 +83,7 @@ have separate implementation and acceptance steps below.
   binning/resampling rather than native-pixel crop, expose that geometry and
   transform the matrix explicitly. Never infer pixel scale from width alone.
 
+- [ ] Repeat the [December 2 precision test](artifacts/tracking-tuning/precision-20261202.md) from fresh offsets and both approach directions. Record time to enter the selected ring, fraction inside during the hold, reacquisition and overshoot. Repeat on moving sky targets and with tripod shake filtering enabled before treating this single-field result as general acceptance.
 - [ ] **P0 — validate the now-persistent motor/encoder recovery path under
   sustained tracking.** The November 30 implementation added a Bridge
   supervisor whose TCP 3000 management endpoint remains available while the
@@ -184,7 +185,7 @@ have separate implementation and acceptance steps below.
      backlash phase and every direction reversal. Do not synchronously gate
      motor dispatch on encoder polling.
   4. Implement a hybrid approach controller. The present optical path sends
-     finite `MC_GOTO_FAST` encoder targets; shortening the target increment
+     finite encoder targets (fast GoTo, plus slow GoTo on the precision final approach). Shortening the target increment
      bounds travel but does **not** directly reduce the velocity selected by
      the mount. Use bounded finite targets only outside a configurable
      approach zone. Inside that zone, switch to closed-loop native rate

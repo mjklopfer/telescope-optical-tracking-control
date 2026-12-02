@@ -433,7 +433,7 @@ class PositionController:
     def send_target(self, axis, encoder, *, slow=False):
         """Transmit one finite position target without blocking on its ACK.
 
-        The COSMOS motor controller normally acknowledges MC_GOTO_FAST, but the
+        The motor controller normally acknowledges finite GoTo commands, but the
         acknowledgement can be delayed or absent under load. Waiting for the
         azimuth acknowledgement before transmitting elevation starves the second
         axis and turns one missed ACK into a three-second control stall. Both

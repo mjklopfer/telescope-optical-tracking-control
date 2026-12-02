@@ -1136,7 +1136,7 @@ class VisionDashboardEngine:
         self.hil_correction_deadband = .02
         # Basic close-in controller: progressively shorten each finite encoder
         # target step as the optical error approaches center.  This retains the
-        # finite MC_GOTO_FAST safety behavior; it is intentionally separate
+        # finite GoTo behavior; it is intentionally separate
         # from the future hybrid native-rate controller cataloged in TODO.md.
         self.hil_approach_taper_enabled = True
         self.hil_approach_zone_px = 120.0
@@ -1190,9 +1190,11 @@ class VisionDashboardEngine:
         # These priority settings apply only to the independent-axis fallback.
         self.motion_coordination = 'vector'
         self.precision_track = False
+        self.precision_progress = {}
         self.precision_jitter_px = 3.0
         self.precision_shake_filter = True
         self.precision_samples = deque(maxlen=3)
+        self.precision_holding = True
         self.precision_state = 'ready'
         self.heading_hint = None
         self._reset_vector_observations()
@@ -3193,6 +3195,8 @@ class VisionDashboardEngine:
         jitter_px = float(jitter_px)
         if not math.isfinite(jitter_px) or not .5 <= jitter_px <= 25:
             raise ValueError('Precision jitter tolerance must be 0.5 to 25 pixels')
+        self.precision_progress.clear()
+        self.precision_holding = True
         self.precision_track = bool(enabled)
         self.precision_jitter_px = jitter_px
         self.precision_shake_filter = bool(shake_filter)
@@ -3206,10 +3210,13 @@ class VisionDashboardEngine:
         samples = self.precision_samples
         if samples and now - samples[-1][0] > .75:
             samples.clear()
+        if not samples:
+            self.precision_holding = True
         samples.append((now, x, y))
         # Close in normally across the field. Filter the final approach in
         # camera pixels so rotation of the guide camera cannot swap the axes.
         if math.hypot(x, y) > max(2 * self.hil_closeout_release_px, 6 * self.precision_jitter_px):
+            self.precision_holding = False
             self.precision_state = 'centering requested'
             return x, y
         if len(samples) < 3:
@@ -3226,13 +3233,73 @@ class VisionDashboardEngine:
                 return 0., 0.
         mx = sorted(item[1] for item in samples)[1]
         my = sorted(item[2] for item in samples)[1]
-        if math.hypot(mx, my) <= tolerance or x*mx + y*my <= 0:
+        radius = math.hypot(mx, my)
+        if radius > tolerance:
+            self.precision_holding = False
+        elif radius <= tolerance * .5:
+            self.precision_holding = True
+        if self.precision_holding or x*mx + y*my <= 0:
             self.precision_state = 'within jitter or crossing aim'
             return 0., 0.
         self.precision_state = 'correcting persistent offset'
         return mx, my
 
+    def _precision_stationary_axes(self, marker, errors, corrections, now):
+        """Approach the calibrated residual on fresh evidence of a stalled axis."""
+        result = list(corrections)
+        replies = marker.get('reply_times') or ()
+        if not self.hil_current_target or len(replies) != 2:
+            self.precision_progress.clear()
+            return result
+        for i, axis in enumerate(('azimuth', 'elevation')):
+            err, correction = errors[i], corrections[i]
+            reply = replies[i]
+            if now - reply > 1. or err * correction <= 0:
+                self.precision_progress.pop(axis, None)
+                continue
+            position = marker[axis + '_degrees']
+            state = self.precision_progress.get(axis)
+            moved = state and abs((position - state['position'] + 180.) % 360. - 180.) >= .001
+            direction = 1 if err > 0 else -1
+            engaged = self.hil_backlash_state[axis].get('confirmed_direction') == direction
+            improvement = state['initial_error'] - abs(err) if state else 0.
+            closing = (improvement > 0 and state and abs(err) < state['initial_error'] * .85
+                       and self._pixel_magnitude_from_mount_step(
+                           improvement if i == 0 else 0., improvement if i == 1 else 0.) >= self.precision_jitter_px)
+            if (not state or direction != state['direction']
+                    or reply < state['reply'] or reply - state['reply'] > 1.
+                    or (moved and not engaged) or closing):
+                state = self.precision_progress[axis] = dict(
+                    start=reply, position=position, direction=direction,
+                    initial_error=abs(err), last_motion=reply, reply=reply)
+            if moved:
+                state.update(last_motion=reply, position=position)
+            state['reply'] = reply
+            elapsed = reply - state['start']
+            # Measure time across encoder replies, so republishing a target cannot
+            # restart the observation and repeating a cached reply cannot advance it.
+            weight = min(1., max(0., (elapsed - 3.) / 3.))
+            state['stationary_seconds'] = reply - state['last_motion']
+            state['no_optical_progress_seconds'] = elapsed
+            if weight and abs(correction) < abs(err):
+                result[i] += weight * (err - correction)
+            # A slow GoTo on the live mount settled about 0.02 degrees short.
+            # Only try that final offset once the full optical correction has
+            # already been requested or engaged motion fails to close the image error.
+            reported_gap = self.hil_current_target.get(axis + '_degrees', position) - position
+            if axis == 'azimuth':
+                reported_gap = (reported_gap + 180.) % 360. - 180.
+            if (elapsed > 6. and abs(err) <= .05 and err * reported_gap > 0
+                    and (abs(reported_gap) >= .9 * abs(err) or engaged and moved or state.get('offset_active'))
+                    and self._pixel_magnitude_from_mount_step(
+                        err if i == 0 else 0., err if i == 1 else 0.) > self.precision_jitter_px / math.sqrt(2.)):
+                extra = min(.020, (elapsed - 6.) * .0025)
+                result[i] += math.copysign(extra, err)
+                state['offset_active'] = True
+        return result
+
     def _reset_vector_observations(self):
+        self.precision_progress.clear()
         self.precision_samples.clear()
         self.vector_image_sample = None
         self.vector_scene_reference = None
@@ -6722,6 +6789,11 @@ class VisionDashboardEngine:
             self._reset_tracking_motion_profile()
             return None
         self.hil_approach_taper_state['braking'] = False
+        if self.precision_track and not speed and math.hypot(raw_azimuth_error, raw_elevation_error) <= .25:
+            delta_azimuth, delta_elevation = self._precision_stationary_axes(
+                marker, (raw_azimuth_error, raw_elevation_error), (delta_azimuth, delta_elevation), now)
+        else:
+            self.precision_progress.clear()
         delta_azimuth, delta_elevation = self._apply_live_backlash_takeup(
             marker, delta_azimuth, delta_elevation)
         return self._rate_limited_optical_target(
@@ -6836,8 +6908,8 @@ class VisionDashboardEngine:
             axis_error_px = [
                 abs(error) / norm * max(0.0, float(center_error_px))
                 for error in errors]
-        capture_px = self.precision_jitter_px if self.precision_track else self.hil_closeout_capture_px
-        release_px = capture_px if self.precision_track else self.hil_closeout_release_px
+        capture_px = .5 * self.precision_jitter_px if self.precision_track else self.hil_closeout_capture_px
+        release_px = self.precision_jitter_px if self.precision_track else self.hil_closeout_release_px
         newly_latched_axes = [False, False]
         for axis in (0, 1):
             capture_error = center_error_px if coordinated or self.precision_track else axis_error_px[axis]
@@ -6885,6 +6957,7 @@ class VisionDashboardEngine:
             tracking_remains_enabled=bool(self.hil_enabled))
 
     def _reset_tracking_motion_profile(self):
+        self.precision_progress.clear()
         self.hil_motion_profile_speed_deg_s = 0.0
         self.hil_motion_profile_direction = (0.0, 0.0)
         self.hil_motion_profile_last_update = None
@@ -8979,6 +9052,12 @@ class VisionDashboardEngine:
             if self.precision_track:
                 hardware = snapshot.get('hardware_loop') or {}
                 precision = snapshot['precision']
+                waiting = [axis for axis, state in self.precision_progress.items()
+                           if state.get('stationary_seconds', 0.) >= 3.]
+                precision['stationary_axes'] = waiting
+                slow_axes = [axis for axis, state in self.precision_progress.items()
+                             if state.get('no_optical_progress_seconds', 0.) >= 3. and axis not in waiting]
+                precision['awaiting_optical_progress_axes'] = slow_axes
                 if not self.hil_enabled:
                     precision['state'] = 'tracking off'
                 elif not self.hil_controller or hardware.get('connection') != 'live' or not hardware.get('feedback_live'):
@@ -8987,6 +9066,10 @@ class VisionDashboardEngine:
                     precision['state'] = 'waiting for target lock'
                 elif hardware.get('motion') in ('paused', 'stale_target_stopped'):
                     precision['state'] = 'motor corrections paused'
+                elif waiting:
+                    precision['state'] = 'Centering requested; awaiting encoder motion on ' + ' and '.join(waiting)
+                elif slow_axes:
+                    precision['state'] = 'Encoder moved; awaiting optical progress on ' + ' and '.join(slow_axes)
             return snapshot
 
     def frame_snapshot(self, annotated=False, compact=False):

@@ -4,7 +4,9 @@
 
 On the 1280 × 960 live feed, Precision Track was armed with a 3 px radius and a valid lock. Over four successive samples, X error stayed near −66 px and Y error near +178 px. The absolute encoder counts stayed at AZ 16754508 and EL 16754922 while the requested finite endpoints changed. Both reply ages were fresh. The closeout brakes were released, the software deadband was zero and the motor transmit log recorded a fast GoTo for elevation (command 0x02, target count 16751988 at 10:08:39 UTC). The observations locate the stall downstream of the centroid filter; the mechanical or firmware cause is still unconfirmed.
 
-The first change to test is a finite slow GoTo during the final approach. The calibrated optical changeover is 0.20° on approach and 0.25° on departure. Both axes are reissued on a command-mode transition even when the numeric endpoint is unchanged. Physical acceptance requires fresh encoders showing progress and the filtered centroid reaching the configured ring. A transmitted command alone is insufficient.
+Live retesting at 1280 × 960 used the same streetlight feature and the ZWO ASI120MM Mini. The Bridge log contains the mount's GoTo reply while counts were stationary. Reopening the dashboard with slow GoTo improved the approach, but one run plateaued near 63 px. Increasing the finite request on stationary axes brought a subsequent run to about 25 px. Allowing a bounded final offset reduced that residual further. During a separate 49-second check, independent template registration found about 1 px of net image movement while the encoders changed by +348 AZ and −498 EL counts.
+
+Precision Track now measures optical progress on engaged axes even while encoders advance. In the first 100 samples with that change, the selected feature reached 2.36 px and was inside 3 px on 26 samples. Final approach and hold use separate thresholds within the user-selected radius. See the [hardware retest and sample data](../artifacts/tracking-tuning/precision-20261202.md) for the individual runs and limits of the result.
 
 ## December 2 WiFly address change and reversion (UTC)
 

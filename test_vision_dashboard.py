@@ -2603,6 +2603,15 @@ class VisionDashboardTests(unittest.TestCase):
             self.assertAlmostEqual(float(cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))[1][0, 0]**2),
                                    cv2.Laplacian(gray, cv2.CV_64F).var(), places=7)
 
+    def test_precision_finishes_approach_inside_ring_before_holding(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.set_precision_track(True, 3., False)
+        for i, (x, correcting) in enumerate([(6., True), (2.8, True), (1.4, False),
+                                               (2.9, False), (3.1, True)]):
+            for j in range(3):
+                delta = engine._precision_error(x, 0., 10. + (i * 3 + j) * .1)
+            self.assertEqual(delta, (x, 0.) if correcting else (0., 0.))
+
     def test_precision_radius_and_finite_target_adjustment(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.set_precision_track(True, 3., False)
@@ -2639,6 +2648,78 @@ class VisionDashboardTests(unittest.TestCase):
         with patch('tools.vision_dashboard.time.monotonic', return_value=15.):
             engine._hil_update({'x': 505, 'y': 240}, 640, 480)
         self.assertFalse(engine.hil_controller.submit.call_args[1]['slow'])
+
+    def test_precision_stationary_axis_uses_fresh_feedback_and_bounds_final_offset(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        marker = dict(azimuth_degrees=180., elevation_degrees=0., reply_times=[0., 0.])
+        engine.orientation_calibration['matrix_px_per_degree'] = [[650., 0.], [0., 1200.]]
+        errors = (.03, -.05)
+        correction = (.012, -.02)
+        for i in range(33):
+            now = i / 4.
+            marker.update(azimuth_degrees=180. + i * .002, reply_times=[now, now])
+            engine.hil_current_target = dict(azimuth_degrees=180.015 + i * .002, elevation_degrees=-.02)
+            out = engine._precision_stationary_axes(marker, errors, correction, now)
+            self.assertAlmostEqual(out[0], correction[0])
+            self.assertGreaterEqual(out[1], errors[1])
+        self.assertAlmostEqual(out[1], errors[1])
+        engine.hil_current_target['elevation_degrees'] = errors[1]
+        for i in range(33, 80):
+            now = i / 4.
+            marker.update(azimuth_degrees=180. + i * .002, reply_times=[now, now])
+            out = engine._precision_stationary_axes(marker, errors, correction, now)
+        self.assertAlmostEqual(out[1], errors[1] - .020)
+        marker['elevation_degrees'] -= .002
+        self.assertEqual(engine._precision_stationary_axes(marker, errors, correction, now), list(correction))
+        for i in range(1, 33):
+            self.assertEqual(engine._precision_stationary_axes(marker, errors, correction, now+i/4.), list(correction))
+        self.assertFalse(engine.precision_progress)
+
+    def test_engaged_encoder_motion_needs_optical_progress(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.orientation_calibration['matrix_px_per_degree'] = [[1000., 0.], [0., 1000.]]
+        engine.hil_backlash_state['azimuth']['confirmed_direction'] = 1
+        marker = dict(azimuth_degrees=180., elevation_degrees=0.)
+        for i in range(32):
+            now = .25 * i
+            marker.update(azimuth_degrees=180. + .0015 * i, reply_times=[now, now])
+            engine.hil_current_target = dict(azimuth_degrees=marker['azimuth_degrees'] + .005,
+                                             elevation_degrees=0.)
+            out = engine._precision_stationary_axes(marker, (.006, 0.), (.0024, 0.), now)
+        self.assertGreater(out[0], .006)
+        self.assertEqual(engine.precision_progress['azimuth']['stationary_seconds'], 0.)
+        out = engine._precision_stationary_axes(marker, (.002, 0.), (.0008, 0.), now)
+        self.assertEqual(out, [.0008, 0.])
+
+    def test_precision_centers_static_feature_with_finite_motor_stopping_offset(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live', width=640, height=480)
+        engine.hil_enabled = True
+        engine.hil_controller = MagicMock()
+        engine.set_precision_track(True, 3., False)
+        engine.orientation_calibration = {'valid': True,
+            'matrix_px_per_degree': [[-1000., 0.], [0., -1000.]],
+            'inverse_degrees_per_pixel': [[-.001, 0.], [0., -.001]]}
+        az, el = 180., 0.
+        # This simulated mount stops 0.020 degrees short of a finite destination.
+        # Encoder replies continue even while the axes are stationary.
+        for frame in range(600):
+            x = 320. + (180.035 - az) * 1000.
+            y = 240. + (.050 - el) * 1000.
+            engine.hil_controller.status.return_value = {
+                'connection': 'live', 'feedback_live': True, 'armed': True, 'local_reference_set': True,
+                'positions': {'Azimuth': {'reference_degrees': az, 'age_seconds': .05},
+                              'Elevation': {'reference_degrees': el, 'age_seconds': .05}}}
+            with patch('tools.vision_dashboard.time.monotonic', return_value=10. + frame * .25):
+                engine._hil_update({'x': x, 'y': y}, 640, 480)
+            if engine.hil_controller.submit.called:
+                dest = engine.hil_controller.submit.call_args[0]
+                def travel(gap):
+                    return math.copysign(min(.005, max(0., abs(gap) - .020)), gap)
+                az += travel(dest[0] - az)
+                el += travel(dest[1] - el)
+                engine.hil_controller.submit.reset_mock()
+            if frame >= 590:
+                self.assertLessEqual(math.hypot(x - 320., y - 240.), 3.)
 
     def test_precision_takeup_extends_only_on_new_feedback_and_stays_bounded(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')

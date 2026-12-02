@@ -1,5 +1,9 @@
 # Project status and AI handoff
 
+## December 2 precision centering checkpoint
+
+The Pi runs the persistent Bridge and the precision controller with finite slow GoTo on final approach. The same streetlight feature was reacquired by image matching after reloads. The measured centroid entered the configured 3 px ring at 1280 × 960. The [hardware test record](../artifacts/tracking-tuning/precision-20261202.md) includes the run statistics, per-sample errors, and the limits of this result.
+
 ## December 1 tracking checkpoint
 
 The deployed vector controller uses a measured image-to-mount mapping, short-window drift estimation and bounded optical reacquisition. Independent-axis tracking remains available. ZWO, Picamera2, legacy Picamera and V4L2 share the acquisition buffer for the selected camera. Full-resolution ZWO hardware and the desktop/mobile-width dashboard have been exercised. The other buffered camera backends still need physical validation.

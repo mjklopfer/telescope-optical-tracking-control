@@ -54,8 +54,9 @@ the mount tracking method. Center aim uses the center cross. Hold aim uses the
 selected feature’s original image position. Standard capture remains the
 default. Precision Track uses the median of three recent centroid errors on
 the final approach and corrects a persistent offset inside the standard
-20-pixel capture area. Start with the 3-pixel jitter tolerance. After settling
-inside this tolerance, corrections resume beyond 1.4 times the tolerance.
+20-pixel capture area. With a 3-pixel radius, an active final approach aims for
+the inner 1.5 px before holding. Once settled, corrections resume when the
+filtered centroid leaves the full 3 px. The radius is adjustable.
 The optional post-move shake filter holds correction on a substantial reversal
 in the two seconds after a tracking command. A steady offset can resume
 correction as soon as the samples agree. Save the settings in a Dynamic
@@ -222,6 +223,12 @@ coarse step. Vector mode releases that hold while there is measured drift.
 Motion below the short-window jitter threshold can still accumulate before
 the mount responds. Continuous native-rate guiding and longer celestial arc
 fits remain development items.
+
+### When a precision correction appears to stall
+
+Compare the distance to the aim point with the configured jitter radius. **Awaiting encoder motion** means an axis has a continuing correction and three seconds of fresh, stationary encoder readings. Once the gears are engaged, **awaiting optical progress** means the encoder has moved but the calibrated image error on that axis has not decreased beyond jitter. The controller increases the request toward the remaining calibrated distance over three seconds.
+
+For persistent errors within 0.05° on an axis, the controller can gradually extend the finite destination by up to 0.020° at 0.0025°/s. This experimental allowance comes from the stopping offset seen on the test mount. Reversal, a feedback gap, target reselection, or optical improvement of at least one jitter radius and 15% resets the allowance. The configured slew cap and image-space step limit still apply. Optical distance determines whether the centroid has reached the ring.
 
 ## Recover the telescope link
 

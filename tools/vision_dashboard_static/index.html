@@ -1069,7 +1069,13 @@
       if (!hil.enabled) precisionStatus = 'Tracking off';
       else if (!linkStatus.ready) precisionStatus = 'Corrections paused · ' + linkStatus.status;
       else if (data.state !== 'LOCKED') precisionStatus = 'Waiting for target lock';
-      else if (hil.motion === 'paused' || hil.motion === 'stale_target_stopped') precisionStatus = 'Motor corrections paused';
+      else if (hil.motion === 'paused' && precision.enabled && !hil.error && !hil.manual_lock_hold
+          && hil.approach_taper?.braking && hil.closeout_capture?.latched_axes?.length === 2
+          && hil.closeout_capture.latched_axes.every(Boolean)
+          && Number.isFinite(data.error_x_px) && Number.isFinite(data.error_y_px)
+          && Math.hypot(data.error_x_px, data.error_y_px) <= precision.jitter_px) {
+        precisionStatus = 'Holding inside the aim radius · tracking remains on';
+      } else if (hil.motion === 'paused' || hil.motion === 'stale_target_stopped') precisionStatus = 'Motor corrections paused';
       else if (precisionStatus === 'approaching') precisionStatus = 'Centering requested';
       document.getElementById('precisionStatus').textContent = precisionStatus;
       const headingButton = document.getElementById('drawHeading');

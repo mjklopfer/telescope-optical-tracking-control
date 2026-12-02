@@ -1,6 +1,8 @@
 # Test and reusable-tool catalog
 
-Status date: **December 1, 2026**
+Status date: **December 2, 2026**
+
+The [precision-centering retest](../artifacts/tracking-tuning/precision-20261202.md) indexes the physical samples and the finite-motor stopping-offset regression.
 
 This catalog identifies the test code that must remain reusable. Reviewed run excerpts and profiles are retained under `docs/evidence/` and `examples/`. Full runtime logs, local configuration and credentials stay outside Git.
 

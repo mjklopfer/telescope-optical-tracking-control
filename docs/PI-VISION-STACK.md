@@ -688,8 +688,8 @@ components receive the same scale factor. The dispatcher then transmits changed
 axis targets consecutively, normally within one scheduler cycle, and never waits
 for one axis's encoder reply before sending the other. This avoids deliberate
 axis-by-axis stair-stepping. It does **not** guarantee simultaneous physical
-arrival because `MC_GOTO_FAST` leaves each motor controller to choose its own
-position trajectory. A future coordinated native-rate mode must preserve the
+arrival because each motor controller executes its own finite
+position trajectory. Precision Track can select slow GoTo for its final approach. A future coordinated native-rate mode must preserve the
 vector ratio, ramp both axes together and layer optical residual correction over
 the selected celestial baseline rate.
 
