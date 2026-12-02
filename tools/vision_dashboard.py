@@ -1986,6 +1986,10 @@ class VisionDashboardEngine:
                     'version': version, 'ready': bool(identity.get('ready')),
                     'data_port': identity.get('data_port'),
                     'transport': identity.get('transport'),
+                    'scope_profile_id': identity.get('profile_id'),
+                    'background_reads': identity.get('background_reads'),
+                    'background_read_defaults': identity.get('background_read_defaults'),
+                    'background_read_error': identity.get('background_read_error'),
                     'management_port': identity.get('management_port'),
                     'cached_positions': cached_positions,
                     'telescope_upstream_state': upstream_state,
@@ -6690,7 +6694,8 @@ class VisionDashboardEngine:
         if braking_stop:
             # Cancel the previously submitted finite target immediately; a
             # zero next correction alone would let that older target finish.
-            self.hil_controller.freeze()
+            if self.hil_current_target is not None or not self.hil_approach_taper_state.get('braking'):
+                self.hil_controller.freeze()
             self.hil_current_target = None
             self.hil_previous_target = None
             self.hil_target_rate = None
@@ -6814,14 +6819,14 @@ class VisionDashboardEngine:
                 abs(error) / norm * max(0.0, float(center_error_px))
                 for error in errors]
         capture_px = self.precision_jitter_px if self.precision_track else self.hil_closeout_capture_px
-        release_px = 1.4 * capture_px if self.precision_track else self.hil_closeout_release_px
+        release_px = capture_px if self.precision_track else self.hil_closeout_release_px
         newly_latched_axes = [False, False]
         for axis in (0, 1):
-            capture_error = center_error_px if coordinated else axis_error_px[axis]
+            capture_error = center_error_px if coordinated or self.precision_track else axis_error_px[axis]
             if moving:
                 self.hil_closeout_axis_latched[axis] = False
             elif self.hil_closeout_axis_latched[axis]:
-                if capture_error >= release_px:
+                if capture_error > release_px or (not self.precision_track and capture_error == release_px):
                     self.hil_closeout_axis_latched[axis] = False
             elif capture_error <= capture_px:
                 self.hil_closeout_axis_latched[axis] = True
@@ -7162,8 +7167,12 @@ class VisionDashboardEngine:
         direction = (remaining_azimuth / magnitude,
                      remaining_elevation / magnitude)
         old_direction = self.hil_motion_profile_direction
-        direction_dot = (direction[0] * old_direction[0] +
-                         direction[1] * old_direction[1])
+        # Compare physical correction headings. The numerical step back from an
+        # earlier finite endpoint can reverse while the feature is on the same side.
+        requested_length = math.hypot(delta_azimuth, delta_elevation)
+        requested_direction = ((delta_azimuth / requested_length, delta_elevation / requested_length)
+                               if requested_length else (0., 0.))
+        direction_dot = sum(a * b for a, b in zip(requested_direction, old_direction))
         reversed_target = (any(old_direction) and direction_dot <= 0.0)
         if reversed_target:
             # A center crossing or axis reversal cancels the old latched
@@ -7240,7 +7249,7 @@ class VisionDashboardEngine:
                                        if pixel_error is not None else None),
         }
         self.hil_motion_profile_speed_deg_s = current_speed
-        self.hil_motion_profile_direction = direction
+        self.hil_motion_profile_direction = requested_direction
         self.hil_motion_profile_state = {
             'requested_ceiling_deg_s': requested_ceiling,
             'tapered_ceiling_deg_s': speed_ceiling,
@@ -7437,7 +7446,10 @@ class VisionDashboardEngine:
                                 sum(value > .10 for value in samples[-3:]) >= 2 and
                                 sum(max(0.0, value) for value in samples[-3:]) >=
                                 threshold)
-                    if coherent:
+                    signed_travel = marker_value - float(state.get('reversal_marker_degrees', marker_value))
+                    if index == 0:
+                        signed_travel = (signed_travel + 180.) % 360. - 180.
+                    if coherent and (not self.precision_track or direction * signed_travel >= .002):
                         if state.get('confirmed_direction') != direction:
                             observed = abs(
                                 marker_value - float(state.get(
@@ -7461,12 +7473,33 @@ class VisionDashboardEngine:
                          else phase * negative)
             confirmed = state.get('confirmed_direction') == direction
             if not confirmed:
-                # Use only the fused estimated remainder. Never add an
-                # unbounded blind probe after reaching the estimated face.
                 takeup = min(remaining, correction_step)
+                # A finite target is absolute. Repeating marker + the same small
+                # offset cannot traverse a known dead zone. Extend the reach only
+                # on distinct fresh replies showing a stationary encoder.
+                reply_times = marker.get('reply_times')
+                direction_changed = state.get('takeup_direction') != direction
+                if direction_changed or abs(marker_step) >= .002:
+                    state['takeup_reach_degrees'] = 0.
+                state['takeup_direction'] = direction
+                if self.precision_track and reply_times:
+                    reply = reply_times[index]
+                    previous = state.get('takeup_reply_time')
+                    if previous is None or reply - previous >= .15:
+                        state['takeup_reply_time'] = reply
+                        if (previous is not None and reply - previous <= self.hil_feedback_timeout_seconds
+                                and not direction_changed and abs(marker_step) < .002 and target_value is not None
+                                and marker.get('axis_age_seconds', [marker.get('age_seconds', 0.)] * 2)[index]
+                                    <= max(.5, 2 / max(1., self.hil_dispatch_rate_hz))):
+                            state['takeup_reach_degrees'] = min(remaining,
+                                state.get('takeup_reach_degrees', 0.) + correction_step)
+                    takeup = min(remaining, max(takeup, state.get('takeup_reach_degrees', 0.)))
                 adjusted[index] = raw + direction * takeup
-                state['commanded_takeup_degrees'] = (
-                    float(state.get('commanded_takeup_degrees', 0.0)) + takeup)
+                state['commanded_takeup_degrees'] = max(
+                    float(state.get('commanded_takeup_degrees', 0.0)), takeup)
+            else:
+                state['takeup_reach_degrees'] = 0.
+                state['takeup_direction'] = direction
             state['slack_fraction'] = phase
             state['remaining_takeup_degrees'] = 0.0 if confirmed else remaining
             state['engaged'] = confirmed
@@ -7968,9 +8001,11 @@ class VisionDashboardEngine:
                         if not marker:
                             raise RuntimeError(
                                 'Fresh encoder feedback is required for tracking corrections')
-                        marker['age_seconds'] = max(
-                            float(status.get('positions', {}).get(axis, {}).get('age_seconds') or 0.)
-                            for axis in ('Azimuth', 'Elevation'))
+                        axis_age = [float(status.get('positions', {}).get(axis, {}).get('age_seconds') or 0.)
+                                    for axis in ('Azimuth', 'Elevation')]
+                        marker['age_seconds'] = max(axis_age)
+                        marker['reply_times'] = [target_now - age for age in axis_age]
+                        marker['axis_age_seconds'] = axis_age
                         if (self.ui_mode == 'live' and
                                 not self.orientation_calibration.get('valid')):
                             raise RuntimeError(
@@ -9437,6 +9472,24 @@ def create_app(engine, static_directory=None):
         return dict(profile_call('list'), running=engine.scope_profile_id,
                     link={key: engine.bridge_status.get(key) for key in
                           ('telescope_upstream_state', 'telescope_upstream_endpoint', 'ready')})
+
+    @app.get('/api/telescope/polling')
+    def scope_polling():
+        bridge = engine.bridge_status
+        return {key: bridge.get(key) for key in ('management_reachable', 'transport', 'scope_profile_id',
+                                                 'background_reads', 'background_read_defaults',
+                                                 'background_read_error')}
+
+    @app.post('/api/telescope/polling')
+    def set_scope_polling(message: dict):
+        state = scope_polling()
+        if (not state['management_reachable'] or state['scope_profile_id'] != engine.scope_profile_id
+                or state['transport'] != 'legacy-wifly' or not state['background_read_defaults']):
+            raise HTTPException(status_code=409, detail='Wait for the active legacy Bridge to report its polling controls')
+        if 'settings' not in message or message.get('profile') != engine.scope_profile_id:
+            raise HTTPException(status_code=400, detail='Reopen Bridge polling for the current telescope')
+        profile_call('polling', engine.scope_profile_id, json.dumps(message['settings']))
+        return {'requested': message['settings'] or state['background_read_defaults']}
 
     @app.post('/api/telescope/discover')
     def discover_scopes():

@@ -1,0 +1,306 @@
+[
+  {
+    "utc": 1796190281.6645486,
+    "frame": 9406,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.34868255592096,
+      186.6097850956187
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.27326885785075,
+      "elevation_degrees": -0.05752319911369416,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 4.504992841000785,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 0.050762843995471485,
+        "live": true
+      }
+    },
+    "phase": "braking"
+  },
+  {
+    "utc": 1796190283.1067626,
+    "frame": 9411,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.58657629992433,
+      186.8639743801325
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.264714224557,
+      "elevation_degrees": -0.03841572568181097,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 5.699875828009681,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 0.5151086460100487,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190284.215351,
+    "frame": 9415,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.225861652449225,
+      186.68908390610238
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.26347993653312,
+      "elevation_degrees": -0.03596485503487498,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 6.806501594997826,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 1.6217344129981939,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190285.3546953,
+    "frame": 9419,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.252512932843274,
+      186.31504876793974
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.26421531520765,
+      "elevation_degrees": -0.03759850526344973,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 7.948624958007713,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 2.7638577760080807,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190286.2080054,
+    "frame": 9422,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.289286621615815,
+      186.27730496918525
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.25575447143217,
+      "elevation_degrees": -0.0188999540257447,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 9.067614968997077,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 3.882847786997445,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190287.5916843,
+    "frame": 9427,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.222793440171245,
+      186.50894729230254
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.25516433526127,
+      "elevation_degrees": -0.017611980054221422,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 10.19389259700256,
+        "live": false
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 5.009125415002927,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190288.9761734,
+    "frame": 9432,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.30884495447549,
+      186.6834118487418
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.255567044945,
+      "elevation_degrees": -0.01849550547328769,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 1.222920084008365,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 0.19065267700352706,
+        "live": true
+      }
+    },
+    "phase": "holding"
+  },
+  {
+    "utc": 1796190290.285861,
+    "frame": 9437,
+    "state": "LOCKED",
+    "target": 1,
+    "tracking": true,
+    "error_px": [
+      18.126802314682664,
+      186.80202039459573
+    ],
+    "precision": {
+      "enabled": true,
+      "jitter_px": 3.0,
+      "shake_filter": true,
+      "state": "approaching"
+    },
+    "motion": "target_sent",
+    "command": {
+      "azimuth_degrees": 180.27313337541008,
+      "elevation_degrees": -0.05756606957864862,
+      "prediction_horizon_seconds": 0.0,
+      "proportional_lead": 0.4,
+      "correction_deadband_degrees": 0.01
+    },
+    "axis": {
+      "Elevation": {
+        "encoder": 16748706,
+        "age_seconds": 2.7478535219997866,
+        "live": true
+      },
+      "Azimuth": {
+        "encoder": 11520,
+        "age_seconds": 0.025989615998696536,
+        "live": true
+      }
+    },
+    "phase": "braking"
+  }
+]

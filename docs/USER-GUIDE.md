@@ -295,3 +295,7 @@ ffmpeg -f image2pipe -framerate 15 -c:v pgm -i 'http://PI_ADDRESS:8000/api/camer
 ```
 
 **Select telescope** opens the saved routes from the companion control software. Select an existing scope or discover and save a local endpoint. Finish any active jog, tracking or learning operation before applying a different scope. Both services reload. Check the two encoder ages before starting tracking on the new scope.
+
+Under **Select telescope → Bridge keep-alive and position polling**, the controls show the active legacy Bridge’s settings. **Keep connection alive / heartbeat** queries both axes after the link has been quiet. The installed Pi service starts with it enabled at 5 seconds. **Position polling / recording** is off by default with a 1-second interval. The Bridge reuses pending queries and fresh replies from other clients. Both settings can be changed while tracking. **Restore Bridge defaults** removes this telescope profile’s override. An encoder age of eight seconds means the last position reply for that axis was eight seconds ago. Management can remain reachable throughout that interval.
+
+Precision Track uses the selected jitter tolerance as a radius around the aim point in camera pixels. A 3 px setting means a filtered centroid 4 px away calls for a correction. The live readout shows the current measured distance alongside that radius. A green box confirms feature identity, and a cyan encoder marker is a relative mount reference. While the centroid remains outside the radius the intercept is incomplete.

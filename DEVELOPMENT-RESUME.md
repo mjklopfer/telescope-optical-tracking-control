@@ -1,5 +1,9 @@
 # Development resume and evidence history
 
+## Precision centering follow-up
+
+A live run held the selected streetlight feature well outside the configured radius with an unchanged elevation count. The servo had marked elevation backlash optically engaged at zero encoder travel. Precision mode now requires signed encoder travel to corroborate that event, extends a finite take-up request on fresh stationary replies within the directional prior, and uses the requested physical heading for reversal braking. Validate on the physical telescope at 3 px. The [preserved samples](docs/evidence/2026-12-01-bridge-encoder-loss/precision-observation.json) are the before case.
+
 ## December 1 camera recording and Bridge checkpoint
 
 Both Pi services were restarted with the verified build. In the staged Pi suites 219 dashboard tests ran with two skips, and all 47 companion tests passed. The installed telescope route returned fresh encoder replies. ZWO and CSI delivered independent frames to a recorder while the dashboard continued processing. See the [camera evidence](docs/evidence/2026-12-01-camera-throughput/README.md) and [Bridge poll analysis](docs/evidence/2026-12-01-bridge-encoder-loss/README.md). Repeat physical elevation Verify and Precision Track against an operator-selected feature. Use this session to compare target identity and optical displacement with signed encoder travel. The 2.28× elevation scale disagreement remains open.

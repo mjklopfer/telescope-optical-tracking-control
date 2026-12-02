@@ -211,6 +211,16 @@
               <label>Transport <select id="scopeTransport"><option value="legacy-wifly">Legacy WiFly</option><option value="direct-aux">Direct AUX (modern Wi-Fi)</option></select></label>
               <button id="saveScope">Save telescope</button>
             </details>
+            <details id="pollingMenu"><summary>Bridge keep-alive and position polling</summary>
+              <fieldset id="pollingControls" disabled>
+                <label><span><input type="checkbox" id="scopeHeartbeat"> Keep connection alive / heartbeat</span></label>
+                <label>Quiet interval (seconds)<input id="scopeQuiet" type="number" min="1" max="300" step="any"></label>
+                <label><span><input type="checkbox" id="scopeMonitor"> Position polling / recording</span></label>
+                <label>Polling interval (seconds)<input id="scopeInterval" type="number" min="0.2" max="300" step="any"></label>
+                <button id="applyPolling">Apply to active Bridge</button><button id="resetPolling">Restore Bridge defaults</button>
+              </fieldset>
+              <p id="pollingStatus" role="status"></p>
+            </details>
             <p id="scopeStatus" role="status"></p><button id="closeScopes">Close</button>
           </dialog>
         <details class="control-menu"><summary>Tracking method and precision</summary>
@@ -232,6 +242,7 @@
         </fieldset>
         <label class="inline-check"><input id="drawHeading" type="checkbox"> Set starting direction with purple box</label>
         <span class="small" id="headingHelp"></span>
+        <p class="small" id="precisionDistance" hidden></p>
         <p class="small" id="vectorMotionStatus" hidden></p>
         </details>
         <div class="correction-control top-tracking-control" style="margin-bottom:10px"><b>Tracking control</b><div class="rocker"><button id="topMotorOff" disabled>STOP TRACKING</button><button id="topMotorOn" disabled>SELECT TARGET FIRST</button><button id="topClearTarget" class="stop">CLEAR TARGET</button></div><b id="topMotorState" class="correction-status">NO TARGET — CLICK A FEATURE IN THE LIVE IMAGE</b><span id="topClearTargetStatus" class="status-text">CLEAR TARGET removes the green lock and stops optical corrections without disconnecting the motor link.</span></div>
@@ -1009,6 +1020,14 @@
       headingButton.checked = headingDrawing;
       document.getElementById('headingHelp').textContent = headingDrawing ? 'Drag toward the direction the target is traveling.' :
         (data.heading_hint ? 'Starting direction set.' : (headingButton.disabled ? 'Available with a selected target and vector tracking stopped.' : ''));
+      const precisionDistance=document.getElementById('precisionDistance');
+      precisionDistance.hidden=!(data.precision?.enabled && hil.enabled && data.state==='LOCKED'
+        && Number.isFinite(data.error_x_px) && Number.isFinite(data.error_y_px));
+      if(!precisionDistance.hidden){
+        const distance=Math.hypot(data.error_x_px,data.error_y_px), radius=data.precision.jitter_px;
+        precisionDistance.textContent='Precision Track · '+distance.toFixed(1)+' px from aim · '+
+          radius+' px radius · '+(distance<=radius?'inside radius':'outside radius');
+      }
       const motionReadout = document.getElementById('vectorMotionStatus');
       const observation = hil.observed_target_motion;
       motionReadout.hidden = coordination.value !== 'vector' || !hil.enabled || !observation;
@@ -1016,7 +1035,12 @@
         motionReadout.textContent = data.state === 'LOCKED'
           ? (`Target motion: ${observation.state} · ` + (observation.observed_rate_deg_s
               ? `total ${Number(observation.speed_deg_s).toFixed(3)} · AZ ${observation.observed_rate_deg_s[0].toFixed(3)} · EL ${observation.observed_rate_deg_s[1].toFixed(3)} °/s`
-              : 'total — · AZ — · EL — °/s'))
+              : observation.state==='waiting for recent encoder positions'
+                ? 'Speed pending · encoder reply ages ' + ['Azimuth','Elevation'].map((axis,i)=>{
+                    const age=hil.encoder_positions?.[axis]?.age_seconds;
+                    return (i?'EL ':'AZ ')+(Number.isFinite(age)?age.toFixed(1)+' s':'unavailable');
+                  }).join(' · ')
+                : 'Awaiting a measurable target speed'))
           : (hil.error || 'Waiting for the selected feature to return.');
       }
       const linkPending=Boolean(hil.link_action_pending);const motorOn=document.getElementById('motorOn'),motorOff=document.getElementById('motorOff'),pilot=document.getElementById('motorPilot');motorOn.disabled=!hil.available||linkPending;motorOff.disabled=!hil.available;motorOn.className=hil.enabled?'active-on':'';motorOff.className=hil.enabled?'':'active-off';pilot.className=`pilot ${hil.enabled?'green':(linkPending||hil.available&&hil.connection!=='live'?'amber':'')}`;document.getElementById('motorStateText').textContent=linkPending?'RECOVERING TELESCOPE LINK':(hil.enabled?'ARMED — MOVING':(hil.available&&hil.connection!=='live'?'PRESS ON TO RECOVER LINK':'DISARMED'));
@@ -1485,6 +1509,47 @@
     }
     const scopeError=e=>scopeEl('scopeStatus').textContent=e.message;
     scopeEl('scopeSettings').onclick=()=>{scopeEl('scopeDialog').showModal();loadScopes().catch(scopeError);};
+    let pollingProfile;
+    const pollingControls=scopeEl('pollingControls'), pollingStatus=scopeEl('pollingStatus');
+    function showPolling(values){
+      scopeEl('scopeHeartbeat').checked=values.heartbeat_enabled;
+      scopeEl('scopeQuiet').value=values.heartbeat_interval;
+      scopeEl('scopeMonitor').checked=values.monitor_enabled;
+      scopeEl('scopeInterval').value=values.monitor_interval;
+    }
+    async function readPolling(){
+      const data=await scopeRequest('polling');
+      const ready=data.management_reachable && data.transport==='legacy-wifly' && data.background_reads;
+      pollingControls.disabled=!ready;
+      if(!ready)throw new Error(data.transport==='direct-aux'?'These controls apply to the legacy WiFly Bridge.':'Waiting for the active Bridge to report its polling settings.');
+      if(data.background_read_error)throw new Error(data.background_read_error);
+      pollingProfile=data.scope_profile_id;
+      return data.background_reads;
+    }
+    scopeEl('pollingMenu').ontoggle=async()=>{
+      if(!scopeEl('pollingMenu').open)return;
+      try{showPolling(await readPolling());pollingStatus.textContent='Current settings from the active Bridge.';}
+      catch(error){pollingStatus.textContent=error.message;}
+    };
+    async function applyPolling(reset){
+      if(!reset && (!scopeEl('scopeQuiet').reportValidity() || !scopeEl('scopeInterval').reportValidity()))return;
+      const settings=reset?null:{heartbeat_enabled:scopeEl('scopeHeartbeat').checked, heartbeat_interval:scopeEl('scopeQuiet').valueAsNumber,
+        monitor_enabled:scopeEl('scopeMonitor').checked, monitor_interval:scopeEl('scopeInterval').valueAsNumber};
+      try{
+        const {requested}=await scopeRequest('polling',{profile:pollingProfile,settings});
+        pollingStatus.textContent='Saved. Waiting for Bridge confirmation…';
+        for(let attempt=0;attempt<10;attempt++){
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          const actual=await readPolling();
+          if(Object.keys(requested).every(k=>actual[k]===requested[k])){
+            showPolling(actual);pollingStatus.textContent='Active Bridge confirmed these settings.';return;
+          }
+        }
+        pollingStatus.textContent='Saved. Reopen this menu to check what the Bridge has applied.';
+      }catch(error){pollingStatus.textContent=error.message;}
+    }
+    scopeEl('applyPolling').onclick=()=>applyPolling(false);
+    scopeEl('resetPolling').onclick=()=>applyPolling(true);
     scopeEl('closeScopes').onclick=()=>scopeEl('scopeDialog').close();
     scopeEl('scopeSelect').onchange=describeScope;
     scopeEl('useScope').onclick=async()=>{try{

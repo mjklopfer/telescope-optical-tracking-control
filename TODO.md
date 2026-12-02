@@ -65,6 +65,9 @@ have separate implementation and acceptance steps below.
 
 ## Next release gates
 
+- [x] Expose the existing legacy Bridge heartbeat and position-polling settings in the scope popup. Saving applies through the companion scheduler while both services remain running. The Pi confirmed a 2 s heartbeat and 1 s position polling, then confirmed restoration of its installed defaults.
+- [ ] Repeat the streetlight intercept with Precision Track set to 3 px. Success requires the filtered centroid to reach the radial tolerance, stay there through settled jitter, and resume correction for persistent departures. Log signed elevation travel, take-up, reversal brakes, optical error and both reply ages. Green lock alone does not establish convergence.
+
 - [x] Add the **Select telescope** popup and a companion-owned profile store. The dashboard offers discovery, named endpoints and legacy WiFly or direct AUX transport. Both services load the same profile. Each custom profile has separate calibration and dynamic settings.
 - [ ] Verify switching and rollback with two physical scopes, including a modern direct AUX module. Validate encoder freshness, correct calibration selection, reconnect after power loss and explicit tracking restart. Multiple independent Bridge instances, richer inactive-scope status and additional transports remain future work.
 - [x] Compare outgoing encoder queries with replies around the December 1 outage. The dashboard now coalesces pending reads and backs off independently per silent axis. See the [incident counts](docs/evidence/2026-12-01-bridge-encoder-loss/poll-summary.json).

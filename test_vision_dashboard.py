@@ -2586,6 +2586,39 @@ class VisionDashboardTests(unittest.TestCase):
             self.assertAlmostEqual(float(cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))[1][0, 0]**2),
                                    cv2.Laplacian(gray, cv2.CV_64F).var(), places=7)
 
+    def test_precision_radius_and_finite_target_adjustment(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.set_precision_track(True, 3., False)
+        apply = engine._apply_closeout_capture_brake
+        apply(2.9, .01, .01, .01, .01)
+        corrections, _, _ = apply(3.2, .01, .01, .01, .01)
+        self.assertEqual(corrections, (.01, .01))
+        from unittest.mock import Mock
+        engine.hil_controller = Mock()
+        marker = {'azimuth_degrees': 180., 'elevation_degrees': 0.}
+        engine._rate_limited_optical_target(marker, 0., -.05)
+        engine.hil_current_target = dict(azimuth_degrees=180., elevation_degrees=-.05)
+        engine._rate_limited_optical_target(marker, 0., -.0499)
+        engine.hil_controller.freeze.assert_not_called()
+        engine._rate_limited_optical_target(marker, 0., .05)
+        engine.hil_controller.freeze.assert_called_once()
+
+    def test_precision_takeup_extends_only_on_new_feedback_and_stays_bounded(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.set_precision_track(True, 3., False)
+        engine.hil_current_target = dict(azimuth_degrees=180., elevation_degrees=-.01)
+        marker = dict(azimuth_degrees=180., elevation_degrees=0., age_seconds=.1)
+        engine.orientation_calibration['matrix_px_per_degree'] = [[100., 0.], [0., 100.]]
+        amounts = []
+        for i in range(125):
+            engine.frame_motion_state = {'available': True, 'monotonic': i, 'shift_px': [0., -4.]}
+            marker['reply_times'] = [i * .25, i * .25]
+            amounts.append(abs(engine._apply_live_backlash_takeup(marker, 0., -.01)[1]))
+        self.assertGreater(amounts[-1], amounts[0] + .02)
+        self.assertLessEqual(max(amounts), .210001)
+        repeated = engine._apply_live_backlash_takeup(marker, 0., -.01)[1]
+        self.assertAlmostEqual(abs(repeated), amounts[-1])
+
     def test_precision_servo_follows_small_offset_and_ignores_post_move_shake(self):
         engine = VisionDashboardEngine(source='synthetic', width=640, height=480)
         engine.hil_controller = MagicMock()
