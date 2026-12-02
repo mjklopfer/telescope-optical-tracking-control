@@ -2620,6 +2620,26 @@ class VisionDashboardTests(unittest.TestCase):
         engine._rate_limited_optical_target(marker, 0., .05)
         engine.hil_controller.freeze.assert_called_once()
 
+    def test_precision_dispatch_uses_calibrated_distance_for_slow_goto(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live', width=640, height=480)
+        engine.hil_controller = MagicMock()
+        engine.hil_enabled = True
+        engine.hil_controller.status.return_value = {
+            'connection': 'live', 'feedback_live': True, 'armed': True, 'local_reference_set': True,
+            'positions': {'Azimuth': {'reference_degrees': 180., 'age_seconds': .1},
+                          'Elevation': {'reference_degrees': 0., 'age_seconds': .1}}}
+        engine.orientation_calibration = {
+            'valid': True, 'inverse_degrees_per_pixel': [[.001, 0.], [0., .001]]}
+        engine.set_precision_track(True, 3., False)
+        for i, (offset, slow) in enumerate([(265, False), (185, True), (225, True), (260, False)]):
+            with patch('tools.vision_dashboard.time.monotonic', return_value=10. + i):
+                engine._hil_update({'x': 320 + offset, 'y': 240}, 640, 480)
+            self.assertEqual(engine.hil_controller.submit.call_args[1]['slow'], slow)
+        engine.set_precision_track(False, 3., False)
+        with patch('tools.vision_dashboard.time.monotonic', return_value=15.):
+            engine._hil_update({'x': 505, 'y': 240}, 640, 480)
+        self.assertFalse(engine.hil_controller.submit.call_args[1]['slow'])
+
     def test_precision_takeup_extends_only_on_new_feedback_and_stays_bounded(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.set_precision_track(True, 3., False)

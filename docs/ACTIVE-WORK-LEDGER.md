@@ -1,5 +1,11 @@
 # Active work ledger
 
+## December 2 precision centering plateau
+
+On the 1280 × 960 live feed, Precision Track was armed with a 3 px radius and a valid lock. Over four successive samples, X error stayed near −66 px and Y error near +178 px. The absolute encoder counts stayed at AZ 16754508 and EL 16754922 while the requested finite endpoints changed. Both reply ages were fresh. The closeout brakes were released, the software deadband was zero and the motor transmit log recorded a fast GoTo for elevation (command 0x02, target count 16751988 at 10:08:39 UTC). The observations locate the stall downstream of the centroid filter; the mechanical or firmware cause is still unconfirmed.
+
+The first change to test is a finite slow GoTo during the final approach. The calibrated optical changeover is 0.20° on approach and 0.25° on departure. Both axes are reissued on a command-mode transition even when the numeric endpoint is unchanged. Physical acceptance requires fresh encoders showing progress and the filtered centroid reaching the configured ring. A transmitted command alone is insufficient.
+
 ## December 2 WiFly address change and reversion (UTC)
 
 Bridge discovery observed the SkyQLink / WiFly RN-171 at `192.168.1.231:2000`, then temporarily at `192.168.1.150:2000`, and again at `.231` after a telescope reset. Both addresses returned module firmware `2.40-CEL` and azimuth and elevation firmware `5.24`. Discovery reported MAC `22:aa:4b:54:a2:bb` at .150 and `00:06:66:54:a2:bb` at .231. The cause of the address and MAC changes is unconfirmed. We did not capture a DHCP lease exchange.

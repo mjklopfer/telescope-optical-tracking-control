@@ -1,6 +1,6 @@
 """Experimental latest-target AUX controller for supervised small tracking tests.
 
-MC_GOTO_FAST (0x02) takes a 24-bit absolute encoder target. Unlike an unbounded
+Fast (0x02) and slow (0x17) GoTo take a 24-bit absolute encoder target. Unlike an unbounded
 rate command, loss of the connection leaves only the last finite target in the
 mount. This does NOT prove physical clearance or guarantee delivery of Stop.
 The operator configures a symmetric encoder travel envelope of at most 5 degrees
@@ -35,10 +35,10 @@ from motor_control import AXES, angle, relative_angle, motor_packet
 from setup_backend import check_direct_route, validate_endpoint
 
 
-def target_packet(axis, encoder):
+def target_packet(axis, encoder, *, slow=False):
     if axis not in AXES or type(encoder) is not int or not 0 <= encoder < 1 << 24:
         raise ValueError('Invalid motor target')
-    body = bytes((6, 0x20, axis, 0x02)) + encoder.to_bytes(3, 'big')
+    body = bytes((6, 0x20, axis, 0x17 if slow else 0x02)) + encoder.to_bytes(3, 'big')
     return b'\x3b' + body + bytes((-sum(body) & 255,))
 
 
@@ -204,7 +204,7 @@ class PositionController:
             self.target = None
         self.event('local_reference', azimuth=azimuth, elevation=elevation)
 
-    def submit(self, azimuth, elevation, sequence, utc, ttl=.75):
+    def submit(self, azimuth, elevation, sequence, utc, ttl=.75, *, slow=False):
         now = time.time()
         if (type(sequence) is not int or not all(math.isfinite(v) for v in (azimuth, elevation, utc, ttl))
                 or not 0 <= azimuth < 360 or not -90 <= elevation <= 90
@@ -225,7 +225,8 @@ class PositionController:
                 targets[axis] = encoder
             self.sequence = sequence
             self.rate_request = None
-            self.target = dict(encoders=targets, utc=utc, ttl=ttl, received=time.monotonic(), sequence=sequence)
+            self.target = dict(encoders=targets, utc=utc, ttl=ttl, received=time.monotonic(),
+                               sequence=sequence, slow=slow)
         return {'accepted_sequence': sequence, 'queued_commands': 1, 'latest_target_replaces_previous': True}
 
     def arm(self):
@@ -429,7 +430,7 @@ class PositionController:
                 time.sleep(interval)
         self.event('stops_sent', passes=passes, interval_seconds=interval)
 
-    def send_target(self, axis, encoder):
+    def send_target(self, axis, encoder, *, slow=False):
         """Transmit one finite position target without blocking on its ACK.
 
         The COSMOS motor controller normally acknowledges MC_GOTO_FAST, but the
@@ -439,9 +440,9 @@ class PositionController:
         targets are therefore sent promptly; later asynchronous encoder samples
         provide observational motion confirmation.
         """
-        packet = target_packet(axis, encoder)
+        packet = target_packet(axis, encoder, slow=slow)
         self.sock.sendall(packet)
-        self.event('target_tx', axis=axis, command=0x02, encoder=encoder,
+        self.event('target_tx', axis=axis, command=packet[4], encoder=encoder,
                    hex=packet.hex(), acknowledgement_required=False)
 
     def send_runtime_request(self, axis, command, data=b''):
@@ -630,6 +631,7 @@ class PositionController:
                             self.event('firmware_reply_missed', axis=axis,
                                        message=str(error))
                     sent_target = None
+                    sent_slow = False
                     last_target_send = 0.0
                     sent_rate_sequence = None
                     sent_manual_sequence = None
@@ -781,7 +783,7 @@ class PositionController:
                                     sent_target = None
                             else:
                                 changed_axes = [axis for axis in AXES if (
-                                    sent_target is None or abs(relative_angle(
+                                    sent_target is None or target['slow'] != sent_slow or abs(relative_angle(
                                         target['encoders'][axis], sent_target[axis])) >=
                                     self.target_change_threshold_degrees)]
                                 # A small finite GoTo can be swallowed by gear
@@ -803,8 +805,9 @@ class PositionController:
                                             or time.time() - target['utc'] > target['ttl']):
                                         self.send_stops()
                                         break
-                                    self.send_target(axis, target['encoders'][axis])
+                                    self.send_target(axis, target['encoders'][axis], slow=target['slow'])
                                 else:
+                                    sent_slow = target['slow']
                                     if sent_target is None:
                                         sent_target = dict(target['encoders'])
                                     else:

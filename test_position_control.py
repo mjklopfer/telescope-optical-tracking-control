@@ -371,6 +371,22 @@ class PositionTests(unittest.TestCase):
                     time.sleep(.01)
                 new_frames = [f for _, f in adapter.sent if f[4] == 0x02][first_count:]
                 self.assertEqual([frame[3] for frame in new_frames], [0x10])
+                # An identical endpoint must be reissued when precision requests
+                # the mount's slow GoTo, even if its fast GoTo never moved it.
+                for seq, slow, opcode in [(4, True, 0x17), (5, False, 0x02)]:
+                    start = len(adapter.sent)
+                    controller.submit(.12, .105, seq, time.time(), slow=slow)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        moves = [f for _, f in adapter.sent[start:] if f[4] == opcode]
+                        if len(moves) >= 2:
+                            break
+                        time.sleep(.01)
+                    self.assertEqual([f[3] for f in moves], [0x10, 0x11])
+                    for frame in moves:
+                        self.assertEqual(sum(frame[1:]) % 256, 0)
+                        self.assertEqual(int.from_bytes(frame[5:-1], 'big'),
+                                         controller.target['encoders'][frame[3]])
             finally:
                 controller.stop()
                 controller.thread.join(3)

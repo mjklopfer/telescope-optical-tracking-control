@@ -8009,6 +8009,7 @@ class VisionDashboardEngine:
                                               'reference was restored automatically.')
                     target_now = time.monotonic()
                     target = None
+                    slow_goto = False
                     if selected:
                         if marker:
                             self.hil_last_locked_marker = {
@@ -8064,6 +8065,12 @@ class VisionDashboardEngine:
                                 target_now)
                         if finite_target is not None:
                             azimuth, elevation = finite_target
+                            # Use the mount's finite slow GoTo for the final approach.
+                            # Base the changeover on calibrated optical distance, in degrees.
+                            previous_slow = (self.hil_current_target or {}).get('slow_goto', False)
+                            fine_limit = .25 if previous_slow else .20
+                            slow_goto = (self.precision_track and
+                                         math.hypot(raw_azimuth_error, raw_elevation_error) <= fine_limit)
                         if finite_target is not None and self.motion_coordination == 'vector':
                             coast_az, coast_el = self.vector_observation['rate_deg_s']
                             self.hil_target_rate = (
@@ -8124,9 +8131,10 @@ class VisionDashboardEngine:
                         commanded_target = self._apply_outer_loop(target, marker)
                         self.hil_controller.submit(
                             commanded_target[0], commanded_target[1],
-                            self.hil_sequence, time.time(), ttl=.75)
+                            self.hil_sequence, time.time(), ttl=.75, slow=slow_goto)
                         self.hil_current_target = {'azimuth_degrees': target[0],
-                                                   'elevation_degrees': target[1]}
+                                                   'elevation_degrees': target[1],
+                                                   'slow_goto': slow_goto}
                         self.hil_last_submit = target_now
                 except (ConnectionError, RuntimeError, ValueError) as error:
                     # Keep the requested tracking state through recoverable
