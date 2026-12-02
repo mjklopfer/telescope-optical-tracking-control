@@ -1,5 +1,11 @@
 # Active work ledger
 
+## December 2 WiFly address change and reversion (UTC)
+
+Bridge discovery observed the SkyQLink / WiFly RN-171 at `192.168.1.231:2000`, then temporarily at `192.168.1.150:2000`, and again at `.231` after a telescope reset. Both addresses returned module firmware `2.40-CEL` and azimuth and elevation firmware `5.24`. Discovery reported MAC `22:aa:4b:54:a2:bb` at .150 and `00:06:66:54:a2:bb` at .231. The cause of the address and MAC changes is unconfirmed. We did not capture a DHCP lease exchange.
+
+After switching the saved profile back to .231, both encoder replies were about 0.15 seconds old. The link subsequently stalled at that same address. The Pi still listed the WiFly neighbor as reachable, but TCP had 1,470 bytes queued, retransmissions in progress and no recent acknowledgements. The encoder cache was over 150 seconds old. A successful discovery or a short run of fresh replies establishes connectivity only for that interval.
+
 ## December 1 vector tracking
 
 The dashboard and camera changes are deployed. The 1280×960 buffered ZWO run sustained a median 8.47 processed FPS. One physical intercept entered the capture radius and the diagonal comparison failed to converge. Documented next steps are matched axis runs, encoder/image timing comparison and a sustained moving-target trial. [Run evidence](evidence/2026-12-01-camera-throughput/README.md) · [Tracking plan](VECTOR-TRACKING-IMPLEMENTATION-PLAN.md)
