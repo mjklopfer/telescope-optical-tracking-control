@@ -20,6 +20,7 @@
     .motor-on { background:#a52d40; border-color:#ff7a8d; }
     #emergencyStop { background:#9f172c; border:2px solid #ff7488; color:#fff;
       font-weight:950; white-space:nowrap; box-shadow:0 0 10px rgba(255,93,115,.45); }
+    #emergencyStop.link-unconfirmed { background:#4a1c29; border-color:#995467; box-shadow:none; }
     .emergency-stop-row { flex:0 0 100%; display:flex; justify-content:center; }
     .emergency-stop-row #emergencyStop { width:min(360px,100%); }
     .rocker { display:flex; gap:0; align-items:center; }
@@ -190,7 +191,7 @@
     <span id="socketBadge" class="badge searching">CONNECTING</span>
     <span id="trackBadge" class="badge searching">STARTING</span>
     <span id="motorBadge" class="badge error">MOTOR OUTPUT DISABLED</span>
-    <div class="emergency-stop-row"><button id="emergencyStop" title="Cancel learning, tracking and manual motion; send redundant Stops now or immediately after link recovery.">EMERGENCY STOP</button></div>
+    <div class="emergency-stop-row"><button id="emergencyStop" class="link-unconfirmed" title="Motor link unconfirmed. Stop delivery cannot be confirmed.">EMERGENCY STOP · LINK UNCONFIRMED</button></div>
   </header>
   <main>
     <section id="modeBanner" class="mode-banner"><strong id="modeBannerTitle">LIVE MODE — REAL CAMERA / REAL TELESCOPE</strong><span id="modeBannerText">Click a real image feature, then switch optical corrections to TRACKING ON. The motor link remains independently connected and monitored.</span></section>
@@ -954,7 +955,19 @@
       document.getElementById('topTrackingState').textContent = message;
       document.getElementById('topTrackingPilot').className = 'pilot';
     }
+    function showEmergencyLink(ready) {
+      const stop = document.getElementById('emergencyStop');
+      stop.classList.toggle('link-unconfirmed', !ready);
+      stop.textContent = ready ? 'EMERGENCY STOP' : 'EMERGENCY STOP · LINK UNCONFIRMED';
+      stop.title = ready ? 'Cancel tracking, learning and manual motion and request Stop on both axes.'
+                         : 'Request Stop. Delivery to the mount is unconfirmed.';
+    }
     function setSocket(text, good) {
+      if (!good) {
+        showEmergencyLink(false);
+        document.getElementById('precisionStatus').textContent = 'Dashboard disconnected; motion unknown.';
+        document.getElementById('precisionDistance').hidden = true;
+      }
       if (!good) clearTrackingReadiness('Waiting for the dashboard connection.', 'DASHBOARD OFFLINE', true);
       const badge = document.getElementById('socketBadge'); badge.textContent = text;
       badge.className = `badge ${good ? 'locked' : 'lost'}`;
@@ -1046,7 +1059,15 @@
       const tolerance = document.getElementById('precisionTolerance'), shake = document.getElementById('precisionShake');
       if (!tolerance.dataset.pending && document.activeElement !== tolerance) tolerance.value = precision.jitter_px ?? 3;
       if (!shake.dataset.pending) shake.checked = precision.shake_filter !== false;
-      document.getElementById('precisionStatus').textContent = hil.enabled ? (precision.state || '') : '';
+      const linkStatus = telescopeLinkStatus(hil);
+      showEmergencyLink(linkStatus.ready && !!hil.available);
+      let precisionStatus = precision.state || '';
+      if (!hil.enabled) precisionStatus = 'Tracking off';
+      else if (!linkStatus.ready) precisionStatus = 'Corrections paused · ' + linkStatus.status;
+      else if (data.state !== 'LOCKED') precisionStatus = 'Waiting for target lock';
+      else if (hil.motion === 'paused' || hil.motion === 'stale_target_stopped') precisionStatus = 'Motor corrections paused';
+      else if (precisionStatus === 'approaching') precisionStatus = 'Centering requested';
+      document.getElementById('precisionStatus').textContent = precisionStatus;
       const headingButton = document.getElementById('drawHeading');
       headingButton.disabled = data.ui_mode !== 'live' || coordination.value !== 'vector' || hil.enabled || data.state !== 'LOCKED';
       if (headingButton.disabled) { headingDrawing = false; headingDrag = null; headingPointer = null; }
@@ -1059,7 +1080,7 @@
       if(!precisionDistance.hidden){
         const distance=Math.hypot(data.error_x_px,data.error_y_px), radius=data.precision.jitter_px;
         precisionDistance.textContent='Precision Track · '+distance.toFixed(1)+' px from aim · '+
-          radius+' px radius · '+(distance<=radius?'inside radius':'outside radius')+(hil.enabled?'':' · tracking paused');
+          radius+' px radius · '+(distance<=radius?'inside radius':'outside radius')+' · '+precisionStatus;
       }
       const motionReadout = document.getElementById('vectorMotionStatus');
       const observation = hil.observed_target_motion;
@@ -1081,7 +1102,6 @@
       document.getElementById('simulateTraining').disabled=!transfer||softRunning;
       const seed=cal.backlash_seed||{};const azSeed=seed.azimuth||{},elSeed=seed.elevation||{};[['backlashAzPositive',azSeed.positive_degrees],['backlashAzNegative',azSeed.negative_degrees],['backlashElPositive',elSeed.positive_degrees],['backlashElNegative',elSeed.negative_degrees]].forEach(([id,value])=>{const e=document.getElementById(id);if(!e.dataset.pending&&value!=null)e.value=Number(value).toFixed(3);});document.getElementById('backlashSeedStatus').textContent=`Azimuth +${Number(azSeed.positive_degrees||0).toFixed(3)}° / −${Number(azSeed.negative_degrees||0).toFixed(3)}° (${azSeed.source||'unknown'}); Elevation +${Number(elSeed.positive_degrees||0).toFixed(3)}° / −${Number(elSeed.negative_degrees||0).toFixed(3)}° (${elSeed.source||'unknown'}). Learn validates and replaces estimates.`;
       const sanity=data.orientation_sanity||{},divergenceAlert=document.getElementById('divergenceAlert');divergenceAlert.hidden=true;divergenceAlert.textContent='';
-      const linkStatus = telescopeLinkStatus(hil);
       const showLinkFault = data.ui_mode === 'live' && !linkStatus.ready;
       const linkMessage = [linkStatus.status, linkStatus.action].filter(Boolean).join('. ');
       const liveOn=document.getElementById('topMotorOn'),liveOff=document.getElementById('topMotorOff'),cameraLive=Number.isFinite(data.frame)&&data.frame>=0&&Date.now()-lastFrameAdvanceMs<=frameStaleAfterMs(data),targetReady=data.state==='LOCKED'&&data.selected_track_id!=null&&objects.some(item=>item.track_id===data.selected_track_id);liveOn.disabled=!hil.available||!cameraLive||!targetReady||softRunning||linkPending||hil.enabled;liveOff.disabled=!hil.available||!hil.enabled;liveOn.className=hil.enabled?'active-on':'';liveOff.className=hil.enabled?'active-off':'';liveOff.textContent='STOP TRACKING';liveOn.textContent=!targetReady?'SELECT TARGET FIRST':(hil.enabled?'TRACKING':'START TRACKING');let trackingStateText;if(showLinkFault)trackingStateText=linkMessage;else if(linkPending)trackingStateText='Motor link recovery in progress.';else if(softRunning)trackingStateText='LEARNING / VALIDATION ACTIVE — USE ABORT ACTIVE AXIS TO STOP THE ROUTINE';else if(hil.enabled)trackingStateText=data.state==='LOCKED'?'TRACKING ACTIVE — DYNAMIC CONTROL IS CORRECTING AUTOMATICALLY; CLICK STOP TRACKING TO PAUSE':'TARGET LOST — AUTO-REACQUISITION IS ACTIVE; RE-CLICK THE OBJECT IF NEEDED OR CLICK STOP TRACKING';else if(!cameraLive)trackingStateText='CAMERA UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER ACTIVE CAMERA IF NEEDED';else if(!targetReady)trackingStateText='NO CURRENT TARGET LOCK — CLICK A FEATURE IN THE LIVE IMAGE';else if(hil.available&&hil.connection!=='live')trackingStateText='MOTOR / ENCODER LINK UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER TELESCOPE LINK IF NEEDED';else trackingStateText='TARGET LOCKED — CLICK START TRACKING';
@@ -1668,12 +1688,19 @@
     scopeEl('discoveredScopes').onchange=showModule;
     scopeEl('loadModule').onclick=()=>{
       const m=foundScopes[scopeEl('discoveredScopes').selectedIndex];if(!m||m.endpoint_kind==='software_proxy')return;
-      const existing=scopeCatalog.find(p=>p.host===m.ip&&p.port===m.port);
+      const mac=m.observed_mac?.toLowerCase();
+      const existing=(mac && scopeCatalog.find(p=>p.mac?.toLowerCase()===mac))
+        || scopeCatalog.find(p=>p.host===m.ip && p.port===m.port &&
+                              !(mac && p.mac && p.mac.toLowerCase()!==mac));
       scopeEl('scopeSelect').value=existing?.id||'';showProfile();
       scopeEl('scopeHost').value=m.ip;scopeEl('scopePort').value=m.port;
       if(!existing)scopeEl('scopeName').value=m.module_type||'Telescope';
       scopeEl('scopeTransport').value=m.transport||({'SkyQLink':'legacy-wifly','Celestron module':'direct-aux'}[m.recommended_profile])||existing?.transport||'';
       moduleMac=m.observed_mac||existing?.mac||null;
+      if(existing && (existing.host!==m.ip || existing.port!==m.port)){
+        scopeEl('useScope').disabled=true;
+        scopeEl('scopeStatus').textContent='Known module at a new address. Save changes, then apply to reconnect.';
+      }
     };
     for(const key of ['scopeHost','scopeName','scopePort','scopeTransport']){
       scopeEl(key).oninput=()=>{
@@ -1724,8 +1751,13 @@
     document.getElementById('jogStop').onclick=()=>{manualJogActive={};manualJogStop();};
     document.getElementById('emergencyStop').onclick=()=>{
       manualJogActive={};manualJogStop();
+      const connected = socket && socket.readyState === WebSocket.OPEN;
       send({action:'manual_stop'});
-      document.getElementById('message').textContent='EMERGENCY STOP requested — learning, tracking and manual motion canceled; redundant motor Stops are pending/delivered.';
+      document.getElementById('message').textContent = !connected
+        ? 'Dashboard disconnected. Stop request could not be sent. Use the mount controls.'
+        : document.getElementById('emergencyStop').classList.contains('link-unconfirmed')
+        ? 'Stop requested. Motor link unconfirmed; delivery to the mount is unknown.'
+        : 'Stop requested for both axes.';
     };
     window.addEventListener('blur',manualJogStop);
     window.addEventListener('pointerup',manualJogStop,true);

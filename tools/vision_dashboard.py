@@ -3211,7 +3211,7 @@ class VisionDashboardEngine:
         # Close in normally across the field. Filter the final approach in
         # camera pixels so rotation of the guide camera cannot swap the axes.
         if math.hypot(x, y) > max(2 * self.hil_closeout_release_px, 6 * self.precision_jitter_px):
-            self.precision_state = 'approaching'
+            self.precision_state = 'centering requested'
             return x, y
         if len(samples) < 3:
             self.precision_state = 'sampling centroid'
@@ -8969,6 +8969,17 @@ class VisionDashboardEngine:
                 snapshot['hardware_loop'] = hardware
                 snapshot['motor_output'] = ('ENABLED' if self.hil_enabled
                                             else 'DISABLED')
+            if self.precision_track:
+                hardware = snapshot.get('hardware_loop') or {}
+                precision = snapshot['precision']
+                if not self.hil_enabled:
+                    precision['state'] = 'tracking off'
+                elif not self.hil_controller or hardware.get('connection') != 'live' or not hardware.get('feedback_live'):
+                    precision['state'] = 'corrections paused: awaiting motor feedback'
+                elif snapshot.get('state') != 'LOCKED':
+                    precision['state'] = 'waiting for target lock'
+                elif hardware.get('motion') in ('paused', 'stale_target_stopped'):
+                    precision['state'] = 'motor corrections paused'
             return snapshot
 
     def frame_snapshot(self, annotated=False, compact=False):
