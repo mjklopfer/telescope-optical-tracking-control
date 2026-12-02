@@ -165,6 +165,8 @@
     .settings-help summary { cursor:pointer; color:var(--cyan); }
     .settings-help a { color:var(--cyan); }
     section.control-menu { padding:10px; }
+    label.inline-check { display:flex; flex-direction:row; align-items:center; gap:.5em; margin:.6em 0; }
+    label.inline-check input[type=checkbox] { width:auto; margin:0; }
   </style>
 </head>
 <body>
@@ -191,6 +193,8 @@
           <span>Tracking</span><span id="topTrackingPilot" class="pilot"></span><span id="topTrackingState" class="status-text">OFF</span>
           <span class="guidance">Tracking requires a live camera target and fresh encoder feedback. A measured or verified camera-to-mount profile is preferred. A provisional profile remains available for development, but its corrections may be inaccurate.</span>
         </div>
+        <button id="recoverTelescopeLink">Recover Telescope Link</button>
+        <details class="control-menu"><summary>Tracking method and precision</summary>
         <label>Mount tracking method
           <select id="motionCoordination" aria-describedby="trackingMethodHelp">
             <option value="vector">Coordinated vector (default)</option>
@@ -203,17 +207,19 @@
         </label>
         <fieldset id="precisionOptions" hidden><legend>Precision Track</legend>
           <label>Centroid jitter tolerance (pixels)<input id="precisionTolerance" type="number" min="0.5" max="25" step="0.5" value="3"></label>
-          <label><input id="precisionShake" type="checkbox" checked> Filter tripod shake after a move</label>
+          <label class="inline-check"><input id="precisionShake" type="checkbox" checked> Filter tripod shake after a move</label>
           <button id="precisionApply">Apply precision settings</button>
           <span id="precisionStatus" role="status"></span>
         </fieldset>
-        <button id="drawHeading" type="button" aria-pressed="false">Draw starting direction</button>
+        <label class="inline-check"><input id="drawHeading" type="checkbox"> Set starting direction with purple box</label>
         <span class="small" id="headingHelp"></span>
         <p class="small" id="vectorMotionStatus" hidden></p>
+        </details>
         <div class="correction-control top-tracking-control" style="margin-bottom:10px"><b>Tracking control</b><div class="rocker"><button id="topMotorOff" disabled>STOP TRACKING</button><button id="topMotorOn" disabled>SELECT TARGET FIRST</button><button id="topClearTarget" class="stop">CLEAR TARGET</button></div><b id="topMotorState" class="correction-status">NO TARGET — CLICK A FEATURE IN THE LIVE IMAGE</b><span id="topClearTargetStatus" class="status-text">CLEAR TARGET removes the green lock and stops optical corrections without disconnecting the motor link.</span></div>
         <p id="divergenceAlert" class="warning" hidden></p>
+        <details class="control-menu"><summary>Manual pointing</summary>
         <div class="manual-jog live-manual-jog">
-          <div class="row"><h2 style="flex:4">Manual pointing — watch the live image while moving</h2><label>Motor speed (1–9)<select id="manualJogSpeed"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select></label></div>
+          <div class="row"><label>Motor speed (1–9)<select id="manualJogSpeed"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select></label></div>
           <p class="jog-instructions">Press and hold a direction button; release to Stop. Hold again after five seconds to continue.</p>
           <div class="row"><label><span><input id="manualJogHorizontalReversed" type="checkbox"> Reverse Left / Right buttons</span></label><label><span><input id="manualJogVerticalReversed" type="checkbox"> Reverse Up / Down buttons</span></label><button id="applyManualJogOrientation">Apply jog-button orientation</button></div>
 
@@ -231,19 +237,18 @@
 
           <p id="manualMotionStatus" class="warning">Waiting for live azimuth and elevation feedback.</p>
         </div>
+        </details>
+        <details class="control-menu"><summary>Image orientation</summary>
         <fieldset>
-          <legend>Image orientation — preview and tracking</legend>
+          <legend>Preview and tracking</legend>
           <div class="row">
             <label><span><input id="previewMirror" type="checkbox"> Mirror left / right</span></label>
             <label><span><input id="previewFlip" type="checkbox"> Flip top / bottom</span></label>
             <button id="applyPreviewOrientation">Apply image orientation</button>
           </div>
-          <p class="small">This is not cosmetic-only: it transforms the image coordinates used by the preview, click-to-lock and optical tracking. Applying it clears the current feature lock. Camera-to-mount mappings are stored separately for each orientation.</p>
+          <p class="small">Applying orientation clears the target and selects the calibration for that orientation.</p>
         </fieldset>
-        <div class="row">
-          <label>Browser preview<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
-          <label>Camera buffer<select id="cameraBufferDepth"><option>8</option><option selected>16</option><option>24</option></select> frames</label>
-        </div>
+        </details>
         <div class="video-wrap">
           <canvas id="video" aria-label="Live tracking camera"></canvas>
           <canvas id="overlay"></canvas>
@@ -292,6 +297,11 @@
           <p id="transferFunctionStatus" class="warning">Waiting for live encoders.</p>
         </fieldset>
 <div data-settings-page="camera">
+        <div class="row">
+          <label>Browser preview<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
+          <label>Camera buffer<select id="cameraBufferDepth"><option>8</option><option selected>16</option><option>24</option></select> frames</label>
+        </div>
+
         <fieldset>
           <legend>Select the live camera</legend>
           <label>Available camera
@@ -386,6 +396,7 @@
             <p id="backlashSeedStatus" class="small">Editable initial defaults from early real-world measurements: azimuth +0.161° / −0.197° is directly measured; elevation +0.200° / −0.200° is a preliminary estimate. Learn validates and replaces these values—it does not treat estimates as completed measurements.</p>
           </fieldset>
           <div class="row"><select id="orientationHistory"><option value="">Current saved mapping</option></select><button id="loadOrientationHistory">Load selected profile</button><button id="reloadOrientation">Reload latest saved mapping</button></div>
+          <label class="inline-check"><input type="checkbox" id="measureBacklash" checked> Measure positive and negative backlash on selected axes</label>
           <div class="row"><button id="learnOrientation">Run Selected Verify / Fine Tune</button><button id="abortOrientation" class="stop">Abort active axis</button><button id="clearOrientation">Clear saved mapping</button></div>
           <p id="orientationStatus" class="warning">Not learned. Lock a stable feature before enabling output.</p>
           <fieldset hidden>
@@ -406,8 +417,8 @@
           <div class="readouts">
             <span>Azimuth motor image direction</span><b id="azimuthMapping">Not measured</b>
             <span>Elevation motor image direction</span><b id="elevationMapping">Not measured</b>
-            <span>Azimuth backlash evidence</span><b id="azimuthBacklash">Not measured</b>
-            <span>Elevation backlash evidence</span><b id="elevationBacklash">Not measured</b>
+            <span>Azimuth backlash</span><b id="azimuthBacklash">Not measured</b>
+            <span>Elevation backlash</span><b id="elevationBacklash">Not measured</b>
             <span>Mapping source</span><b id="mappingSource">Not measured</b>
           </div>
 
@@ -533,10 +544,7 @@
         </fieldset>
 
 </div>
-        <div class="row"><button id="liveClear">Clear target lock</button><button id="resetLiveView">Reset live view</button><button id="liveRecord">Start telemetry recording</button></div>
-        <div class="correction-control"><span style="color:var(--muted)">Tracking control</span>
-          <div class="rocker"><button id="liveMotorOff" disabled>STOP TRACKING</button><button id="liveMotorOn" disabled>SELECT TARGET FIRST</button></div><b id="liveMotorState" class="correction-status">NO TARGET — CLICK A FEATURE IN THE LIVE IMAGE</b>
-        </div>
+        <details class="control-menu"><summary>Telemetry and view tools</summary><div class="row"><button id="liveRecord">Start telemetry recording</button><button id="resetLiveView">Reset live view</button></div></details>
         <div class="readouts">
           <span>Target state</span><b id="liveTargetState">—</b>
           <span>X error</span><b id="liveDx">—</b>
@@ -638,30 +646,30 @@
     </section>
 
     <section id="bridgePanel" class="panel">
-      <div class="row"><h2 style="flex:4">Control Bridge and telescope link</h2><button id="recoverTelescopeLink">Recover Telescope Link</button></div>
-      <div id="bridgeSummary" class="warning">Checking the Bridge and telescope reply streams.</div>
-      <div class="readouts">
-        <span>Bridge status endpoint</span><b id="bridgeManagement">—</b>
-        <span>Bridge process state</span><b id="bridgeReady">—</b>
-        <span>Dashboard data connection</span><b id="bridgeData">—</b>
-        <span>Reconnect attempts</span><b id="bridgeReconnects">—</b>
-        <span>Telescope upstream feedback</span><b id="bridgeFeedback">—</b>
-        <span>Last connection error</span><b id="bridgeError">—</b>
-      </div>
-      <p id="bridgeMessage" style="color:var(--muted)">Waiting for the read-only Bridge management endpoint.</p>
-      <details>
-        <summary>Advanced Bridge controls and diagnostics</summary>
-        <div class="row" style="margin-top:8px"><button id="refreshBridge">Refresh status</button><button id="reconnectBridge">Reconnect dashboard client only</button><button id="restartBridge">Restart Control Bridge</button></div>
-        <p class="small"><b>Reconnect dashboard client only</b> leaves a healthy Bridge process and its telescope socket running. <b>Restart Control Bridge</b> is the disruptive fallback. Normally use <b>Recover Telescope Link</b> above so the app chooses the least-disruptive route and escalates automatically only when needed.</p>
+      <details id="bridgeDiagnostics">
+        <summary>Control Bridge and telescope link diagnostics</summary>
+        <div id="bridgeSummary" class="warning">Checking the Bridge and telescope reply streams.</div>
+        <div class="readouts">
+          <span>Telescope transport</span><b id="bridgeTransport">—</b>
+          <span>Bridge status endpoint</span><b id="bridgeManagement">—</b>
+          <span>Bridge process state</span><b id="bridgeReady">—</b>
+          <span>Dashboard data connection</span><b id="bridgeData">—</b>
+          <span>Reconnect attempts</span><b id="bridgeReconnects">—</b>
+          <span>Telescope upstream feedback</span><b id="bridgeFeedback">—</b>
+          <span>Last connection error</span><b id="bridgeError">—</b>
+        </div>
+        <p id="bridgeMessage" style="color:var(--muted)">Waiting for the read-only Bridge management endpoint.</p>
+
+          <div class="row" style="margin-top:8px"><button id="refreshBridge">Refresh status</button><button id="reconnectBridge">Reconnect dashboard client only</button><button id="restartBridge">Restart Control Bridge</button></div>
+          <p class="small"><b>Reconnect dashboard client only</b> leaves a healthy Bridge process and its telescope socket running. <b>Restart Control Bridge</b> is the disruptive fallback. Normally use <b>Recover Telescope Link</b> above so the app chooses the least-disruptive route and escalates automatically only when needed.</p>
+
+        <div class="row">
+          <label>Encoder feedback stale notice (seconds)
+            <input id="feedbackTimeout" type="number" min="3" max="60" step="1" value="10">
+          </label>
+          <button id="feedbackTimeoutButton">Apply timeout</button>
+        </div>
       </details>
-      <div class="row">
-        <label>Encoder feedback stale notice (seconds)
-          <input id="feedbackTimeout" type="number" min="3" max="60" step="1" value="10">
-        </label>
-        <button id="feedbackTimeoutButton">Apply timeout</button>
-      </div>
-
-
     </section>
 
     <section class="charts">
@@ -744,6 +752,41 @@
     function restoreManualExposure(){
       const remembered=rememberedManualExposure();if(remembered==null)return false;
       setExposureSlider(remembered,{syncNumber:true});return true;
+    }
+
+    function telescopeLinkStatus(hil) {
+      const b = hil.bridge || {};
+      const up = b.telescope_upstream_state;
+      const retry = b.telescope_upstream_next_retry_seconds;
+      const endpoint = b.telescope_upstream_endpoint || 'the telescope';
+      const result = (status, action, ready = false) => ({status, action, ready});
+      if (b.management_reachable && b.verified_proxy) {
+        if ((up === 'unreachable' || up === 'connecting') && /encoder replies missing/i.test(b.telescope_upstream_last_error || '')) {
+          return result('Bridge online · telescope accepted TCP but encoders did not reply',
+            'Retrying automatically. Close other telescope clients and check whether the hand controller responds.');
+        }
+        if (up === 'stale' || (up === 'unreachable' && /encoder replies missing/i.test(b.telescope_upstream_last_error || ''))) {
+          const wait = b.automatic_recovery_wait_seconds;
+          const next = wait > 0 ? `Automatic retry in about ${Math.ceil(wait)} s.` : 'Automatic recovery continues.';
+          return result('Bridge online · telescope encoder replies missing',
+            `${next} Check whether the hand controller responds.`);
+        }
+        if (up === 'unreachable' || up === 'connecting') {
+          const wait = Number.isFinite(retry) ? `Retry in ${Math.ceil(retry)} s.` : 'Retrying automatically.';
+          return result(up === 'connecting' ? 'Bridge online · connecting to telescope' : 'Bridge online · telescope unreachable',
+            `${wait} If ${endpoint} stays offline, check telescope power and Wi-Fi.`);
+        }
+        if (up === 'confirmed' && (!hil.feedback_live || hil.connection !== 'live')) {
+          return result('Bridge sees both encoders · dashboard client reconnecting',
+            'Wait for the client to reconnect, or use Recover Telescope Link.');
+        }
+      }
+      if (b.service_restart_in_progress) return result('Bridge restarting', 'Wait for the Bridge status endpoint to return.');
+      if (hil.connection === 'live' && hil.feedback_live) return result('Motor link and encoder feedback live', '', true);
+      if (b.activation_state === 'startup_failed') return result('Bridge startup failed', 'Use Recover Telescope Link and check Bridge diagnostics.');
+      if (b.management_reachable === false) return result('Dashboard cannot reach Bridge', 'Use Recover Telescope Link and check Bridge diagnostics.');
+      if (b.client_recovery_in_progress || hil.link_action_pending) return result('Dashboard motor client reconnecting', 'Wait for fresh encoder replies.');
+      return result('Motor / encoder link unavailable', 'Use Recover Telescope Link to check the connection.');
     }
 
     function openPreview() {
@@ -859,6 +902,22 @@
     function frameStaleText(data){const seconds=frameStaleAfterMs(data)/1000;return `Frame ${lastFrameNumber??'—'} has not advanced for more than ${seconds.toFixed(seconds<2?1:0)} seconds (three expected frame periods, minimum 1.5 seconds).`;}
     function updateFrameFreshness(data){if(previewSize.value==='off'||video.dataset.failed)return;const now=Date.now(),frame=Number(data.frame);lastCameraState=String(data.state||'UNKNOWN');if(Number.isFinite(frame)&&frame!==lastFrameNumber){lastFrameNumber=frame;lastFrameAdvanceMs=now;}const staleState=/CAMERA OFFLINE|CAMERA RECOVERY|ERROR/.test(lastCameraState);if(staleState||!lastFrameAdvanceMs||now-lastFrameAdvanceMs>frameStaleAfterMs(data)){showStaleFrame(staleState?`${lastCameraState}: ${data.error||'No new camera frame.'}`:frameStaleText(data));}else{document.getElementById('videoStaleOverlay').hidden=true;}}
 
+    const encoderSpeedSamples = new Map();
+    function encoderSpeed(name, position) {
+      if (!position?.live || !Number.isFinite(position.age_seconds)) {
+        encoderSpeedSamples.delete(name);
+        return '—';
+      }
+      const time = performance.now()/1000 - position.age_seconds;
+      const last = encoderSpeedSamples.get(name);
+      if (last && Math.abs(time-last.time)<0.06 && position.encoder===last.encoder) return last.text;
+      const dt = last ? time-last.time : 0;
+      if (last && dt<=0) return last.text;
+      const delta = last ? ((position.raw_degrees-last.degrees+540)%360)-180 : 0;
+      const text = dt>0 && dt<3 ? (delta/dt).toFixed(3)+' °/s' : '—';
+      encoderSpeedSamples.set(name,{time,encoder:position.encoder,degrees:position.raw_degrees,text});
+      return text;
+    }
     function update(data) {
       state = data;
       clearTimeout(recoveryOverlayTimer);
@@ -879,7 +938,6 @@
       document.getElementById('controlPanelTitle').textContent=transfer?'Transfer-function mapping trainer':(hybrid?'Hybrid camera test':'Live optical tracking');
       document.getElementById('liveMode').className=live?'active':'';document.getElementById('testMode').className=!live?'active':'';document.getElementById('hybridMode').className=hybrid?'active':'';document.getElementById('transferMode').className=transfer?'active':'';document.getElementById('demoMode').className=!live&&!hybrid&&!transfer?'active':'';
       const tf=data.transfer_function_test||{},tfc=tf.coefficients||{};[['transferAzX','azimuth_x_px_per_degree'],['transferAzY','azimuth_y_px_per_degree'],['transferElX','elevation_x_px_per_degree'],['transferElY','elevation_y_px_per_degree']].forEach(([id,key])=>{const e=document.getElementById(id);if(!e.dataset.pending&&tfc[key]!=null)e.value=tfc[key];e.disabled=!transfer||Boolean(data.hardware_loop?.enabled);});document.getElementById('applyTransferFunction').disabled=!transfer||Boolean(data.hardware_loop?.enabled);document.getElementById('transferFunctionStatus').textContent=!transfer?'Transfer test inactive.':(tf.encoder_live?`Encoder response live. 30-minute pan ${Number(tf.path_elapsed_seconds||0).toFixed(0)} / ${Number(tf.path_duration_seconds||1800).toFixed(0)} s; ΔAZ ${Number(tf.encoder_delta_degrees?.[0]||0).toFixed(4)}°, ΔEL ${Number(tf.encoder_delta_degrees?.[1]||0).toFixed(4)}°; simulated image offset X ${Number(tf.plant_offset_pixels?.[0]||0).toFixed(1)} px, Y ${Number(tf.plant_offset_pixels?.[1]||0).toFixed(1)} px.${tf.path_frozen_for_learning?' Object path frozen for mapping measurement.':''}`:'Waiting for fresh azimuth and elevation encoder feedback.');
-      document.getElementById('simulateTraining').disabled=!transfer||softRunning;
       document.getElementById('message').textContent = data.error || '';
       const trackingMode=document.getElementById('trackingMode'),featureAlgorithm=document.getElementById('featureAlgorithm'),lockRoiSize=document.getElementById('lockRoiSize');if(!trackingMode.dataset.pending)trackingMode.value=data.tracking_mode||'threshold';if(!featureAlgorithm.dataset.pending)featureAlgorithm.value=data.feature_algorithm||'KCF';if(!lockRoiSize.dataset.pending)lockRoiSize.checked=data.feature_lock_size!==false;featureAlgorithm.disabled=data.tracking_mode!=='feature-roi'||data.hardware_loop?.enabled;lockRoiSize.disabled=data.tracking_mode!=='feature-roi'||data.hardware_loop?.enabled;document.getElementById('trackingModeButton').disabled=Boolean(data.hardware_loop?.enabled);document.getElementById('featureHelp').textContent=data.tracking_mode==='feature-roi'?'Feature ROI mode: drag a box around a crater or texture. ROI size lock is recommended; moderate rotation tolerance, large field rotation may require reacquisition.':'Thresholded objects mode: click a detected bounding box.';
       const badge = document.getElementById('trackBadge');
@@ -924,23 +982,29 @@
       const headingButton = document.getElementById('drawHeading');
       headingButton.disabled = data.ui_mode !== 'live' || coordination.value !== 'vector' || hil.enabled || data.state !== 'LOCKED';
       if (headingButton.disabled) { headingDrawing = false; headingDrag = null; headingPointer = null; }
-      headingButton.setAttribute('aria-pressed', String(headingDrawing));
+      headingButton.checked = headingDrawing;
       document.getElementById('headingHelp').textContent = headingDrawing ? 'Drag toward the direction the target is traveling.' :
-        (data.heading_hint ? 'Starting direction set.' : (headingButton.disabled ? 'Available with a selected target and vector tracking stopped.' : 'Optional starting direction for vector tracking.'));
+        (data.heading_hint ? 'Starting direction set.' : (headingButton.disabled ? 'Available with a selected target and vector tracking stopped.' : ''));
       const motionReadout = document.getElementById('vectorMotionStatus');
       const observation = hil.observed_target_motion;
       motionReadout.hidden = coordination.value !== 'vector' || !hil.enabled || !observation;
       if (!motionReadout.hidden) {
         motionReadout.textContent = data.state === 'LOCKED'
-          ? `Target motion: ${observation.state} · estimated speed ${Number(observation.speed_deg_s).toFixed(3)} °/s`
+          ? (`Target motion: ${observation.state} · ` + (observation.observed_rate_deg_s
+              ? `total ${Number(observation.speed_deg_s).toFixed(3)} · AZ ${observation.observed_rate_deg_s[0].toFixed(3)} · EL ${observation.observed_rate_deg_s[1].toFixed(3)} °/s`
+              : 'total — · AZ — · EL — °/s'))
           : (hil.error || 'Waiting for the selected feature to return.');
       }
       const linkPending=Boolean(hil.link_action_pending);const motorOn=document.getElementById('motorOn'),motorOff=document.getElementById('motorOff'),pilot=document.getElementById('motorPilot');motorOn.disabled=!hil.available||linkPending;motorOff.disabled=!hil.available;motorOn.className=hil.enabled?'active-on':'';motorOff.className=hil.enabled?'':'active-off';pilot.className=`pilot ${hil.enabled?'green':(linkPending||hil.available&&hil.connection!=='live'?'amber':'')}`;document.getElementById('motorStateText').textContent=linkPending?'RECOVERING TELESCOPE LINK':(hil.enabled?'ARMED — MOVING':(hil.available&&hil.connection!=='live'?'PRESS ON TO RECOVER LINK':'DISARMED'));
-      const cal=data.orientation_calibration||hil.orientation_calibration||{},softRunning=cal.status==='running';
+      const cal=data.orientation_calibration||hil.orientation_calibration||{},softRunning=cal.worker_active ?? (cal.status==='running');
+      document.getElementById('simulateTraining').disabled=!transfer||softRunning;
       const seed=cal.backlash_seed||{};const azSeed=seed.azimuth||{},elSeed=seed.elevation||{};[['backlashAzPositive',azSeed.positive_degrees],['backlashAzNegative',azSeed.negative_degrees],['backlashElPositive',elSeed.positive_degrees],['backlashElNegative',elSeed.negative_degrees]].forEach(([id,value])=>{const e=document.getElementById(id);if(!e.dataset.pending&&value!=null)e.value=Number(value).toFixed(3);});document.getElementById('backlashSeedStatus').textContent=`Azimuth +${Number(azSeed.positive_degrees||0).toFixed(3)}° / −${Number(azSeed.negative_degrees||0).toFixed(3)}° (${azSeed.source||'unknown'}); Elevation +${Number(elSeed.positive_degrees||0).toFixed(3)}° / −${Number(elSeed.negative_degrees||0).toFixed(3)}° (${elSeed.source||'unknown'}). Learn validates and replaces estimates.`;
       const sanity=data.orientation_sanity||{},divergenceAlert=document.getElementById('divergenceAlert');divergenceAlert.hidden=true;divergenceAlert.textContent='';
-      const liveOn=document.getElementById('liveMotorOn'),liveOff=document.getElementById('liveMotorOff'),cameraLive=Number.isFinite(Number(data.capture_fps))&&Number(data.frame)>=0,targetReady=data.state==='LOCKED'&&data.selected_track_id!=null&&objects.some(item=>item.track_id===data.selected_track_id);liveOn.disabled=!hil.available||!cameraLive||!targetReady||softRunning||linkPending||hil.enabled;liveOff.disabled=!hil.available||!hil.enabled;liveOn.className=hil.enabled?'active-on':'';liveOff.className=hil.enabled?'active-off':'';liveOff.textContent='STOP TRACKING';liveOn.textContent=!targetReady?'SELECT TARGET FIRST':(hil.enabled?'TRACKING':'START TRACKING');let trackingStateText;if(linkPending)trackingStateText='AUTO-RECOVERING MOTOR / ENCODER LINK — IF IT DOES NOT RECOVER, USE RECOVER TELESCOPE LINK';else if(softRunning)trackingStateText='LEARNING / VALIDATION ACTIVE — USE ABORT ACTIVE AXIS TO STOP THE ROUTINE';else if(hil.enabled)trackingStateText=data.state==='LOCKED'?'TRACKING ACTIVE — DYNAMIC CONTROL IS CORRECTING AUTOMATICALLY; CLICK STOP TRACKING TO PAUSE':'TARGET LOST — AUTO-REACQUISITION IS ACTIVE; RE-CLICK THE OBJECT IF NEEDED OR CLICK STOP TRACKING';else if(!cameraLive)trackingStateText='CAMERA UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER ACTIVE CAMERA IF NEEDED';else if(!targetReady)trackingStateText='NO CURRENT TARGET LOCK — CLICK A FEATURE IN THE LIVE IMAGE';else if(hil.available&&hil.connection!=='live')trackingStateText='MOTOR / ENCODER LINK UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER TELESCOPE LINK IF NEEDED';else trackingStateText='TARGET LOCKED — CLICK START TRACKING';document.getElementById('liveMotorState').textContent=trackingStateText;
-      if (!targetReady && !linkPending && !softRunning) {
+      const linkStatus = telescopeLinkStatus(hil);
+      const showLinkFault = data.ui_mode === 'live' && !linkStatus.ready;
+      const linkMessage = [linkStatus.status, linkStatus.action].filter(Boolean).join('. ');
+      const liveOn=document.getElementById('topMotorOn'),liveOff=document.getElementById('topMotorOff'),cameraLive=Number.isFinite(Number(data.capture_fps))&&Number(data.frame)>=0,targetReady=data.state==='LOCKED'&&data.selected_track_id!=null&&objects.some(item=>item.track_id===data.selected_track_id);liveOn.disabled=!hil.available||!cameraLive||!targetReady||softRunning||linkPending||hil.enabled;liveOff.disabled=!hil.available||!hil.enabled;liveOn.className=hil.enabled?'active-on':'';liveOff.className=hil.enabled?'active-off':'';liveOff.textContent='STOP TRACKING';liveOn.textContent=!targetReady?'SELECT TARGET FIRST':(hil.enabled?'TRACKING':'START TRACKING');let trackingStateText;if(showLinkFault)trackingStateText=linkMessage;else if(linkPending)trackingStateText='Motor link recovery in progress.';else if(softRunning)trackingStateText='LEARNING / VALIDATION ACTIVE — USE ABORT ACTIVE AXIS TO STOP THE ROUTINE';else if(hil.enabled)trackingStateText=data.state==='LOCKED'?'TRACKING ACTIVE — DYNAMIC CONTROL IS CORRECTING AUTOMATICALLY; CLICK STOP TRACKING TO PAUSE':'TARGET LOST — AUTO-REACQUISITION IS ACTIVE; RE-CLICK THE OBJECT IF NEEDED OR CLICK STOP TRACKING';else if(!cameraLive)trackingStateText='CAMERA UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER ACTIVE CAMERA IF NEEDED';else if(!targetReady)trackingStateText='NO CURRENT TARGET LOCK — CLICK A FEATURE IN THE LIVE IMAGE';else if(hil.available&&hil.connection!=='live')trackingStateText='MOTOR / ENCODER LINK UNAVAILABLE — AUTOMATIC RECOVERY IS ATTEMPTED; USE RECOVER TELESCOPE LINK IF NEEDED';else trackingStateText='TARGET LOCKED — CLICK START TRACKING';
+      if (!targetReady && !linkPending && !softRunning && !showLinkFault) {
         trackingStateText = data.target_reselection_required
           ? 'TARGET LOST — select a target, then click Start Tracking.'
           : data.target_recovery
@@ -948,11 +1012,11 @@
           : hil.enabled
           ? (hil.error || 'Waiting for the original feature. Click it to reselect or stop tracking.')
           : 'TARGET NOT LOCKED — CLICK A FEATURE IN THE LIVE IMAGE';
-        document.getElementById('liveMotorState').textContent = trackingStateText;
+
       }
       const alignEncoderToTarget=document.getElementById('alignEncoderToTarget');alignEncoderToTarget.disabled=!hil.available||hil.connection!=='live'||!targetReady||Boolean(hil.reference_rebasing);document.getElementById('alignEncoderToTargetStatus').textContent=hil.reference_rebasing?'Updating the encoder marker reference…':(!targetReady?'Select and lock a live target first.':(hil.connection!=='live'?'Fresh encoder feedback is required.':'Ready — align the blue encoder marker to the selected target.'));
-      const topOn=document.getElementById('topMotorOn'),topOff=document.getElementById('topMotorOff'),topClear=document.getElementById('topClearTarget');topOn.disabled=liveOn.disabled;topOff.disabled=liveOff.disabled;topClear.disabled=false;topOn.className=liveOn.className;topOff.className=liveOff.className;topOn.textContent=liveOn.textContent;topOff.textContent=liveOff.textContent;document.getElementById('topMotorState').textContent=trackingStateText;
-      const feedbackLive=Boolean(hil.feedback_live)&&hil.connection==='live';const positions=hil.encoder_positions||{},azAge=Number(positions.Azimuth?.age_seconds),elAge=Number(positions.Elevation?.age_seconds);document.getElementById('topFeedbackPilot').className=`pilot ${feedbackLive?'green':(linkPending?'amber':'')}`;document.getElementById('topFeedbackState').textContent=feedbackLive?`LIVE — AZ ${Number.isFinite(azAge)?azAge.toFixed(2):'—'} s, EL ${Number.isFinite(elAge)?elAge.toFixed(2):'—'} s old`:(linkPending?'RECOVERING — wait for both encoder replies':(hil.connection==='live'?'STALE — socket retained; polling and automatic recovery continue':'UNAVAILABLE — use Recover Telescope Link'));
+      const topClear=document.getElementById('topClearTarget');topClear.disabled=false;document.getElementById('topMotorState').textContent=trackingStateText;
+      const feedbackLive=linkStatus.ready;const positions=hil.encoder_positions||{},azAge=Number(positions.Azimuth?.age_seconds),elAge=Number(positions.Elevation?.age_seconds);document.getElementById('topFeedbackPilot').className=`pilot ${feedbackLive?'green':(linkPending?'amber':'')}`;document.getElementById('topFeedbackState').textContent=feedbackLive?`LIVE — AZ ${Number.isFinite(azAge)?azAge.toFixed(2):'—'} s, EL ${Number.isFinite(elAge)?elAge.toFixed(2):'—'} s old`:linkStatus.status;
       const mappingValid=Boolean(cal.valid),mappingProvisional=Boolean(cal.provisional)||cal.status==='provisional',mappingReconstructed=Boolean(cal.reconstructed_from_retained_axes),retainedAxes=Object.values(cal.axis_measurements||{}).filter(axis=>axis?.valid).length,mappingResolution=cal.width&&cal.height?`${cal.width}×${cal.height}`:`${data.width}×${data.height}`,mappingSourceResolution=Array.isArray(cal.rescaled_from_resolution)?`${cal.rescaled_from_resolution[0]}×${cal.rescaled_from_resolution[1]}`:null;let mappingStateText;if(mappingProvisional)mappingStateText='PROVISIONAL MAPPING — DIRECTION AND SCALE UNVERIFIED; LOAD A MEASURED PROFILE OR RUN LEARN';else if(mappingValid&&cal.resolution_mapping_kind==='native-pixel-field-change-unverified')mappingStateText=`MEASURED / SAVED — ${mappingResolution} camera field; native-pixel plate scale retained from ${mappingSourceResolution}; VERIFY RECOMMENDED`;else if(mappingValid&&mappingSourceResolution)mappingStateText=`MEASURED / SAVED — ${mappingResolution}, explicit pixel transform derived from ${mappingSourceResolution}`;else if(mappingValid&&mappingReconstructed)mappingStateText=`MEASURED AXES COMBINED — ${mappingResolution}; working mapping reconstructed; Verify recommended`;else if(mappingValid)mappingStateText=`MEASURED / SAVED — ${mappingResolution}; ${cal.status||'valid profile loaded'}`;else if(retainedAxes)mappingStateText=`${retainedAxes===2?'MEASURED AXIS PAIR RETAINED — combined profile not armed':'PARTIAL MEASURED PROFILE — one axis retained'}; run Verify or Learn the missing/selected axis`;else mappingStateText='MAPPING MISSING — LOAD A MEASURED PROFILE OR RUN LEARN; LIVE TRACKING IS UNAVAILABLE';
       const axesByResolution = Object.entries(cal.axis_measurements || {}).filter(([, axis]) => axis.valid && Array.isArray(axis.measured_resolution));
       const borrowedAxis = axesByResolution.some(([, axis]) => axis.measured_resolution.join('×') !== mappingResolution);
@@ -960,7 +1024,7 @@
         const sources = axesByResolution.map(([name, axis]) => name + ' ' + axis.measured_resolution.join('×')).join(', ');
         mappingStateText = 'TRACKING AVAILABLE — ' + mappingResolution + ' field. Measured at ' + sources + '. Verify or Fine Tune at this resolution for best accuracy.';
       }
-      document.getElementById('topMappingPilot').className=`pilot ${mappingValid&&!mappingProvisional&&!mappingReconstructed&&!borrowedAxis&&!cal.mode_change_verify_required?'green':(mappingValid&&!mappingProvisional||retainedAxes?'amber':'')}`;document.getElementById('topMappingState').textContent=mappingStateText;const liveMappingBlocked=data.ui_mode==='live'&&(!mappingValid||mappingProvisional);if(liveMappingBlocked){liveOn.disabled=true;topOn.disabled=true;trackingStateText=mappingStateText;document.getElementById('liveMotorState').textContent=trackingStateText;document.getElementById('topMotorState').textContent=trackingStateText;}document.getElementById('topTrackingPilot').className=`pilot ${hil.enabled&&data.state==='LOCKED'&&!mappingProvisional?'green':(hil.enabled||linkPending||softRunning?'amber':'')}`;document.getElementById('topTrackingState').textContent=trackingStateText;
+      document.getElementById('topMappingPilot').className=`pilot ${mappingValid&&!mappingProvisional&&!mappingReconstructed&&!borrowedAxis&&!cal.mode_change_verify_required?'green':(mappingValid&&!mappingProvisional||retainedAxes?'amber':'')}`;document.getElementById('topMappingState').textContent=mappingStateText;const liveMappingBlocked=data.ui_mode==='live'&&(!mappingValid||mappingProvisional);if(liveMappingBlocked){liveOn.disabled=true;if(!showLinkFault&&!softRunning)trackingStateText=mappingStateText;document.getElementById('topMotorState').textContent=trackingStateText;}document.getElementById('topTrackingPilot').className=`pilot ${hil.enabled&&data.state==='LOCKED'&&!mappingProvisional&&!showLinkFault?'green':(hil.enabled||linkPending||softRunning?'amber':'')}`;document.getElementById('topTrackingState').textContent=trackingStateText;
       const centerRequest=hil.center_request||{};document.getElementById('centerSelectedStatus').textContent=centerRequest.message||'Select and lock a green feature before requesting centering.';if(centerRequest.status==='cleared'||centerRequest.status==='already-clear')document.getElementById('topClearTargetStatus').textContent=centerRequest.message;document.getElementById('centerSelected').disabled=softRunning||linkPending||!hil.available;
       const orientationStep=document.getElementById('orientationStep'),orientationRate=document.getElementById('orientationRate'),orientationScope=document.getElementById('orientationScope'),freezeTrainingExposure=document.getElementById('freezeTrainingExposure');const mappingLocked=!hil.available||hil.enabled||softRunning||linkPending;orientationStep.disabled=orientationRate.disabled=orientationScope.disabled=freezeTrainingExposure.disabled=mappingLocked;['backlashAzPositive','backlashAzNegative','backlashElNegative','backlashElPositive','applyBacklashSeed'].forEach(id=>document.getElementById(id).disabled=softRunning);if(!orientationStep.dataset.pending&&cal.status==='running'&&cal.step_degrees)orientationStep.value=String(cal.step_degrees);if(!orientationRate.dataset.pending&&cal.status==='running'&&cal.slew_rate)orientationRate.value=String(cal.slew_rate);const learnOrientation=document.getElementById('learnOrientation'),reloadOrientation=document.getElementById('reloadOrientation'),abortOrientation=document.getElementById('abortOrientation'),clearOrientation=document.getElementById('clearOrientation'),selectedOperation=orientationScope.value,operationAxisMeasurements=cal.axis_measurements||{},selectedAxes=selectedOperation.endsWith('both')?['azimuth','elevation']:[selectedOperation.endsWith('elevation')?'elevation':'azimuth'];let operationBlock='';if(hil.enabled)operationBlock='Tracking is active. Click STOP TRACKING before running Verify or Fine Tune.';else if(softRunning)operationBlock='A learning/validation operation is already active; use Abort active axis if it must stop.';else if(linkPending)operationBlock='Motor-link recovery is active; wait for both fresh encoder replies.';else if(hil.connection!=='live'||!hil.feedback_live)operationBlock='Fresh replies from both encoders are required; use Recover Telescope Link.';else if(data.selected_track_id==null)operationBlock='Select and lock a stable live-camera feature first.';else if(selectedOperation.startsWith('verify-')){const missing=selectedAxes.filter(axis=>!operationAxisMeasurements[axis]?.valid);if(missing.length)operationBlock=`Learn ${missing.map(axis=>axis[0].toUpperCase()+axis.slice(1)).join(' and ')} before verifying.`;}else if(selectedOperation.includes('fine-tune-')){const axis=selectedAxes[0],verification=operationAxisMeasurements[axis]?.last_verification||{};if(!operationAxisMeasurements[axis]?.valid)operationBlock=`Learn ${axis[0].toUpperCase()+axis.slice(1)} before Fine Tune.`;else if(verification.classification!=='close'||!verification.candidate_measurement)operationBlock=`Fine Tune unavailable: ${axis[0].toUpperCase()+axis.slice(1)} needs a recent close/decent Verify candidate; current result is ${verification.classification||'not run'}.`;};const operationLabels={'learn-azimuth':'Run Azimuth Learn','learn-elevation':'Run Elevation Learn','learn-both':'Run Both-Axis Learn','verify-azimuth':'Verify Azimuth','verify-elevation':'Verify Elevation','verify-both':'Verify Both Axes','fine-tune-azimuth':'Fine Tune Azimuth','fine-tune-elevation':'Fine Tune Elevation','advanced-fine-tune-azimuth':'Advanced six-trial Fine Tune Azimuth','advanced-fine-tune-elevation':'Advanced six-trial Fine Tune Elevation'};learnOrientation.textContent=operationLabels[selectedOperation]||'Run selected operation';learnOrientation.disabled=Boolean(operationBlock);document.getElementById('orientationOperationAvailability').textContent=operationBlock||`${operationLabels[selectedOperation]} is ready. The selected operation will show a confirmation before motor motion.`;reloadOrientation.disabled=mappingLocked;abortOrientation.disabled=!softRunning;clearOrientation.disabled=hil.enabled||softRunning||linkPending;const sampleQuality=cal.last_sample_jitter_px!=null?` Stable centroid sample: ${Number(cal.last_sample_count||0)} frames, ${Number(cal.last_sample_jitter_px).toFixed(2)} px maximum inlier jitter.`:'';document.getElementById('orientationStatus').textContent=linkPending?'Motor link reconnecting; learning will begin after the Bridge link is live.':`${cal.status||'not learned'}: ${cal.message||'No saved mapping is loaded.'}${cal.encoder_delta_counts?` Encoder deltas AZ ${cal.encoder_delta_counts[0]}, EL ${cal.encoder_delta_counts[1]}.`:''}${sampleQuality}`;
       const historySelect=document.getElementById('orientationHistory'),orientationProfileHistory=Array.isArray(data.orientation_profile_history)?data.orientation_profile_history:[],historySignature=orientationProfileHistory.map(item=>`${item.saved_utc_epoch_s}:${(item.measured_axes||[]).join('+')}`).join('|');if(historySelect.dataset.signature!==historySignature){const prior=historySelect.value;historySelect.innerHTML='<option value="">Current saved mapping</option>';orientationProfileHistory.forEach(item=>{const option=document.createElement('option');option.value=String(item.saved_utc_epoch_s);const axes=(item.measured_axes||[]).map(name=>name[0].toUpperCase()+name.slice(1)).join(' + ')||'partial';option.textContent=`${new Date(Number(item.saved_utc_epoch_s)*1000).toLocaleString()} — ${axes}${item.valid?' — complete':''}`;historySelect.appendChild(option);});if([...historySelect.options].some(option=>option.value===prior))historySelect.value=prior;historySelect.dataset.signature=historySignature;}historySelect.disabled=mappingLocked||orientationProfileHistory.length===0;document.getElementById('loadOrientationHistory').disabled=mappingLocked||!historySelect.value;
@@ -994,19 +1058,16 @@
       const targetRate=hil.target_rate?` target rate AZ ${hil.target_rate.azimuth_deg_s.toFixed(2)}°/s, EL ${hil.target_rate.elevation_deg_s.toFixed(2)}°/s;`:'';
       const motionProfile=hil.tracking_motion_profile||{};const profileRate=Number(motionProfile.effective_speed_deg_s||0);const profilePhase=motionProfile.phase||'idle';const fieldGuard=hil.field_of_view_guard||{};const fieldGuardText=fieldGuard.maximum_step_pixels==null?'field guard waiting for a mapped target':`field guard ${fieldGuard.limited?'LIMITING':'monitoring'} at ${Number(fieldGuard.predicted_step_pixels||0).toFixed(1)} / ${Number(fieldGuard.maximum_step_pixels||0).toFixed(1)} px`;
       document.getElementById('hilDetails').textContent=hil.available ? `Telescope motor test: ${hil.connection||'unknown'}; Encoder Reported Location follows asynchronous, non-blocking replies; ${hil.display_span_degrees}° display span; ±${hil.envelope_degrees}° travel limit; tracking ceiling ${Number(hil.max_tracking_slew_deg_s||0).toFixed(3)}°/s, currently selected ${profileRate.toFixed(3)}°/s (${profilePhase}); ${fieldGuardText};${targetRate} response ${hil.control_preset||'balanced'} (look-ahead ${Number(hil.prediction_horizon_seconds||0).toFixed(2)}s, position gain ${Number(hil.proportional_lead||0).toFixed(2)}, derivative braking ${Number(hil.derivative_damping_seconds||0).toFixed(2)}s, deadband ${Number(hil.correction_deadband_degrees||0).toFixed(2)}°); motor commands ${hil.dispatch_rate_hz} Hz requested / ${hil.last_achieved_cycle_rate_hz?hil.last_achieved_cycle_rate_hz.toFixed(2)+' Hz achieved':'waiting for timing'}; encoder readings ${hil.feedback_poll_rate_hz||4} Hz independently; latest target ${confirmation.state||'idle'} (does not block motion); ${hil.cycle_overruns||0} late cycles. ${hil.error||hil.rate_warning||'The simulated image is not camera feedback.'}` : hil.description;
-      document.getElementById('evaluationNotice').textContent=!hil.available?'Display-only mode; motor output is unavailable.':softRunning?'Mapping routine active — press CORRECTIONS OFF to cancel.':hil.enabled?'OPTICAL CORRECTIONS ARMED — live pixel error is being converted directly into motor corrections.':'Motor link is ready. Select a target, then switch TRACKING ON to use the saved mapping.';
+      document.getElementById('evaluationNotice').textContent=!hil.available?'Display-only mode; motor output is unavailable.':softRunning?'Mapping routine active — use Abort active axis to cancel.':hil.enabled?'OPTICAL CORRECTIONS ARMED — live pixel error is being converted directly into motor corrections.':'Motor link is ready. Select a target, then switch TRACKING ON to use the saved mapping.';
       const bridge=hil.bridge||{},clientRecovering=Boolean(bridge.client_recovery_in_progress),bridgeRestarting=Boolean(bridge.service_restart_in_progress),recovering=clientRecovering||bridgeRestarting,remaining=Number(bridge.service_restart_estimated_remaining_seconds),elapsed=Number(bridge.service_restart_elapsed_seconds),lastDuration=Number(bridge.service_last_restart_duration_seconds);document.getElementById('bridgeManagement').textContent=bridge.verified_proxy?'Verified software proxy':(bridge.management_reachable?'Responding, identity unverified':'Unavailable');document.getElementById('bridgeReady').textContent=bridgeRestarting?`Restarting — ~${Number.isFinite(remaining)?Math.ceil(remaining):'?'} s estimated`:(clientRecovering?'Bridge live — reconnecting dashboard client':(bridge.ready===true?'Ready':(bridge.ready===false?'Not ready':'Unknown')));document.getElementById('bridgeData').textContent=clientRecovering?'reconnecting client':(bridge.dashboard_connection||'not configured');document.getElementById('bridgeReconnects').textContent=`Motor-link manual ${bridge.dashboard_manual_reconnects??0}; socket ${bridge.dashboard_reconnections??0}; stale-feedback auto-recoveries ${bridge.automatic_recovery_count??0}; Bridge restarts ${bridge.service_restart_count??0}`;const cached=bridge.cached_positions||{},ages=Object.values(cached).map(v=>Number(v.age_seconds)).filter(Number.isFinite),upstream=bridge.telescope_upstream_state||'unknown',maxUpstreamAge=Number(bridge.telescope_upstream_max_age_seconds);document.getElementById('bridgeFeedback').textContent=upstream==='confirmed'?`CONFIRMED — both motor replies fresh${Number.isFinite(maxUpstreamAge)?` (oldest ${maxUpstreamAge.toFixed(2)} s)`:''}`:upstream==='stale'?`STALE — telescope upstream is not replying${Number.isFinite(maxUpstreamAge)?` (${maxUpstreamAge.toFixed(1)} s)`:''}; automatic recovery ${recovering?'in progress':'pending'}`:'UNKNOWN — no complete pair of motor replies yet';document.getElementById('bridgeError').textContent=bridge.dashboard_last_error||hil.error||'None';document.getElementById('bridgeMessage').textContent=bridgeRestarting?`${bridge.service_restart_result||'Recovery in progress.'} ${Number.isFinite(elapsed)?elapsed.toFixed(1)+' s elapsed; ':''}countdown is an estimate. Jog, Learn and optical output remain unavailable until both encoders are fresh.`:(clientRecovering?`${bridge.service_restart_result||'Bridge heartbeat is live; reconnecting only the dashboard motor client.'} The selected target and ON request are retained.`:(bridge.service_restart_result||bridge.message||(Number.isFinite(lastDuration)?`Last recovery completed in ${lastDuration.toFixed(1)} s.`:'No Bridge management report.')));document.getElementById('reconnectBridge').disabled=!hil.available||recovering;document.getElementById('restartBridge').disabled=!hil.available||recovering;const feedbackTimeout=document.getElementById('feedbackTimeout');if(!feedbackTimeout.dataset.pending&&hil.feedback_timeout_seconds)feedbackTimeout.value=String(hil.feedback_timeout_seconds);feedbackTimeout.disabled=!hil.available;document.getElementById('feedbackTimeoutButton').disabled=!hil.available;const manualReady=hil.connection==='live'&&hil.feedback_live===true&&!recovering,manualSpeed=document.getElementById('manualJogSpeed').value;['jogUp','jogDown','jogLeft','jogRight'].forEach(id=>document.getElementById(id).disabled=!manualReady);document.getElementById('manualJogSpeed').disabled=false;document.getElementById('jogStop').disabled=!hil.available;document.getElementById('manualMotionStatus').textContent=hil.motion==='manual_jog'?`MANUAL JOG ACTIVE — slew level ${manualSpeed}; release the direction button to Stop.`:(recovering?`${clientRecovering?'DASHBOARD CLIENT RECONNECT':'AUTOMATIC BRIDGE RECOVERY'} IN PROGRESS — jog and Learn are unavailable until both encoders are fresh.`:(manualReady?`READY — slew level ${manualSpeed} selected; press and hold a direction button.`:`ENCODER FEEDBACK NOT LIVE — automatic recovery will start after sustained staleness; jog and Learn are unavailable.`));
-      const recoveryWait=Number(bridge.automatic_recovery_wait_seconds||0),bridgeSummary=document.getElementById('bridgeSummary'),telescopeUnreachable=bridge.activation_state==='telescope_unreachable';
+      const bridgeSummary = document.getElementById('bridgeSummary');
+      bridgeSummary.textContent = linkMessage;
+      bridgeSummary.className = linkStatus.ready ? 'badge locked' : 'warning';
       if(bridgeRestarting&&Number.isFinite(remaining)&&remaining<=0)document.getElementById('bridgeReady').textContent='RESTART TAKING LONGER THAN EXPECTED';
-      if(telescopeUnreachable){bridgeSummary.textContent='TELESCOPE TEMPORARILY UNREACHABLE — automatic retries continue. If it does not rejoin, verify telescope power/Wi-Fi or click Recover Telescope Link.';bridgeSummary.className='warning';}
-      else if(upstream==='confirmed'&&hil.connection==='live'&&hil.feedback_live===true){bridgeSummary.textContent='TELESCOPE LINK READY — Bridge and both encoder reply streams are live.';bridgeSummary.className='badge locked';}
-      else if(recovering){bridgeSummary.textContent=`TELESCOPE LINK RECOVERY IN PROGRESS — ${clientRecovering?'reconnecting the dashboard client without restarting the Bridge':'restarting the Bridge and waiting for both encoders'}.`;bridgeSummary.className='warning';}
-      else if(upstream==='stale'){bridgeSummary.textContent=`BRIDGE READY — TELESCOPE NOT REPLYING. ${recoveryWait>0?`Automatic retry in about ${Math.ceil(recoveryWait)} seconds.`:'Automatic recovery is starting.'}`;bridgeSummary.className='warning';}
-      else{bridgeSummary.textContent='TELESCOPE LINK NOT READY — automatic recovery will try the dashboard client first; use Recover Telescope Link for an immediate attempt.';bridgeSummary.className='warning';}
       document.getElementById('recoverTelescopeLink').disabled=!hil.available||recovering;
       const jogOrientation=data.manual_jog_orientation||{};[['manualJogHorizontalReversed','horizontal_reversed'],['manualJogVerticalReversed','vertical_reversed']].forEach(([id,key])=>{const element=document.getElementById(id),reported=Boolean(jogOrientation[key]);if(element.dataset.pending){if(element.dataset.applied==='1'&&element.checked===reported){delete element.dataset.pending;delete element.dataset.applied;}}else{element.checked=reported;}});
-      const azPos=hil.encoder_positions?.Azimuth,elPos=hil.encoder_positions?.Elevation,encoderUnavailable=bridgeRestarting?'Bridge recovery in progress':(hil.connection==='live'?'Waiting for encoder reply':'Telescope / Bridge unavailable');document.getElementById('manualAzEncoder').textContent=azPos?`${azPos.encoder} counts / ${Number(azPos.raw_degrees).toFixed(5)}°`:`NO CURRENT VALUE — ${encoderUnavailable}`;document.getElementById('manualElEncoder').textContent=elPos?`${elPos.encoder} counts / ${Number(elPos.raw_degrees).toFixed(5)}°`:`NO CURRENT VALUE — ${encoderUnavailable}`;const positionAges=[azPos?.age_seconds,elPos?.age_seconds].filter(Number.isFinite);document.getElementById('manualEncoderAge').textContent=positionAges.length?`${Math.max(...positionAges).toFixed(2)} s (${azPos?.live&&elPos?.live?'live':'stale'})`:'No encoder packets received';if(manualJogOrigin&&azPos&&elPos){const da=((Number(azPos.raw_degrees)-manualJogOrigin.az+540)%360)-180,de=Number(elPos.raw_degrees)-manualJogOrigin.el;document.getElementById('manualJogDelta').textContent=`AZ ${da>=0?'+':''}${da.toFixed(5)}°; EL ${de>=0?'+':''}${de.toFixed(5)}°`;}
-      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=data.capture_fps,requestedFps=data.camera_settings?.fps;document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');const targetExposure=data.target_lock_exposure||{},targetExposureEnabled=document.getElementById('targetLockExposureEnabled'),targetExposureTimeout=document.getElementById('targetLockExposureTimeout');if(!targetExposureEnabled.dataset.pending)targetExposureEnabled.checked=targetExposure.enabled!==false;if(!targetExposureTimeout.dataset.pending&&targetExposure.timeout_seconds!=null)targetExposureTimeout.value=String(targetExposure.timeout_seconds);document.getElementById('targetLockExposureStatus').textContent=targetExposure.active?`${targetExposure.status||'Exposure frozen.'} ${Number(targetExposure.remaining_seconds||0).toFixed(1)} seconds remain.`:(targetExposure.status||'Target-lock exposure status unavailable.');
+      const azPos=hil.encoder_positions?.Azimuth,elPos=hil.encoder_positions?.Elevation,encoderUnavailable=bridgeRestarting?'Bridge recovery in progress':(hil.connection==='live'?'Waiting for encoder reply':'Telescope / Bridge unavailable');const azRate=encoderSpeed('Azimuth',azPos),elRate=encoderSpeed('Elevation',elPos);document.getElementById('manualAzEncoder').textContent=azPos?`${azPos.encoder} counts / ${Number(azPos.raw_degrees).toFixed(5)}° (${azRate})`:`NO CURRENT VALUE — ${encoderUnavailable}`;document.getElementById('manualElEncoder').textContent=elPos?`${elPos.encoder} counts / ${Number(elPos.raw_degrees).toFixed(5)}° (${elRate})`:`NO CURRENT VALUE — ${encoderUnavailable}`;const positionAges=[azPos?.age_seconds,elPos?.age_seconds].filter(Number.isFinite);document.getElementById('manualEncoderAge').textContent=positionAges.length?`${Math.max(...positionAges).toFixed(2)} s (${azPos?.live&&elPos?.live?'live':'stale'})`:'No encoder packets received';if(manualJogOrigin&&azPos&&elPos){const da=((Number(azPos.raw_degrees)-manualJogOrigin.az+540)%360)-180,de=Number(elPos.raw_degrees)-manualJogOrigin.el;document.getElementById('manualJogDelta').textContent=`AZ ${da>=0?'+':''}${da.toFixed(5)}°; EL ${de>=0?'+':''}${de.toFixed(5)}°`;}
+      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=data.capture_fps,requestedFps=data.camera_settings?.fps;document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=softRunning?(cal.message||'Training in progress. Use Abort active axis to stop.') : data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');const targetExposure=data.target_lock_exposure||{},targetExposureEnabled=document.getElementById('targetLockExposureEnabled'),targetExposureTimeout=document.getElementById('targetLockExposureTimeout');if(!targetExposureEnabled.dataset.pending)targetExposureEnabled.checked=targetExposure.enabled!==false;if(!targetExposureTimeout.dataset.pending&&targetExposure.timeout_seconds!=null)targetExposureTimeout.value=String(targetExposure.timeout_seconds);document.getElementById('targetLockExposureStatus').textContent=targetExposure.active?`${targetExposure.status||'Exposure frozen.'} ${Number(targetExposure.remaining_seconds||0).toFixed(1)} seconds remain.`:(targetExposure.status||'Target-lock exposure status unavailable.');
       const rawRate = data.raw_capture_fps, budget = requestedFps > 0 ? 1000 / requestedFps : null;
       const exposureUs = data.camera_auto?.exposure_time_us;
       document.getElementById('liveFrameInterval').textContent = fmt(achievedFps > 0 ? 1000 / achievedFps : null, ' ms');
@@ -1035,7 +1096,7 @@
       liveTracker.closest('label').hidden = pickingCandidate;
       document.getElementById('liveBoxSize').closest('label').hidden = pickingCandidate;
       document.getElementById('candidateSettings').hidden = !pickingCandidate;
-      const vectorText=v=>{if(!Array.isArray(v)||v.length<2)return'Not measured';const dx=Number(v[0]),dy=Number(v[1]);return `${dx>=0?'Right':'Left'} ${Math.abs(dx).toFixed(1)} px; ${dy>=0?'Down':'Up'} ${Math.abs(dy).toFixed(1)} px`;};const backlashText=measurement=>{const b=measurement?.backlash_characterization;if(!b||!Number.isFinite(Number(b.degrees)))return'Not measured';const positive=Number(b.positive_degrees??b.directional?.positive?.degrees),negative=Number(b.negative_degrees??b.directional?.negative?.degrees),median=Number(b.degrees),spread=Number(b.spread_degrees),source=String(b.source||'unverified prior');const values=Number.isFinite(positive)&&Number.isFinite(negative)?`+ ${positive.toFixed(3)}°; − ${negative.toFixed(3)}°; median ${median.toFixed(3)}°${Number.isFinite(spread)?`; spread ${spread.toFixed(3)}°`:''}`:`median ${median.toFixed(3)}°; directional values unavailable`;return b.measured?`MEASURED — ${values}`:`NOT MEASURED IN THIS RUN — prior/seed (${source}): ${values}`;};const axisMeasurements=cal.axis_measurements||{};document.getElementById('azimuthMapping').textContent=vectorText(cal.azimuth_vector_px);document.getElementById('elevationMapping').textContent=vectorText(cal.elevation_vector_px);document.getElementById('azimuthBacklash').textContent=backlashText(axisMeasurements.azimuth);document.getElementById('elevationBacklash').textContent=backlashText(axisMeasurements.elevation);const methodName=m=>({"directional-prior-assisted-adaptive-probe":'restored adaptive probe (directional-prior assisted)',"simple-two-direction-optical-onset":'fast optical-onset experiment',"robust-breakpoint-fit":'six-trial breakpoint experiment'}[m]||m||'legacy/unknown learner');const axisEvidence=(name,m)=>{const saved=Number(m?.saved_utc_epoch_s),stamp=Number.isFinite(saved)?new Date(saved*1000).toISOString().replace('T',' ').replace('.000Z',' UTC'):'time unknown',verify=m?.last_verification,fine=m?.last_fine_tune,b=m?.backlash_characterization||{};return `${name}: ${methodName(b.method)}, saved ${stamp}, backlash ${b.measured?'measured in this run':`prior/seed (${b.source||'unverified'})`}, Verify ${verify?(verify.classification||'run'):'not run'}, Fine Tune ${fine?(fine.accepted?'accepted':'rolled back'):'not run'}`;};const measuredEntries=Object.entries(axisMeasurements).filter(([,v])=>v&&v.valid);const evidence=measuredEntries.map(([k,v])=>axisEvidence(k[0].toUpperCase()+k.slice(1),v));const profileState=cal.valid?'Complete measured profile':(measuredEntries.length===2?(cal.return_to_start_succeeded===false?'Measured pair retained; UNARMED because return-to-start failed':'Measured pair retained; combined profile not armed'):(measuredEntries.length?'Partial saved mapping':'No valid measured mapping'));document.getElementById('mappingSource').textContent=evidence.length?`${profileState}. ${evidence.join(' | ')}`:profileState;
+      const vectorText=v=>{if(!Array.isArray(v)||v.length<2)return'Not measured';const dx=Number(v[0]),dy=Number(v[1]);return `${dx>=0?'Right':'Left'} ${Math.abs(dx).toFixed(1)} px; ${dy>=0?'Down':'Up'} ${Math.abs(dy).toFixed(1)} px`;};const backlashText=measurement=>{const b=measurement?.backlash_characterization;if(!b||!Number.isFinite(Number(b.degrees)))return'Not measured';const positive=Number(b.positive_degrees??b.directional?.positive?.degrees),negative=Number(b.negative_degrees??b.directional?.negative?.degrees),median=Number(b.degrees),spread=Number(b.spread_degrees),source=String(b.source||'unverified prior');const values=Number.isFinite(positive)&&Number.isFinite(negative)?`+ ${positive.toFixed(3)}°; − ${negative.toFixed(3)}°; median ${median.toFixed(3)}°${Number.isFinite(spread)?`; spread ${spread.toFixed(3)}°`:''}`:`median ${median.toFixed(3)}°; directional values unavailable`;return b.measured?`MEASURED — ${values}`:`NOT MEASURED IN THIS RUN — prior/seed (${source}): ${values}`;};const axisMeasurements=cal.axis_measurements||{};document.getElementById('azimuthMapping').textContent=vectorText(cal.azimuth_vector_px);document.getElementById('elevationMapping').textContent=vectorText(cal.elevation_vector_px);document.getElementById('azimuthBacklash').textContent=backlashText(axisMeasurements.azimuth);document.getElementById('elevationBacklash').textContent=backlashText(axisMeasurements.elevation);const methodName=m=>({"paired-optical-reversals":"staged probe and paired reversals","directional-prior-assisted-adaptive-probe":'restored adaptive probe (directional-prior assisted)',"simple-two-direction-optical-onset":'fast optical-onset experiment',"robust-breakpoint-fit":'six-trial breakpoint experiment'}[m]||m||'legacy/unknown learner');const runSetup=m=>{const r=m?.measured_resolution,probe=m?.adaptive_probe_attempts?.find(a=>a.result==='accepted')?.probe_slew_level;return [Array.isArray(r)?r.join('×')+' px':'resolution unrecorded',m?.calibration_slew_ceiling?'slew ceiling '+m.calibration_slew_ceiling:'slew level unrecorded',probe?'probe level '+probe:null].filter(Boolean).join(', ');};const axisEvidence=(name,m)=>{const saved=Number(m?.saved_utc_epoch_s),stamp=Number.isFinite(saved)?new Date(saved*1000).toISOString().replace('T',' ').replace('.000Z',' UTC'):'time unknown',verify=m?.last_verification,fine=m?.last_fine_tune,b=m?.backlash_characterization||{};return `${name}: ${methodName(b.method)}, saved ${stamp}, ${runSetup(m)}, backlash ${b.measured?'measured in this run':`prior/seed (${b.source||'unverified'})`}, Verify ${verify?(verify.classification||'run')+' ('+runSetup(verify.candidate_measurement)+')':'not run'}, Fine Tune ${fine?(fine.accepted?'accepted':'rolled back')+' ('+runSetup(fine.closeout_measurement)+')':'not run'}`;};const measuredEntries=Object.entries(axisMeasurements).filter(([,v])=>v&&v.valid);const evidence=measuredEntries.map(([k,v])=>axisEvidence(k[0].toUpperCase()+k.slice(1),v));const profileState=cal.valid?'Complete measured profile':(measuredEntries.length===2?(cal.return_to_start_succeeded===false?'Measured pair retained; UNARMED because return-to-start failed':'Measured pair retained; combined profile not armed'):(measuredEntries.length?'Partial saved mapping':'No valid measured mapping'));document.getElementById('mappingSource').textContent=evidence.length?`${profileState}. ${evidence.join(' | ')}`:profileState;
       // A connected socket with stale encoder replies is not sufficient for a
       // calibrated probe or manual jog.  Keep Stop available, but make the
       // recovery requirement explicit instead of accepting a button press that
@@ -1066,15 +1127,16 @@
         while (history.length > 2000) history.shift();
       }
       const activationState=bridge.activation_state||'unknown';
-      if(upstream==='unreachable'){
+      if(bridge.verified_proxy&&bridge.management_reachable&&upstream==='unreachable'){
         const endpoint=bridge.telescope_upstream_endpoint||'configured endpoint';
         const retry=Number(bridge.telescope_upstream_next_retry_seconds);
         document.getElementById('bridgeReady').textContent='Bridge live — telescope unreachable';
         document.getElementById('bridgeFeedback').textContent=`UNREACHABLE — ${endpoint}; Bridge retry ${Number.isFinite(retry)?`in ${retry.toFixed(1)} s`:'continues automatically'}`;
-      }else if(upstream==='connecting'){
+      }else if(bridge.verified_proxy&&bridge.management_reachable&&upstream==='connecting'){
         document.getElementById('bridgeReady').textContent='Bridge live — connecting upstream';
         document.getElementById('bridgeFeedback').textContent=`CONNECTING — ${bridge.telescope_upstream_endpoint||'configured telescope endpoint'}`;
       }
+      document.getElementById('bridgeTransport').textContent=({'direct-aux':'Direct AUX (modern Wi-Fi)','legacy-wifly':'Legacy WiFly'}[bridge.transport]||'Unreported')+(bridge.telescope_upstream_endpoint?' · '+bridge.telescope_upstream_endpoint:'');
       document.getElementById('bridgeManagement').textContent=bridge.verified_proxy
         ?'LIVE — verified Bridge status'
         :(bridge.management_reachable?'LIVE — identity unverified'
@@ -1180,7 +1242,8 @@
           ctx.lineWidth=2; ctx.setLineDash([3,5]); ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(len,0); ctx.stroke();
           ctx.setLineDash([]);
           for(let pos=Math.min(18,len);pos<=len;pos+=24){ctx.beginPath();ctx.moveTo(pos-6,-4);ctx.lineTo(pos,0);ctx.lineTo(pos-6,4);ctx.stroke();}
-          ctx.beginPath();ctx.arc(len,0,4,0,2*Math.PI);ctx.fill();ctx.restore();
+          ctx.restore();
+          if(headingDrag){const w=feature.bbox?.[2]||40,h=feature.bbox?.[3]||40;ctx.save();ctx.strokeStyle='#bd8cff';ctx.setLineDash([5,4]);ctx.strokeRect(x+dx-w/2,y+dy-h/2,w,h);ctx.restore();}
         }
       }
       const held=state.hardware_loop?.manual_lock_hold;
@@ -1258,9 +1321,8 @@
     document.getElementById('precisionTolerance').oninput=e=>e.target.dataset.pending='1';
     document.getElementById('precisionShake').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('precisionApply').onclick=precisionCommand;
-    document.getElementById('drawHeading').onclick=()=>{
-      headingDrawing=!headingDrawing; headingDrag=null;
-      document.getElementById('drawHeading').setAttribute('aria-pressed',String(headingDrawing));
+    document.getElementById('drawHeading').onchange=e=>{
+      headingDrawing=e.target.checked; headingDrag=null;
       drawOverlay();
     };
     for (const kind of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
@@ -1278,7 +1340,7 @@
             const p=normalizedPointer(event), dx=p.x*overlay.width-feature.x, dy=p.y*overlay.height-feature.y;
             if(Math.hypot(dx,dy)>=3) send({action:'set_heading_hint',dx,dy});
           }
-          headingDrawing=false; headingDrag=null; headingPointer=null; suppressNextClick=kind==='pointerup';
+          headingDrag=null; headingPointer=null; suppressNextClick=kind==='pointerup';
         }
         drawOverlay();
       },true);
@@ -1320,8 +1382,6 @@
     document.getElementById('recording').onchange=e=>send({action:'set_recording',enabled:e.target.checked});
     document.getElementById('motorOn').onclick=()=>send({action:'set_hil_enabled',enabled:true});
     document.getElementById('motorOff').onclick=()=>send({action:'set_hil_enabled',enabled:false});
-    document.getElementById('liveMotorOn').onclick=()=>send({action:'set_hil_enabled',enabled:true});
-    document.getElementById('liveMotorOff').onclick=()=>send({action:'set_hil_enabled',enabled:false});
     document.getElementById('topMotorOn').onclick=()=>send({action:'set_hil_enabled',enabled:true});
     document.getElementById('topMotorOff').onclick=()=>send({action:'set_hil_enabled',enabled:false});
     document.getElementById('topClearTarget').onclick=()=>{document.getElementById('topMotorState').textContent='CLEARING TARGET — STOPPING OPTICAL CORRECTIONS';document.getElementById('topClearTargetStatus').textContent='Clear request sent; waiting for dashboard confirmation.';send({action:'clear_selection'});};
@@ -1337,7 +1397,7 @@
     document.getElementById('orientationScope').onchange=e=>{e.target.dataset.pending='1';document.getElementById('learnOrientation').textContent=e.target.selectedOptions[0]?.textContent||'Run selected operation';};
     ['backlashAzPositive','backlashAzNegative','backlashElPositive','backlashElNegative'].forEach(id=>document.getElementById(id).oninput=e=>e.target.dataset.pending='1');
     document.getElementById('applyBacklashSeed').onclick=()=>{const ids=['backlashAzPositive','backlashAzNegative','backlashElPositive','backlashElNegative'];send({action:'set_backlash_seed',azimuth_positive:Number(document.getElementById(ids[0]).value),azimuth_negative:Number(document.getElementById(ids[1]).value),elevation_positive:Number(document.getElementById(ids[2]).value),elevation_negative:Number(document.getElementById(ids[3]).value)});ids.forEach(id=>delete document.getElementById(id).dataset.pending);};
-    const runOrientationOperation=operation=>{const step=Number(document.getElementById('orientationStep').value),rate=Number(document.getElementById('orientationRate').value),freeze_exposure=document.getElementById('freezeTrainingExposure').checked,verify=operation.startsWith('verify-'),advanced_fine_tune=operation.startsWith('advanced-fine-tune-'),fine_tune=operation.startsWith('fine-tune-')||advanced_fine_tune,axes=operation.endsWith('both')?['azimuth','elevation']:[operation.endsWith('elevation')?'elevation':'azimuth'],scope=operation==='learn-both'?'full':'resume';if(operation==='learn-both'&&!confirm('LEARN BOTH AXES: run Azimuth and then Elevation? Each completed axis is saved immediately.'))return;if(verify&&!confirm(`VERIFY: remeasure ${axes.join(' and ')} without replacing saved values?`))return;if(fine_tune&&!confirm(`${advanced_fine_tune?'ADVANCED SIX-TRIAL FINE TUNE (EXPERIMENTAL)':'FINE TUNE'}: test the close verification candidate for ${axes[0]} and keep it only if the close-out check improves? Otherwise the old values are restored.`))return;send({action:'start_orientation_learning',step,rate,scope,axes,verify,fine_tune,advanced_fine_tune,freeze_exposure});delete document.getElementById('orientationStep').dataset.pending;delete document.getElementById('orientationRate').dataset.pending;delete document.getElementById('orientationScope').dataset.pending;};
+    const runOrientationOperation=operation=>{const step=Number(document.getElementById('orientationStep').value),rate=Number(document.getElementById('orientationRate').value),freeze_exposure=document.getElementById('freezeTrainingExposure').checked,verify=operation.startsWith('verify-'),advanced_fine_tune=operation.startsWith('advanced-fine-tune-'),fine_tune=operation.startsWith('fine-tune-')||advanced_fine_tune,axes=operation.endsWith('both')?['azimuth','elevation']:[operation.endsWith('elevation')?'elevation':'azimuth'],scope=operation==='learn-both'?'full':'resume';if(operation==='learn-both'&&!confirm('LEARN BOTH AXES: run Azimuth and then Elevation? Each completed axis is saved immediately.'))return;if(verify&&!confirm(`VERIFY: remeasure ${axes.join(' and ')} without replacing saved values?`))return;if(fine_tune&&!confirm(`${advanced_fine_tune?'ADVANCED SIX-TRIAL FINE TUNE (EXPERIMENTAL)':'FINE TUNE'}: test the close verification candidate for ${axes[0]} and keep it only if the close-out check improves? Otherwise the old values are restored.`))return;send({action:'start_orientation_learning',step,rate,scope,axes,verify,fine_tune,advanced_fine_tune,measure_backlash:document.getElementById('measureBacklash').checked,freeze_exposure});delete document.getElementById('orientationStep').dataset.pending;delete document.getElementById('orientationRate').dataset.pending;delete document.getElementById('orientationScope').dataset.pending;};
     document.getElementById('learnAzimuthPrimary').onclick=()=>runOrientationOperation('learn-azimuth');
     document.getElementById('learnElevationPrimary').onclick=()=>runOrientationOperation('learn-elevation');
     document.getElementById('learnBothPrimary').onclick=()=>runOrientationOperation('learn-both');
@@ -1365,7 +1425,6 @@
     document.getElementById('applyTransferFunction').onclick=()=>{const ids=['transferAzX','transferAzY','transferElX','transferElY'],v=ids.map(id=>Number(document.getElementById(id).value));send({action:'set_transfer_function',azimuth_x:v[0],azimuth_y:v[1],elevation_x:v[2],elevation_y:v[3]});ids.forEach(id=>delete document.getElementById(id).dataset.pending);};
     document.getElementById('simulateTraining').onclick=()=>send({action:'simulate_orientation_learning'});
     document.getElementById('aimMode').onchange=e=>{e.target.dataset.pending='1';send({action:'set_aim_mode',mode:e.target.value});delete e.target.dataset.pending;};
-    document.getElementById('liveClear').onclick=()=>send({action:'clear_selection'});
     document.getElementById('resetLiveView').onclick=()=>{history.length=0;encoderHistory.length=0;lastMotionActivityT=-Infinity;lastJitterEncoder=null;send({action:'reset_live_view'});};
     document.getElementById('liveRecord').onclick=()=>send({action:'set_recording',enabled:!Boolean(state?.recording)});
     document.getElementById('refreshCameras').onclick=()=>send({action:'refresh_cameras'});

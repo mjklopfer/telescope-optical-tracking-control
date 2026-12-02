@@ -5,6 +5,12 @@ Tracking checkpoint: **December 1, 2026**
 This is the authoritative list of unfinished work. Completed ZWO transport
 experiments remain in the investigation log, not in this queue.
 
+## Calibration and link acceptance
+
+- [ ] Compare the new staged elevation result against a repeat run at the same field and speed. At 1280×960 two historical elevation probes gave +11.4/−100.7 px over −0.18213° and −8.5/+67.6 px over +0.05371°. The normalized directions agree within one degree while their sensitivities differ by a factor of 2.28. Verify the scale before combining repeated runs. Keep separate directional backlash values.
+- [ ] Repeat the streetlight centering test with Precision Track and record whether short centroid checks still interrupt movement. The earlier log showed repeated 6–10 px prediction errors during credible template updates. Compare false reacquisitions and time held inside the selected jitter radius.
+- [ ] Exercise the companion's direct AUX transport on a physical modern Wi-Fi module. A network-selected scope/profile chooser and runtime transport changes are pending.
+
 ## Next tracking milestone
 
 Follow the [vector tracking implementation and acceptance plan](docs/VECTOR-TRACKING-IMPLEMENTATION-PLAN.md).
@@ -59,6 +65,20 @@ have separate implementation and acceptance steps below.
 
 ## Next release gates
 
+- [ ] Extend the collapsible Bridge diagnostics with connection-profile selection and
+  supported management actions from the companion API. Include a **Direct (null
+  bridge)** option for compatible modern Celestron Wi-Fi modules. Route through
+  the companion telescope-control application for every transport. It owns discovery,
+  the selected telescope/profile and its sole upstream connection, capability reporting,
+  motor commands and recovery. The optical UI exposes supported controls and uses
+  those same APIs for jog, optical centering, learning and tracking. Direct mode
+  bypasses the legacy Wi-Fi proxy while keeping that common control API. Report
+  direct telescope/encoder health and test recovery
+  without invoking legacy Bridge discovery, heartbeat or restart actions in direct mode.
+- [ ] Compare per-axis outstanding encoder reads, reply latency and repeated motor
+  targets during healthy tracking and before upstream silence. During the December 1
+  outage the operator also observed a frozen mount hand controller that recovered
+  after telescope power cycling. Distinguish mount/AUX, Wi-Fi and client failures.
 - [ ] Add named **Telescope Connection Profiles** and an operator-visible scope
   selector implemented as a popup menu populated from the companion telescope-
   control discovery/profile API. The normal menu shows friendly scope name,

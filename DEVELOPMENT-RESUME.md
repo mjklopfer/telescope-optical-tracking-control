@@ -1,5 +1,13 @@
 # Development resume and evidence history
 
+## December 1 evening hardware checkpoint
+
+The 1280×960 streetlight session produced a saved two-axis mapping and a confirmed return. The two elevation probes in the profile archive were −8,488 and +2,503 encoder counts. Their normalized headings agree within one degree, while their image scales differ by 2.28×. Use a fresh Verify before combining samples. Keep directional backlash estimates separate from image scale.
+
+The deployed build adds staged elevation mapping, optional paired backlash measurements for either axis, and quantitative signed-travel verification. Chrome rendered Live, Demo, Transfer and Hybrid status snapshots. Windows discovery ran 216 tests with two skips. The Pi ran 164 dashboard tests with two skips and passed 46 relay/service tests using a simulated telescope. Pending hardware checks include backlash repeatability, convergence through small template shifts, endpoint recovery under tracking load and a physical modern Wi-Fi transport test.
+
+During the observed control interruption the Bridge remained reachable. The telescope accepted TCP connections at 192.168.1.231:2000 but failed the encoder handshake over repeated attempts. Retrying the dashboard alone cannot establish encoder feedback while this persists. The ZWO stream continued independently.
+
 Current checkpoint: **December 1, 2026**
 
 For a new human or AI session, start with

@@ -19,6 +19,8 @@ tracking-control algorithms.
 *A demonstrated live run with a ZWO camera, measured two-axis mapping, fresh
 azimuth/elevation feedback and optical tracking active.*
 
+Calibration can measure both backlash directions during an azimuth, elevation or combined run. The profile records the image dimensions and slew level for each new axis measurement. Verify compares signed image displacement per encoder degree and reports the direction and scale differences. See the [user guide](docs/USER-GUIDE.md) for the controls and the [hardware checkpoint](DEVELOPMENT-RESUME.md) for test results.
+
 ## Project status
 
 The system is functioning end to end on a Raspberry Pi 3B+/pi-top development

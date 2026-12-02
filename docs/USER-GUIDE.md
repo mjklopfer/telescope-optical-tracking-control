@@ -20,6 +20,8 @@ Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of co
 | Saved profiles | Save or recall the method and its tuning. Stop tracking before loading a profile. |
 | Independent-axis priority | Prioritize the axis with the larger calibrated mount error. Secondary scale zero waits to correct the smaller error. |
 
+**Recover Telescope Link** is next to the tracking prerequisites above the live view. The Tracking line reports the affected connection and the next action. Expand **Control Bridge and telescope link diagnostics** for encoder age, retry counts and Bridge management controls.
+
 **Raw camera acquisition** counts complete frames delivered by the camera backend into its own circular buffer. **Tracking frame rate** counts processed frames. **This browser display rate** counts distinct preview images drawn by this tab. Each viewer can select full width, 640-pixel preview, or Off. The tracking image retains its full field and resolution. External MJPEG and full-resolution snapshot clients can continue using their existing endpoints.
 
 **Camera buffer** selects 8, 16 (default), or 24 frames for this session. The setting carries across camera and format switches. A depth change keeps the newest frames. A reopened camera starts a fresh ring using its new frame shape. The camera may pause while the driver switches formats. Each slot holds the backend's delivered array, such as ZWO RAW8 or OpenCV-decoded USB video. The tracker skips older frames whenever processing is slower. The skip counter counts samples bypassed by the tracker since the current camera opened. Frame age at publication measures elapsed time from buffer acquisition to the tracking result. The status API exposes the newest acquisition age separately, including while the tracker is busy. The ring provides timestamped history for future motion analysis. The current tracker uses individual frames. Focus is sampled across the field at most twice per second.
@@ -271,3 +273,11 @@ telemetry recording when a run needs synchronized data for regression or tuning.
 - Begin with bounded motion and an operator present.
 - Keep Emergency Stop accessible.
 - Do not treat a software-test pass as unattended hardware acceptance.
+
+### Elevation Learn stages
+
+Elevation Learn takes up slack at the selected maximum slew level and stops early when the feature shows coherent movement above its standing jitter. A shorter probe on the same gear face measures the two image components of elevation motion. The dashboard saves that axis before measuring backlash on Learn. The checked **Measure positive and negative backlash on selected axes** option runs a pair of reversals on each selected axis during Learn or Verify. Clear it for a shorter direction-only check. Advanced Fine Tune uses its existing multi-trial fitter. Verify retains the saved profile and reports the direction difference in degrees and the image scale change in percent. It reverses once in each direction, measures the settled image displacement along the calibrated direction, and subtracts that optical travel from signed encoder travel. The two results are single-pass estimates for this setup. A failed reversal leaves the saved direction available and the backlash values labeled as priors. See the run message for return and validation status. Older profiles keep their original provenance until a new elevation measurement succeeds.
+
+Open the tracking settings for precision and the starting-direction gesture. With the gesture enabled, drag the purple box to indicate the initial direction. Manual pointing, orientation, preview settings, recording and detailed Bridge diagnostics are available in expandable panels. The top link status shows the recovery action while the Bridge attempts reconnection.
+
+Each axis lists its capture resolution and recorded slew ceiling. Older records may omit the ceiling. Signed target speeds use AZ and EL coordinates. The total is their geometric magnitude. Waiting for usable observations leaves the fields blank. Jog readouts show encoder speed separately.

@@ -110,7 +110,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn("hil.enabled?'tracking':'start tracking'",
                       dashboard)
         self.assertNotIn('divergence stop — corrections stopped', dashboard)
-        self.assertIn('topon.textcontent=liveon.textcontent', dashboard)
+        self.assertIn("liveon=document.getelementbyid('topmotoron')", dashboard)
         self.assertIn('liveoff.disabled=!hil.available||!hil.enabled', dashboard)
         self.assertIn('countdown is an estimate', dashboard)
         self.assertIn('live learning telemetry — api/mcp observable', dashboard)
@@ -1648,6 +1648,31 @@ class VisionDashboardTests(unittest.TestCase):
         returned.assert_not_called()
         engine.hil_controller.freeze.assert_called_once()
 
+    def test_validation_compares_signed_pixels_per_degree(self):
+        base = {'vector_px': [4., -20.], 'step_degrees': -.2}
+        candidate = {'vector_px': [-1., 5.], 'step_degrees': .05}
+        result = VisionDashboardEngine._verification_comparison(base, candidate)
+        self.assertEqual(result['classification'], 'good')
+        self.assertAlmostEqual(result['vector_scale_ratio'], 1.)
+
+    def test_elevation_reversals_measure_slack_in_both_directions(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.side_effect = [
+            {'connection': 'live', 'positions': {'Elevation': {'encoder': round(d * (1 << 24) / 360)}}}
+            for d in (1.0, .78, .78, 1.05)]
+        measurement = {'return_approach_direction': 1, 'step_degrees': .05,
+                       'vector_px': [3., 4.], 'backlash_characterization': {
+                           'positive_degrees': .2, 'negative_degrees': .2}}
+        with patch.object(engine, '_stable_feature_sample', side_effect=[
+                (100, 100), (94, 92), (94, 92), (100, 100)]), patch.object(
+                    engine, '_rate_axis_displacement') as move, patch.object(engine, '_audit'):
+            result = engine._measure_axis_reversals(1, measurement, 5)
+        self.assertEqual([call[0][1] for call in move.call_args_list], [-1, 1])
+        self.assertAlmostEqual(result['positive_degrees'], .17, places=4)
+        self.assertAlmostEqual(result['negative_degrees'], .12, places=4)
+        self.assertTrue(result['measured'])
+
     def test_elevation_failure_retains_completed_azimuth_mapping(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live',
                                        width=320, height=240)
@@ -1705,9 +1730,14 @@ class VisionDashboardTests(unittest.TestCase):
                              return_value={'degrees': .03, 'trials': []}) as backlash, \
                 patch.object(engine, '_adaptive_axis_probe',
                              return_value=el_probe) as probe, \
+                patch.object(engine, '_measure_axis_reversals', return_value={'degrees': .03, 'measured': True}), \
                 patch.object(engine, '_return_to_probe_start_rate'), \
                 patch.object(engine, '_save_orientation_profile'):
-            engine._learn_orientation_worker(.05, 5, False)
+            engine._learn_orientation_worker(.05, 5, False, measure_backlash=True)
+        el = engine.orientation_calibration['axis_measurements']['elevation']
+        self.assertTrue(el['backlash_characterization']['measured'])
+        self.assertEqual(el['calibration_slew_ceiling'], 5)
+        self.assertEqual(el['measured_resolution'], [320, 240])
         backlash.assert_called_once()
         self.assertEqual(backlash.call_args[0][0], 1)
         self.assertEqual(probe.call_args[0][0], 1)
@@ -2409,7 +2439,7 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(
             engine.orientation_calibration['operation'],
             'advanced-fine-tune')
-        self.assertTrue(thread.call_args[1]['args'][-1])
+        self.assertTrue(thread.call_args[1]['args'][-2])
 
     def test_initial_slow_trajectory_regresses_pixel_drift_to_mount_rate(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
