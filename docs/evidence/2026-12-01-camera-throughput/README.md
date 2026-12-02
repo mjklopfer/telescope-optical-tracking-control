@@ -128,3 +128,11 @@ retains the 192×144 correlation grid and uses an integer area reduction
 before the final resize. On the diagonal fixture, preparation took 11.3 ms
 versus 31.0 ms in the original single resize, and both recovered the applied
 40-by-20-pixel translation.
+
+## Recording from the integrated acquisition ring
+
+The active ZWO ASI120MM Mini stayed at 1280×960, with 15 FPS requested. A Pi-local reader received 30 consecutive frames spanning 2.071 seconds (14.0 FPS). The tracking pipeline processed 31 frames during that check. A Windows receiver decoded 16 FFV1 frames and observed 41 skipped source frames. A secondary 640×480 CSI recording on the same dashboard decoded eight frames with zero skips while the primary processed 39 more frames. These tests exercised camera acquisition and processing with motor output idle. See the [per-stream measurements](external-recording.json).
+
+The source timestamp and sequence identify gaps independently of the recorder's playback frame rate. Sustained full-rate delivery over Wi-Fi remains open.
+
+A second Windows recording used the same Pi-local reader with software H.264 lossless encoding before SSH transfer. At 1280×960 with two encoder threads, ultrafast preset and QP 0, FFmpeg delivered 42 decodable frames and the reader skipped 30 source frames over 5.096 s. This short test did not reach the 14 FPS source rate. Compare local disk recording and a lower-bandwidth preview codec under the same scene before selecting a production remote recording path. [Encoded run measurements](encoded-recording.json)

@@ -30,6 +30,25 @@ except ImportError:
 
 @unittest.skipUnless(VISION_DEPS_AVAILABLE, 'optional OpenCV vision dependencies are not installed')
 class VisionDashboardTests(unittest.TestCase):
+    def test_recording_frame_uses_native_samples_and_reports_gaps(self):
+        from tools.vision_dashboard import recording_pnm
+        bgr = np.array([[[1, 2, 3], [4, 5, 6]]], dtype=np.uint8)
+        header, pixels = recording_pnm((12, 345, bgr, {}, 30), 8)
+        self.assertIn(b'sequence=12 acquired_ns=345 skipped=3', header)
+        self.assertTrue(header.startswith(b'P6'))
+        self.assertEqual(pixels, bytes((3, 2, 1, 6, 5, 4)))
+        header, pixels = recording_pnm((13, 347, np.array([[258]], dtype=np.uint16), {}, 30), 12)
+        self.assertTrue(header.endswith(b'65535\n'))
+        self.assertEqual(pixels, bytes((1, 2)))
+
+    def test_secondary_role_cannot_claim_current_camera(self):
+        engine = VisionDashboardEngine(source='zwoasi', device='zwoasi:0')
+        engine.cameras = [{'device': 'zwoasi:0', 'settings': [
+            {'width': 640, 'height': 480, 'fps': 15}]}]
+        with self.assertRaisesRegex(ValueError, 'already supplies'):
+            engine.start_secondary_camera('zwoasi:0', 640, 480, 15, 'recording')
+        self.assertEqual(engine.secondary_cameras, {})
+
     def setUp(self):
         # Unit tests must never enumerate or open the Pi's physical CSI camera
         # while the live tracker owns it.  Hardware availability is covered by

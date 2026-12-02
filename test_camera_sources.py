@@ -156,6 +156,8 @@ class CameraSourceTests(unittest.TestCase):
             self.assertGreater(last[1], first[1])
             self.assertEqual((int(first[2][0, 0]), int(last[2][0, 0])), (1, 6))
             self.assertEqual(buffer.status()['capacity'], 16)
+            self.assertEqual(buffer.next_recording_sample(1)[0], 2)
+            self.assertEqual(buffer.next_recording_sample(None)[0], 6)
             buffer.resize(8)
             self.assertEqual([f[0] for f in buffer.recent(2)], [5, 6])
             self.assertFalse(last[2].flags.writeable)

@@ -1,0 +1,10 @@
+{
+  "first": 7262,
+  "last": 7333,
+  "received": 42,
+  "skipped": 30,
+  "source_seconds": 5.095634199,
+  "primary_processed_advance": 60,
+  "file_bytes": 17713708,
+  "decoded": 42
+}

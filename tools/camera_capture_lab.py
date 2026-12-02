@@ -2,7 +2,7 @@
 """Standalone low-latency camera capture and recording test service.
 
 This deliberately excludes telescope motion.  One producer thread owns the
-camera and continuously publishes the newest frame.  Browser preview and AVI
+camera and continuously publishes the newest frame.  Browser preview and FFV1
 recording consume copies without delaying the camera read loop.  The service
 is intended to become the camera-worker boundary used by the tracking stack.
 """
@@ -13,6 +13,9 @@ import argparse
 from collections import deque
 from contextlib import asynccontextmanager
 import json
+import shutil
+import subprocess
+import uuid
 from pathlib import Path
 import threading
 import time
@@ -170,9 +173,13 @@ class CaptureWorker:
         self.error_count = 0
         self.recording = False
         self.record_path = None
-        self.writer = None
+        self.recorder_lock = threading.Lock()
+        self.record_thread = None
+        self.encoder = None
+        self.recording_error = None
+        self.recording_skipped = 0
         self.recorded_frames = 0
-        self.recording_enabled = bool(recording_enabled)
+        self.recording_enabled = bool(recording_enabled and shutil.which('ffmpeg'))
         self.sequence = 0
 
     def start(self):
@@ -191,40 +198,73 @@ class CaptureWorker:
         self.stop_recording()
 
     def start_recording(self):
-        with self.condition:
+        with self.recorder_lock:
             if not self.recording_enabled:
                 return None
-            if self.recording:
+            if self.record_thread and self.record_thread.is_alive():
                 return str(self.record_path)
-            stamp = time.strftime('%Y%m%dT%H%M%S')
-            self.record_path = self.output_dir / f'camera-capture-{stamp}.avi'
+            self.record_path = self.output_dir / ('camera-capture-' + uuid.uuid4().hex + '.mkv')
+            self.recording_error = None
+            self.recording_skipped = self.recorded_frames = 0
             self.recording = True
-            self.recorded_frames = 0
+            self.record_thread = threading.Thread(target=self._record_frames,
+                                                  args=(self.sequence,), daemon=True)
+            self.record_thread.start()
             return str(self.record_path)
 
     def stop_recording(self):
-        with self.condition:
-            self.recording = False
-            if self.writer:
-                self.writer.release()
-                self.writer = None
+        with self.recorder_lock:
+            with self.condition:
+                self.recording = False
+                self.condition.notify_all()
+            if self.record_thread:
+                self.record_thread.join(5)
+                if self.record_thread.is_alive() and self.encoder is not None:
+                    self.encoder.kill()
+                    self.record_thread.join(2)
             return str(self.record_path) if self.record_path else None
 
-    def _write_frame(self, frame):
-        if not self.recording:
-            return
-        if self.writer is None:
-            height, width = frame.shape[:2]
-            self.writer = cv2.VideoWriter(
-                str(self.record_path), cv2.VideoWriter_fourcc(*'MJPG'),
-                max(1.0, self.requested_fps), (width, height), True)
-            if not self.writer.isOpened():
-                self.writer = None
-                self.recording = False
-                raise RuntimeError('OpenCV could not open the MJPEG AVI recorder')
-        color = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame
-        self.writer.write(color)
-        self.recorded_frames += 1
+    def _record_frames(self, after):
+        encoder = None
+        try:
+            while self.recording:
+                with self.condition:
+                    self.condition.wait_for(lambda: not self.recording or
+                        (self.frames and self.frames[-1][0] > after))
+                    if not self.recording:
+                        break
+                    seq, _, frame = next(s for s in self.frames if s[0] > after)
+                if encoder is None:
+                    height, width = frame.shape[:2]
+                    fmt = 'gray' if frame.ndim == 2 else 'bgr24'
+                    encoder = subprocess.Popen([
+                        'ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'rawvideo',
+                        '-pixel_format', fmt, '-video_size', f'{width}x{height}',
+                        '-framerate', str(max(1., self.requested_fps)), '-i', 'pipe:0',
+                        '-an', '-c:v', 'ffv1', '-threads', '1', '-n', str(self.record_path)],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+                    self.encoder = encoder
+                encoder.stdin.write(frame.tobytes())
+                self.recorded_frames += 1
+                self.recording_skipped += seq - after - 1
+                after = seq
+        except (OSError, ValueError) as error:
+            self.recording_error = str(error)
+        finally:
+            if encoder:
+                try:
+                    encoder.stdin.close()
+                except OSError as error:
+                    self.recording_error = str(error)
+                try:
+                    code = encoder.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    encoder.kill()
+                    code = encoder.wait()
+                if code:
+                    self.recording_error = f'FFmpeg exited with code {code}'
+            self.encoder = None
+            self.recording = False
 
     def _run(self):
         self.started_monotonic = time.monotonic()
@@ -256,7 +296,6 @@ class CaptureWorker:
                     self.first_frame_monotonic = self.first_frame_monotonic or now
                     self.last_frame_monotonic = now
                     self.last_error = None
-                    self._write_frame(frame)
                     with self.condition:
                         self.frames.append((self.sequence, now, frame.copy()))
                         self.condition.notify_all()
@@ -325,6 +364,8 @@ class CaptureWorker:
             'recording_available': self.recording_enabled,
             'record_path': str(self.record_path) if self.record_path else None,
             'recorded_frames': self.recorded_frames,
+            'recording_skipped': self.recording_skipped,
+            'recording_error': self.recording_error,
             'uptime_s': round(elapsed, 3),
             'controls': self.source.controls(),
         }

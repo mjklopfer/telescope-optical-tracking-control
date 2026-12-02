@@ -115,6 +115,20 @@ class CameraFrameBuffer:
                 self.error = error
                 self.ready.notify_all()
 
+    def next_recording_sample(self, after, timeout=.5):
+        """Start at the live edge, then return each retained sample in order."""
+        with self.ready:
+            self.ready.wait_for(lambda: self.error is not None or self.stopping.is_set()
+                                or (self.frames and (after is None or self.frames[-1][0] > after)),
+                                timeout)
+            if self.error is not None:
+                raise self.error
+            if self.stopping.is_set() or not self.frames:
+                return None
+            if after is None:
+                return self.frames[-1]
+            return next((s for s in self.frames if s[0] > after), None)
+
     def latest(self, after, timeout=.25):
         with self.ready:
             self.ready.wait_for(lambda: self.error is not None or self.stopping.is_set()

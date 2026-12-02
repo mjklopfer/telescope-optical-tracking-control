@@ -1,5 +1,9 @@
 # Development resume and evidence history
 
+## December 1 camera recording and Bridge checkpoint
+
+Both Pi services were restarted with the verified build. In the staged Pi suites 219 dashboard tests ran with two skips, and all 47 companion tests passed. The installed telescope route returned fresh encoder replies. ZWO and CSI delivered independent frames to a recorder while the dashboard continued processing. See the [camera evidence](docs/evidence/2026-12-01-camera-throughput/README.md) and [Bridge poll analysis](docs/evidence/2026-12-01-bridge-encoder-loss/README.md). Repeat physical elevation Verify and Precision Track against an operator-selected feature. Use this session to compare target identity and optical displacement with signed encoder travel. The 2.28× elevation scale disagreement remains open.
+
 ## December 1 evening hardware checkpoint
 
 The 1280×960 streetlight session produced a saved two-axis mapping and a confirmed return. The two elevation probes in the profile archive were −8,488 and +2,503 encoder counts. Their normalized headings agree within one degree, while their image scales differ by 2.28×. Use a fresh Verify before combining samples. Keep directional backlash estimates separate from image scale.

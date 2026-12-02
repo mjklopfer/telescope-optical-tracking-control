@@ -113,10 +113,7 @@ and returned both fresh motor streams.
 | Generic USB/UVC | `/dev/video*` | V4L2-advertised modes and controls |
 | Raspberry Pi MMAL / Buster compatibility | `picamera:0` | Provides Raspberry Pi CSI support through Buster's established `picamera`/MMAL stack and coexists with ZWO and UVC backends |
 
-ZWO support is optional. It does not replace or disable Pi CSI or generic USB
-cameras. The current dashboard discovers all camera families and assigns a
-tracking, preview/acquisition or imaging/recording role; one camera is opened by
-the capture worker at a time. Concurrent multi-role capture remains planned.
+Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring. See the [user guide](docs/USER-GUIDE.md#recording-and-secondary-cameras).
 
 The Buster compatibility backend is a deliberate supported camera path, not a
 reduced version of the ZWO or UVC architecture. It uses the camera framework
@@ -231,6 +228,8 @@ changes, mapping, tracking, link recovery and Emergency Stop.
 
 | Endpoint | Purpose |
 | --- | --- |
+| `GET /api/camera/acquisition.pnm?role=active&frames=30` | Finite lossless acquisition recording with source sequence numbers and timestamps |
+| `GET /api/telescope/profiles` | Selected scope, saved endpoints and Bridge upstream status |
 | `GET /api/status` | Complete camera, tracking, motor, Bridge and telemetry state |
 | `GET /api/learning-status` | Compact learning/verification telemetry |
 | `GET /api/camera-controls` | Active camera capabilities and values |
@@ -283,8 +282,7 @@ changing the optical train, camera orientation or field of view.
 - validate finite-position drift following on the mount and evaluate continuous
   native rates for very slow drift;
 - complete sustained non-zenith closed-loop and forced link-recovery runs;
-- implement discovery-backed named telescope profiles and the scope-selector
-  popup for legacy, modern, wired/ESP32 and multiple-scope deployments;
+- verify the scope selector on a second physical telescope and a modern direct AUX module;
 - finish four-edge feature-ROI Verify geometry;
 - verify service startup before graphical login on the legacy Pi deployment.
 

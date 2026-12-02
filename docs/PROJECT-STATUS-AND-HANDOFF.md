@@ -249,9 +249,7 @@ dashboard PositionController client -> Bridge :2000 -> SkyQLink/WiFly -> mount
              +---- read-only/recovery management :3000
 ```
 
-Important limitation: the UI inventories several camera families and assigns
-roles, but one capture worker opens one selected camera at a time. The intended
-concurrent Primary/Preview/Imaging workers do not exist yet.
+Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring. The hardware evidence covers concurrent ZWO and Buster CSI capture.
 
 Calibration profiles record camera identity, orientation and field geometry.
 Equal-aspect native-pixel field/ROI changes reuse the measured 2x2 coefficients
@@ -378,7 +376,7 @@ camera participated. A blank cell is intentionally not a claim.
 | Dynamic Tracking named profiles | yes | yes | yes | Complete parameter set round-trips; physical comparison/tuning remains pending |
 | Exposure freeze during mapping/lock | yes | yes | yes | Restores prior state; camera-reported values are used |
 | Persistent Bridge and dashboard boot services | yes | yes | yes | Management remains live through upstream loss; two telescope resets reacquired the RN-171 and fresh encoders. One-hour soak and pre-login startup remain open |
-| Multiple-scope/profile selector | planned |  |  | Companion discovery/profile API must populate a friendly popup; one active mount per dashboard session |
+| Telescope profile selector | deployed | Selection persistence and rollback tested with mocked service commands | Installed legacy profile confirmed on Pi | Two physical scopes and modern direct AUX acceptance remain open |
 | Sustained real optical closed loop | yes | partial | partial | **Not accepted**; needs a below-zenith terrestrial/celestial run |
 
 ## Mapping and backlash facts
@@ -502,14 +500,12 @@ See [`TEST-CATALOG.md`](TEST-CATALOG.md) for commands, scripts and limits.
    own data-port client and reconnect/freshness policy.
 4. **No sustained real-target acceptance run.** The required test is away from
    zenith with ample clearance and combined video/encoder/command logs.
-5. **Only one camera capture worker.** Role selection does not yet mean cameras
-   operate simultaneously.
+5. **Concurrent camera hardware coverage.** The Pi streamed ZWO and legacy CSI concurrently. Picamera2, a separate USB webcam and unplug/recovery under tracking load remain to be tested.
 6. **Thermal throttling affected Configuration B.** A later run reported
    `get_throttled=0x80008` and ~9.4 processed FPS.
 7. **Post-Stop motion/feedback tail is not characterized.** One live retest
    showed changing counts for ~1.6 seconds after the redundant Stop burst.
-8. **Recording is not production-ready on Configuration B.** Its OpenCV 3.2
-   writer must be replaced with a bounded FFmpeg path.
+8. **Sustained remote recording.** The lab FFV1 writer and the dashboard recording endpoint passed short decoding checks. At full resolution the external LAN reader skipped frames.
 9. **Pre-login service startup is not proven.** Graphical/user-session startup
    is the verified path.
 10. **Optional OpenCV contrib trackers vary by host.** The built-in template

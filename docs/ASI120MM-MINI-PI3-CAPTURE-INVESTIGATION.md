@@ -89,7 +89,7 @@ fresh camera frames exist before the rest of the stack is involved.
 | Same camera/cable on Configuration B (Pi 3B+ Rev 1.3, kernel 5.10.103-v7+) | **PASS** | Direct SDK continuous video sustained 96.976 FPS at 320x240 (970 frames), 54.348 FPS at 640x480 (544 frames), and 13.526 FPS at 1280x960 (136 frames), each for about 10 seconds with 10 ms exposure, bandwidth 40 and high-speed OFF. All three runs reported zero timeouts and zero SDK-dropped frames. |
 | Configuration B physical image and exposure control | **PASS** | Fresh 640x480 RAW8 frames were saved. At 64 us/gain 0 the frame ranged 9-25; at 512 us/gain 0 it ranged 102-235 with mean 164.36 and visible grayscale variation. This verifies real pixels and writable exposure control. |
 | Configuration B browser MJPEG preview | **PASS** | The existing Camera Capture Lab was deployed with a Python-3.7-compatible environment and served advancing 640x480 video over LAN at about 56 FPS, with frame age around 7-16 ms, zero timeouts and zero capture errors. |
-| Configuration B OpenCV 3.2 MJPEG AVI writer | **FAIL; disabled** | Starting recording terminated the service and left an incomplete 6.6 MB AVI without an index. The camera remained healthy. A tested `--disable-recording` mode now disables both recording buttons on this host; recording requires a separate FFmpeg or compatible encoder path. |
+| Configuration B OpenCV 3.2 MJPEG AVI writer | **FAIL; disabled** | Starting recording terminated the service and left an incomplete 6.6 MB AVI without an index. The camera remained healthy. The historical workaround was `--disable-recording`. The current lab records through a separate FFmpeg FFV1 writer. |
 
 ## What the evidence currently establishes
 

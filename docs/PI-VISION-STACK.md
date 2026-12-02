@@ -173,15 +173,9 @@ ASI SDK cameras. Assign the active device one role:
 
 Camera transports are independent and individually enableable. ZWO is an
 optional backend and must never replace or disable Picamera2 or generic V4L2.
-The intended concurrent arrangement can use ZWO for Primary tracking while a Pi
-CSI or USB webcam remains active for Preview/acquisition or Imaging/recording.
-Failure or disablement of one backend must leave the others usable.
+Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring. A secondary worker retries camera failures independently.
 
-The present capture worker opens one selected camera at a time; role assignment
-makes authority explicit, but simultaneous capture from multiple enabled roles
-is still an implementation item. Complete that work by adding one independently
-supervised capture worker per enabled role, not by replacing the existing camera
-paths. Install ZWO support with `tools/install_zwo_asi_support.sh`. The ASI SDK is
+Install ZWO support with `tools/install_zwo_asi_support.sh`. The ASI SDK is
 proprietary and optional, so missing SDK/Python/USB permission is reported beside
 the camera without preventing Picamera2 or V4L2 operation. The ASI120 family
 requires valid SDK ROI dimensions; the application offers 640x480 and

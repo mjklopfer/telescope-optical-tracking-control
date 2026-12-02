@@ -167,7 +167,10 @@
     section.control-menu { padding:10px; }
     label.inline-check { display:flex; flex-direction:row; align-items:center; gap:.5em; margin:.6em 0; }
     label.inline-check input[type=checkbox] { width:auto; margin:0; }
-  </style>
+      #scopeDialog{background:#17212b;color:inherit;border:1px solid #627784;max-width:min(90vw,32rem)}
+    #scopeDialog label{display:grid;gap:.25rem;margin:.5rem 0} #scopeDialog details{margin:.75rem 0}
+    #scopeDialog::backdrop{background:#0009}
+</style>
 </head>
 <body>
   <header>
@@ -194,6 +197,22 @@
           <span class="guidance">Tracking requires a live camera target and fresh encoder feedback. A measured or verified camera-to-mount profile is preferred. A provisional profile remains available for development, but its corrections may be inaccurate.</span>
         </div>
         <button id="recoverTelescopeLink">Recover Telescope Link</button>
+          <button id="scopeSettings">Select telescope…</button>
+          <dialog id="scopeDialog" aria-labelledby="scopeTitle">
+            <h3 id="scopeTitle">Telescope connection</h3>
+            <label>Saved telescope <select id="scopeSelect"></select></label>
+            <button id="useScope">Use selected telescope</button>
+            <details><summary>Add a telescope</summary>
+              <button id="findScopes">Search connected networks</button>
+              <select id="discoveredScopes" aria-label="Discovered telescopes"></select>
+              <label>Name <input id="scopeName" maxlength="80"></label>
+              <label>Host <input id="scopeHost" inputmode="decimal"></label>
+              <label>Port <input id="scopePort" type="number" value="2000" min="1" max="65535"></label>
+              <label>Transport <select id="scopeTransport"><option value="legacy-wifly">Legacy WiFly</option><option value="direct-aux">Direct AUX (modern Wi-Fi)</option></select></label>
+              <button id="saveScope">Save telescope</button>
+            </details>
+            <p id="scopeStatus" role="status"></p><button id="closeScopes">Close</button>
+          </dialog>
         <details class="control-menu"><summary>Tracking method and precision</summary>
         <label>Mount tracking method
           <select id="motionCoordination" aria-describedby="trackingMethodHelp">
@@ -317,6 +336,11 @@
           <p id="cameraSettingsSource" style="color:var(--muted)">Select a camera to view where its resolution, frame-rate and control choices come from.</p>
           <p id="cameraCapabilitySummary" style="color:var(--muted)">Select a camera to compare its available exposure, gain and frame-control features.</p>
           <div class="row"><button id="refreshCameras">Refresh camera list</button><button id="applyCamera" class="active-on">Use selected camera as live camera</button><button id="recoverCamera">Recover active camera</button></div>
+          <details><summary>Secondary camera</summary>
+            <div class="row"><button id="startSecondaryCamera">Start selected role</button><button id="stopSecondaryCamera">Stop selected role</button></div>
+            <p id="secondaryStatus" role="status"></p>
+            <a id="secondaryFrame" target="_blank" hidden>View latest image</a>
+          </details>
 
           <p id="cameraInventoryStatus" style="color:var(--muted)">Camera discovery runs in the background; the dashboard remains usable.</p>
           <p id="cameraRecoveryStatus" class="warning">Camera recovery has not been requested.</p>
@@ -1167,7 +1191,15 @@
       if(setting.dataset.signature!==settingSignature){setting.innerHTML=selected?'':'<option value="">Select a camera</option>';if(selected)selected.settings.forEach(s=>{const o=document.createElement('option');o.value=JSON.stringify(s);o.textContent=`${s.width} × ${s.height} @ ${s.fps.toFixed(2)} FPS${s.mode_kind?' — '+s.mode_kind:''}`;setting.appendChild(o);});setting.dataset.signature=settingSignature;}
       if(selected&&currentSetting&&!setting.dataset.pending){const match=[...setting.options].find(o=>{const s=JSON.parse(o.value);return s.width===currentSetting.width&&s.height===currentSetting.height&&Math.abs(s.fps-currentSetting.fps)<.01;});if(match)setting.value=match.value;}
       const role=document.getElementById('cameraRole'),roles=selected?.roles||[{value:'tracking',label:'Primary tracking camera'},{value:'acquisition',label:'Preview / acquisition camera'},{value:'recording',label:'Imaging / recording camera'}],roleSignature=roles.map(r=>r.value).join('|');if(role.dataset.applied===currentRole){delete role.dataset.pending;delete role.dataset.applied;}if(role.dataset.signature!==roleSignature){role.innerHTML='';roles.forEach(r=>{const o=document.createElement('option');o.value=r.value;o.textContent=r.label;role.appendChild(o);});role.dataset.signature=roleSignature;}if(!role.dataset.pending&&roles.some(r=>r.value===currentRole))role.value=currentRole;document.getElementById('cameraRoleHelp').textContent=role.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';
-      [camera,setting,role,document.getElementById('refreshCameras'),document.getElementById('applyCamera'),document.getElementById('liveBoxSize'),document.getElementById('liveTracker')].forEach(e=>e.disabled=Boolean(state?.hardware_loop?.enabled));
+      [document.getElementById('refreshCameras'),document.getElementById('applyCamera'),document.getElementById('liveBoxSize'),document.getElementById('liveTracker')].forEach(e=>e.disabled=Boolean(state?.hardware_loop?.enabled));
+      const secondary=state?.secondary_cameras||{}, worker=secondary[role.value];
+      document.getElementById('startSecondaryCamera').disabled=!setting.value||camera.value===currentDevice||role.value==='tracking'||role.value===state?.camera_role||Boolean(worker);
+      document.getElementById('stopSecondaryCamera').disabled=!worker;
+      document.getElementById('secondaryStatus').textContent=Object.entries(secondary).map(([name,w])=>
+        name+' · '+w.device+' · '+w.state+(w.error?' · '+w.error:'')).join(' | ')||'Select a second camera and an acquisition or recording role.';
+      const imageLink=document.getElementById('secondaryFrame');
+      imageLink.hidden=worker?.state!=='streaming';
+      imageLink.href='/api/camera/'+role.value+'/frame.jpg';
       document.getElementById('aimMode').disabled=false;
     }
 
@@ -1432,6 +1464,52 @@
     document.getElementById('cameraSelect').onchange=e=>{e.target.dataset.pending='1';updateCameras(state?.cameras||[],e.target.value,null,document.getElementById('cameraRole').value);};
     document.getElementById('cameraRole').onchange=e=>{e.target.dataset.pending='1';document.getElementById('cameraRoleHelp').textContent=e.target.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';};
     document.getElementById('cameraSetting').onchange=e=>e.target.dataset.pending='1';
+    const scopeEl=id=>document.getElementById(id);
+    async function scopeRequest(path,body){
+      const response=await fetch('/api/telescope/'+path,body===undefined?{cache:'no-store'}:{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.detail||'Telescope request failed');
+      return data;
+    }
+    let scopeCatalog=[],foundScopes=[],runningScope,scopeLink;
+    function describeScope(){
+      const scope=scopeCatalog.find(s=>s.id===scopeEl('scopeSelect').value);
+      scopeEl('useScope').disabled=!scope||scope.id===runningScope;
+      if(scope)scopeEl('scopeStatus').textContent=(scope.id===runningScope?(scopeLink?.telescope_upstream_state||'Current telescope')+' · ':'Saved telescope · ')+scope.transport+' · '+scope.host+':'+scope.port;
+    }
+    async function loadScopes(preferred){
+      const data=await scopeRequest('profiles');scopeCatalog=data.profiles;runningScope=data.running;scopeLink=data.link;
+      const select=scopeEl('scopeSelect');select.replaceChildren(...scopeCatalog.map(s=>new Option(s.name,s.id)));
+      select.value=preferred||runningScope;describeScope();
+    }
+    const scopeError=e=>scopeEl('scopeStatus').textContent=e.message;
+    scopeEl('scopeSettings').onclick=()=>{scopeEl('scopeDialog').showModal();loadScopes().catch(scopeError);};
+    scopeEl('closeScopes').onclick=()=>scopeEl('scopeDialog').close();
+    scopeEl('scopeSelect').onchange=describeScope;
+    scopeEl('useScope').onclick=async()=>{try{
+      const result=await scopeRequest('select',{id:scopeEl('scopeSelect').value});scopeEl('scopeStatus').textContent=result.message;
+    }catch(e){scopeError(e);}};
+    scopeEl('findScopes').onclick=async()=>{try{
+      scopeEl('findScopes').disabled=true;scopeEl('scopeStatus').textContent='Searching with the Control Bridge…';
+      const data=await scopeRequest('discover',{});foundScopes=(data.matches||[]).filter(s=>s.endpoint_kind!=='software_proxy');
+      scopeEl('discoveredScopes').replaceChildren(new Option('Select a discovery',''),...foundScopes.map((s,i)=>new Option((s.module_type||'Celestron')+' · '+s.ip,String(i))));
+      scopeEl('scopeStatus').textContent=data.error||foundScopes.length+' telescope(s) identified.';
+    }catch(e){scopeError(e);}finally{scopeEl('findScopes').disabled=false;}};
+    scopeEl('discoveredScopes').onchange=()=>{const value=scopeEl('discoveredScopes').value;if(!value)return;
+      const s=foundScopes[Number(value)];scopeEl('scopeName').value=s.module_type||'Celestron';
+      scopeEl('scopeHost').value=s.ip;scopeEl('scopePort').value=s.port||2000;scopeEl('scopeTransport').value=s.endpoint_kind==='physical_wifly'?'legacy-wifly':'direct-aux';};
+    scopeEl('saveScope').onclick=async()=>{try{const host=scopeEl('scopeHost').value.trim(),port=Number(scopeEl('scopePort').value),transport=scopeEl('scopeTransport').value;
+      const result=await scopeRequest('profiles',{name:scopeEl('scopeName').value,host,port,transport,mac:foundScopes.find(s=>s.ip===host)?.observed_mac});
+      const saved=result.profiles.find(s=>s.id!=='installed'&&s.host===host&&s.port===port&&s.transport===transport);
+      await loadScopes(saved?.id);
+    }catch(e){scopeError(e);}};
+    document.getElementById('startSecondaryCamera').onclick=()=>{
+      const setting=document.getElementById('cameraSetting').value;
+      if(setting)send({action:'start_secondary_camera',device:document.getElementById('cameraSelect').value,
+        role:document.getElementById('cameraRole').value,...JSON.parse(setting)});
+    };
+    document.getElementById('stopSecondaryCamera').onclick=()=>send({action:'stop_secondary_camera',role:document.getElementById('cameraRole').value});
     document.getElementById('applyCamera').onclick=()=>{const c=document.getElementById('cameraSelect'),s=document.getElementById('cameraSetting'),r=document.getElementById('cameraRole');if(!c.value||!s.value)return;const setting=JSON.parse(s.value);c.dataset.pending='1';s.dataset.pending='1';r.dataset.pending='1';c.dataset.applied=c.value;s.dataset.applied=s.value;r.dataset.applied=r.value;send({action:'set_camera',device:c.value,role:r.value,...setting});};
     ['autoExposure','manualGain','exposureStrategy'].forEach(id=>document.getElementById(id).onchange=e=>{e.target.dataset.pending='1';if(id==='autoExposure'){const exposureSlider=document.getElementById('exposureValue'),manualExposure=document.getElementById('manualExposure');if(e.target.checked)rememberManualExposure(manualExposure.value||exposureSlider.value);else restoreManualExposure();exposureSlider.disabled=e.target.checked;manualExposure.disabled=e.target.checked;document.getElementById('manualGain').disabled=e.target.checked;document.getElementById('exposureStrategy').disabled=!e.target.checked;}});
     document.getElementById('manualGain').oninput=e=>{e.target.dataset.pending='1';delete e.target.dataset.applied;};

@@ -65,50 +65,10 @@ have separate implementation and acceptance steps below.
 
 ## Next release gates
 
-- [ ] Extend the collapsible Bridge diagnostics with connection-profile selection and
-  supported management actions from the companion API. Include a **Direct (null
-  bridge)** option for compatible modern Celestron Wi-Fi modules. Route through
-  the companion telescope-control application for every transport. It owns discovery,
-  the selected telescope/profile and its sole upstream connection, capability reporting,
-  motor commands and recovery. The optical UI exposes supported controls and uses
-  those same APIs for jog, optical centering, learning and tracking. Direct mode
-  bypasses the legacy Wi-Fi proxy while keeping that common control API. Report
-  direct telescope/encoder health and test recovery
-  without invoking legacy Bridge discovery, heartbeat or restart actions in direct mode.
-- [ ] Compare per-axis outstanding encoder reads, reply latency and repeated motor
-  targets during healthy tracking and before upstream silence. During the December 1
-  outage the operator also observed a frozen mount hand controller that recovered
-  after telescope power cycling. Distinguish mount/AUX, Wi-Fi and client failures.
-- [ ] Add named **Telescope Connection Profiles** and an operator-visible scope
-  selector implemented as a popup menu populated from the companion telescope-
-  control discovery/profile API. The normal menu shows friendly scope name,
-  adapter generation/transport, Ready/Connecting/Offline/Busy state and the
-  selected connection path; raw IP addresses, ports and manual overrides belong
-  under Advanced. Include conventional Celestron paths: Gen-1 SkyQLink through
-  the supervised infrastructure Bridge, supported direct/access-point routing,
-  modern Celestron Wi-Fi direct or infrastructure control, and future USB/AUX or
-  ESP32 bridge services. Each profile must record a stable human name, discovered hardware
-  identity/MAC when available, adapter generation, telescope data endpoint,
-  optional management/discovery endpoints, local route/interface, transport
-  mode, and last verified status. Import discovery/profile information from
-  Celestron Telescope Network Control rather than duplicating its probing code.
-  A legacy SkyQLink profile uses the supervised local Bridge; a modern
-  Celestron Wi-Fi profile uses its directly supported AUX/control transport and
-  management capabilities without pretending it is a legacy RN-171. The
-  optical camera, orientation matrix, field geometry, backlash evidence and
-  dynamic-control tuning must be paired with the selected physical mount/camera
-  profile so calibration from one telescope is never silently applied to
-  another.
-
-- [ ] Define multiple-scope ownership explicitly. The dashboard may discover
-  and display several scopes, but one dashboard control session selects and
-  owns only one active motor endpoint at a time. Switching scopes must stop
-  output, release the old client, load the selected scope/camera calibration,
-  verify both encoders and require an explicit new Track action. Simultaneous
-  independent scopes require separate named Bridge/control-service instances
-  with unique local data/management ports and independent dashboard sessions;
-  never multiplex two mounts through one AUX stream. Show Busy/owned-by-other,
-  offline, connecting and ready states in the selector.
+- [x] Add the **Select telescope** popup and a companion-owned profile store. The dashboard offers discovery, named endpoints and legacy WiFly or direct AUX transport. Both services load the same profile. Each custom profile has separate calibration and dynamic settings.
+- [ ] Verify switching and rollback with two physical scopes, including a modern direct AUX module. Validate encoder freshness, correct calibration selection, reconnect after power loss and explicit tracking restart. Multiple independent Bridge instances, richer inactive-scope status and additional transports remain future work.
+- [x] Compare outgoing encoder queries with replies around the December 1 outage. The dashboard now coalesces pending reads and backs off independently per silent axis. See the [incident counts](docs/evidence/2026-12-01-bridge-encoder-loss/poll-summary.json).
+- [ ] Repeat a long tracking run with the hand controller connected. Compare query counts and last replies against the incident. The cause of hand-controller lockup remains undetermined.
 
 - [ ] Verify camera-mode/FOV profile reuse on every backend. The November 30
   1280x960 ZWO run exposed an automatic fallback to a guessed diagonal mapping
@@ -423,20 +383,16 @@ have separate implementation and acceptance steps below.
   default `integrate` strategy until `frame-rate` was applied again. Startup
   must restore the last valid strategy only for the same camera identity and
   clamp it to that backend's currently reported capabilities and limits.
-- [ ] Replace Configuration B's incompatible OpenCV 3.2 AVI writer in Camera Capture
-  Lab with a bounded FFmpeg recorder, then verify that the saved file decodes
-  while preview and capture remain live.
-- [ ] Give each enabled camera role an independently supervised capture worker
-  so ZWO Primary tracking can run concurrently with CSI or V4L2 preview/imaging.
-  A failure in one backend must not stop the others.
+- [x] Replace the Camera Capture Lab AVI writer with a separate bounded FFmpeg recorder and verify decoded output on Buster.
+- [x] Add independent secondary camera workers and lossless sequential recording from the existing primary or secondary ring. Slow recorder clients report gaps.
 - [x] Decouple the selected camera from processing. ZWO ASI, Picamera2/CSI,
   legacy Picamera and V4L2 use a configurable acquisition ring (16 frames by default). Preview encodes
   the newest processed frame on demand outside the tracking loop. The API reports
   raw acquisition FPS, processed FPS, preview JPEG FPS, skipped input frames and
   age at publication. Full-resolution ZWO hardware was tested on December 1.
-- [ ] Hardware-test the CSI, legacy and UVC buffer paths. Benchmark preview load,
-  schedule nonessential SDK metadata reads separately, and isolate recording
-  from tracking. Simultaneous roles and independent recovery remain open.
+- [x] Exercise legacy CSI and its V4L2 path alongside full-resolution ZWO on Buster. A remote recorder decoded frames from both camera roles.
+- [ ] Test Picamera2 and a physical USB webcam, unplug/reconnect a secondary camera during tracking, and measure sustained full-rate recording over the LAN. A full-resolution local reader kept up in a short test. The Windows LAN reader skipped frames. Compare local FFmpeg compression against network capacity.
+
 - [ ] Diagnose the December 1 diagonal intercept that stayed roughly 80 px off
   center with confirmed finite targets. Compare camera-to-encoder timing, gear
   engagement and commanded steps with image displacement. Repeat along both

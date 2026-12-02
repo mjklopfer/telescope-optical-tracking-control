@@ -10,9 +10,7 @@ The lab benchmarks camera transport independently. For results with a selected f
 ## Architecture
 
 One producer thread owns the camera and continuously reads frames into a small,
-bounded in-memory buffer. Browser preview and AVI recording consume the newest
-available frame. Slow consumers never gate the camera read loop; old frames are
-dropped when the buffer is full.
+bounded in-memory buffer. Preview reads the newest frame. A separate recorder drains retained frames in sequence into FFmpeg using lossless FFV1 in Matroska. The status fields `recorded_frames`, `recording_skipped` and `recording_error` distinguish delivered frames, buffer overruns and writer failures.
 
 The status endpoint reports requested and achieved FPS, total frames, frame
 age, timeouts, errors, buffer occupancy, recording status, and camera control
@@ -27,7 +25,7 @@ cd ~/telescope-optical-tracking-control
 ```
 
 Open `http://<raspberry-pi-address>:8010/`. Use **Start recording** and
-**Stop recording** to create a Motion-JPEG AVI under
+**Stop recording** to create an FFV1 Matroska file under
 `~/.local/share/telescope-optical-tracking/captures`.
 
 ## Direct ZWO SDK test
@@ -38,7 +36,7 @@ PYTHONPATH="$PWD" .venv/bin/python tools/camera_capture_lab.py \
   --source zwo --camera-index 0 \
   --width 640 --height 480 --binning 1 --fps 30 \
   --exposure-us 512 --gain 0 --bandwidth 40 \
-  --disable-recording --port 8010
+  --port 8010
 ```
 
 ## ZWO compatibility preview
@@ -53,8 +51,7 @@ PYTHONPATH="$PWD" .venv/bin/python tools/camera_capture_lab.py \
   --exposure-us 10000 --gain 50 --port 8010
 ```
 
-This is an opt-in diagnostic fallback, not the normal implementation. On the
-On Configuration A it delivered real frames at only about 0.25 FPS while recovering
+This is an opt-in diagnostic fallback, not the normal implementation. On Configuration A it delivered real frames at only about 0.25 FPS while recovering
 repeated USB timeouts/resets. Direct continuous video is already the verified
 path on Configuration B and does not require Allsky.
 
@@ -86,9 +83,7 @@ record is maintained in
 
 On Configuration B, the lab serves advancing 640x480 MJPEG video over the LAN at
 about 56 FPS with zero capture timeouts. Its old OpenCV 3.2 MJPEG AVI writer
-terminated the service and produced an incomplete file, so run this host with
-`--disable-recording`. The UI disables both recording controls and leaves live
-preview operating. A separate FFmpeg recorder remains required.
+terminated the service in the historical test. The current FFmpeg writer runs outside the producer. Install `ffmpeg` for recording, or use `--disable-recording` for preview-only operation.
 
 The full port-8000 dashboard now uses this same direct SDK path on Configuration B
 and has passed fresh-frame and MJPEG checks at about 24-25 processed FPS. The

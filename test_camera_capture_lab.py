@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -41,6 +43,7 @@ class CameraCaptureLabTests(unittest.TestCase):
             finally:
                 worker.stop()
 
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg tools unavailable')
     def test_recording_writes_video_without_stopping_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = CaptureWorker(SyntheticSource(160, 120, 15), 15, directory, 4)
@@ -51,6 +54,11 @@ class CameraCaptureLabTests(unittest.TestCase):
                 while worker.recorded_frames < 5 and time.monotonic() < deadline:
                     time.sleep(.02)
                 worker.stop_recording()
+                counted = subprocess.check_output(['ffprobe', '-v', 'error', '-count_frames',
+                    '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames',
+                    '-of', 'csv=p=0', path])
+                self.assertEqual(int(counted.strip()), worker.recorded_frames)
+                self.assertIsNone(worker.recording_error)
                 self.assertGreaterEqual(worker.recorded_frames, 5)
                 self.assertTrue(__import__('pathlib').Path(path).is_file())
                 self.assertGreater(__import__('pathlib').Path(path).stat().st_size, 0)

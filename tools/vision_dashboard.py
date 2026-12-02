@@ -694,6 +694,160 @@ class BrightObjectTracker:
         return restored
 
 
+class CameraSession:
+    """Settings for one hardware open, shared by primary and secondary roles."""
+
+    def __init__(self, device, width, height, fps, source=None):
+        self.device = device
+        self.source = source or camera_source_for_device(device)
+        self.width, self.height, self.requested_fps = width, height, fps
+        self.camera_auto_exposure = True
+        self.camera_manual_exposure_us = 10000
+        self.camera_manual_gain = 1.
+        self.camera_exposure_strategy = 'frame-rate'
+        self.camera_exposure_value = 0
+        self.camera_exposure_limit_us = None
+        self.camera_control_ranges = {}
+        self.camera_capabilities = {}
+        self.detected_settings = []
+
+    def open(self):
+        if self.source == 'synthetic':
+            return None
+        if self.source == 'picamera2':
+            from picamera2 import Picamera2
+            index = int(str(self.device).split(':', 1)[1])
+            capture = Picamera2(index)
+            self.camera_control_ranges = normalize_camera_controls(
+                capture.camera_controls)
+            self.camera_capabilities = {
+                'manual_exposure': 'ExposureTime' in capture.camera_controls,
+                'automatic_exposure': 'AeEnable' in capture.camera_controls,
+                'manual_gain': 'AnalogueGain' in capture.camera_controls,
+                'automatic_gain': 'AeEnable' in capture.camera_controls,
+                'automatic_exposure_frame_limit': (
+                    'AeEnable' in capture.camera_controls and
+                    'FrameDurationLimits' in capture.camera_controls),
+                'resolution_source': 'Picamera2 advertised configuration',
+                'frame_rate_source': 'Picamera2 requested frame rate',
+            }
+            detected_settings = picamera_settings_from_modes(
+                getattr(capture, 'sensor_modes', []),
+                {'width': self.width, 'height': self.height,
+                 'fps': self.requested_fps})
+            self.detected_settings = detected_settings
+            configuration = capture.create_video_configuration(
+                main={'size': (self.width, self.height), 'format': 'RGB888'},
+                controls={'FrameRate': self.requested_fps})
+            capture.configure(configuration)
+            controls = {'AeEnable': self.camera_auto_exposure,
+                        'AwbEnable': True,
+                        'ExposureValue': self.camera_exposure_value}
+            if self.camera_auto_exposure and self.camera_capabilities.get(
+                    'automatic_exposure_frame_limit'):
+                frame_us = max(1, int(round(1000000 / self.requested_fps)))
+                exposure_max = int(self.camera_control_ranges.get(
+                    'ExposureTime', {}).get('maximum', frame_us))
+                self.camera_exposure_limit_us = (
+                    frame_us if self.camera_exposure_strategy == 'frame-rate'
+                    else max(frame_us, exposure_max))
+                controls['FrameDurationLimits'] = (
+                    frame_us, self.camera_exposure_limit_us)
+            if not self.camera_auto_exposure:
+                controls.update(ExposureTime=self.camera_manual_exposure_us,
+                                AnalogueGain=self.camera_manual_gain)
+            capture.set_controls(controls)
+            capture.start()
+            return capture
+        if self.source == 'picamera':
+            capture = LegacyPiCapture(
+                self.device, self.width, self.height, self.requested_fps)
+            self.camera_control_ranges = capture.control_ranges()
+            self.camera_capabilities = capture.capabilities()
+            capture.start(self.camera_auto_exposure,
+                          self.camera_manual_exposure_us,
+                          self.camera_manual_gain,
+                          self.camera_exposure_strategy,
+                          self.camera_exposure_value)
+            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
+            return capture
+        if self.source == 'zwoasi':
+            capture = ZwoCapture(
+                self.device, self.width, self.height, self.requested_fps)
+            self.camera_control_ranges = capture.control_ranges()
+            self.camera_capabilities = capture.capabilities()
+            capture.start(self.camera_auto_exposure,
+                          self.camera_manual_exposure_us,
+                          self.camera_manual_gain,
+                          self.camera_exposure_strategy)
+            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
+            return capture
+        self.camera_control_ranges = {}
+        self.camera_capabilities = {
+            'manual_exposure': False, 'automatic_exposure': False,
+            'manual_gain': False, 'automatic_gain': False,
+            'resolution_source': 'V4L2 advertised modes',
+            'frame_rate_source': 'V4L2 advertised modes',
+        }
+        device = int(self.device) if str(self.device).isdigit() else self.device
+        capture = cv2.VideoCapture(device)
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        capture.set(cv2.CAP_PROP_FPS, self.requested_fps)
+        if not capture.isOpened():
+            raise RuntimeError('Camera/video source could not be opened: ' + str(self.device))
+        return capture
+
+class SecondaryCamera:
+    """Supervise one secondary device without taking the tracking engine lock."""
+
+    def __init__(self, session, capacity):
+        self.session = session
+        self.capacity = capacity
+        self.ring = None
+        self.stopping = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self.run, name='secondary-camera', daemon=True)
+
+    def run(self):
+        while not self.stopping.is_set():
+            try:
+                self.ring = CameraFrameBuffer(self.session.open(), self.session.source, self.capacity)
+                self.error = None
+                while self.ring.error is None and not self.stopping.wait(.25):
+                    pass
+                if self.ring.error:
+                    self.error = str(self.ring.error)
+            except Exception as error:
+                self.error = str(error)
+            finally:
+                if self.ring is not None:
+                    self.ring.close()
+                    self.ring = None
+            self.stopping.wait(2)
+
+    def status(self):
+        ring = self.ring
+        state = ('stopping' if self.stopping.is_set() else 'retrying' if self.error else
+                 'streaming' if ring and ring.recent(1) else 'opening')
+        return {'device': self.session.device, 'state': state, 'error': self.error,
+                'buffer': ring.status() if ring else None}
+
+
+def camera_owner_key(device):
+    device = str(device)
+    if device.startswith(('picamera:', 'picamera2:')):
+        return 'csi:' + device.split(':')[-1]
+    if device.startswith('/dev/video'):
+        name = Path('/sys/class/video4linux') / Path(device).name / 'name'
+        try:
+            if 'mmal' in name.read_text().lower():
+                return 'csi:0'
+        except OSError:
+            pass
+    return os.path.realpath(device) if device.startswith('/') else device
+
+
 class VisionDashboardEngine:
     ORIENTATION_RETURN_TOLERANCE_DEGREES = .01
 
@@ -754,6 +908,11 @@ class VisionDashboardEngine:
         data_root = os.getenv('TELESCOPE_OPTICAL_TRACKING_CONTROL_DATA_DIR', os.getenv(
             'TELESCOPE_CONTROL_DATA_DIR', os.getenv(
                 'COSMOS90GT_DATA_DIR', Path.home() / '.telescope-optical-tracking-control')))
+        self.scope_profile_id = os.getenv('CELESTRON_PROFILE_ID', 'installed')
+        if self.scope_profile_id != 'installed':
+            if not re.fullmatch('[0-9a-f]{32}', self.scope_profile_id):
+                raise ValueError('Invalid telescope profile identifier')
+            data_root = Path(data_root) / 'telescopes' / self.scope_profile_id
         self.orientation_profile_path = (Path(data_root) /
             'vision-orientation-profiles.json')
         self.orientation_profile_history_path = (Path(data_root) /
@@ -878,6 +1037,7 @@ class VisionDashboardEngine:
         self.jpeg = None
         self.preview_gray = None
         self.compact_preview = (None, None)
+        self.secondary_cameras = {}
         self.buffer_depth = 16
         self.preview_encoded_gray = None
         self.preview_lock = threading.Lock()
@@ -1292,6 +1452,9 @@ class VisionDashboardEngine:
         if not self.thread or not self.thread.is_alive():
             self._close_capture()
             self._close_recording()
+        for worker in list(self.secondary_cameras.values()):
+            worker.stopping.set()
+            worker.thread.join(3)
         self._audit('application_stopped')
 
     def _audit_settings_snapshot(self):
@@ -1436,7 +1599,7 @@ class VisionDashboardEngine:
     def _load_orientation_profile(self):
         try:
             profile_path = self.orientation_profile_path
-            if not profile_path.exists():
+            if not profile_path.exists() and self.scope_profile_id == 'installed':
                 legacy_path = Path.home() / '.cosmos90gt' / 'vision-orientation-profiles.json'
                 if legacy_path.exists():
                     profile_path = legacy_path
@@ -2309,104 +2472,36 @@ class VisionDashboardEngine:
         self.bridge_service_restart_thread.start()
 
     def _open_capture(self):
-        if self.source == 'synthetic':
-            return None
-        if self.source == 'picamera2':
-            from picamera2 import Picamera2
-            index = int(str(self.device).split(':', 1)[1])
-            capture = Picamera2(index)
-            self.camera_control_ranges = normalize_camera_controls(
-                capture.camera_controls)
-            self.camera_capabilities = {
-                'manual_exposure': 'ExposureTime' in capture.camera_controls,
-                'automatic_exposure': 'AeEnable' in capture.camera_controls,
-                'manual_gain': 'AnalogueGain' in capture.camera_controls,
-                'automatic_gain': 'AeEnable' in capture.camera_controls,
-                'automatic_exposure_frame_limit': (
-                    'AeEnable' in capture.camera_controls and
-                    'FrameDurationLimits' in capture.camera_controls),
-                'resolution_source': 'Picamera2 advertised configuration',
-                'frame_rate_source': 'Picamera2 requested frame rate',
-            }
-            detected_settings = picamera_settings_from_modes(
-                getattr(capture, 'sensor_modes', []),
-                {'width': self.width, 'height': self.height,
-                 'fps': self.requested_fps})
-            if detected_settings:
+        session = CameraSession(self.device, self.width, self.height, self.requested_fps, self.source)
+        for key in ('camera_auto_exposure', 'camera_manual_exposure_us', 'camera_manual_gain',
+                    'camera_exposure_strategy', 'camera_exposure_value'):
+            setattr(session, key, getattr(self, key))
+        capture = session.open()
+        if capture is not None:
+            self.camera_control_ranges = session.camera_control_ranges
+            self.camera_capabilities = session.camera_capabilities
+            self.camera_exposure_limit_us = session.camera_exposure_limit_us
+            if session.detected_settings:
                 with self.lock:
                     for camera in self.cameras:
-                        if camera.get('device') == self.device:
-                            camera['settings'] = detected_settings
-                            camera['settings_source'] = (
-                                'Picamera2 sensor modes reported by the selected camera; '
-                                'the current scaled output is retained and identified.')
+                        if camera['device'] == session.device:
+                            camera['settings'] = session.detected_settings
+                            camera['settings_source'] = 'Picamera2 sensor modes and current output'
                             break
-            configuration = capture.create_video_configuration(
-                main={'size': (self.width, self.height), 'format': 'RGB888'},
-                controls={'FrameRate': self.requested_fps})
-            capture.configure(configuration)
-            controls = {'AeEnable': self.camera_auto_exposure,
-                        'AwbEnable': True,
-                        'ExposureValue': self.camera_exposure_value}
-            if self.camera_auto_exposure and self.camera_capabilities.get(
-                    'automatic_exposure_frame_limit'):
-                frame_us = max(1, int(round(1000000 / self.requested_fps)))
-                exposure_max = int(self.camera_control_ranges.get(
-                    'ExposureTime', {}).get('maximum', frame_us))
-                self.camera_exposure_limit_us = (
-                    frame_us if self.camera_exposure_strategy == 'frame-rate'
-                    else max(frame_us, exposure_max))
-                controls['FrameDurationLimits'] = (
-                    frame_us, self.camera_exposure_limit_us)
-            if not self.camera_auto_exposure:
-                controls.update(ExposureTime=self.camera_manual_exposure_us,
-                                AnalogueGain=self.camera_manual_gain)
-            capture.set_controls(controls)
-            capture.start()
-            return capture
-        if self.source == 'picamera':
-            capture = LegacyPiCapture(
-                self.device, self.width, self.height, self.requested_fps)
-            self.camera_control_ranges = capture.control_ranges()
-            self.camera_capabilities = capture.capabilities()
-            capture.start(self.camera_auto_exposure,
-                          self.camera_manual_exposure_us,
-                          self.camera_manual_gain,
-                          self.camera_exposure_strategy,
-                          self.camera_exposure_value)
-            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
-            return capture
-        if self.source == 'zwoasi':
-            capture = ZwoCapture(
-                self.device, self.width, self.height, self.requested_fps)
-            self.camera_control_ranges = capture.control_ranges()
-            self.camera_capabilities = capture.capabilities()
-            capture.start(self.camera_auto_exposure,
-                          self.camera_manual_exposure_us,
-                          self.camera_manual_gain,
-                          self.camera_exposure_strategy)
-            self.camera_exposure_limit_us = capture.auto_exposure_limit_us
-            return capture
-        self.camera_control_ranges = {}
-        self.camera_capabilities = {
-            'manual_exposure': False, 'automatic_exposure': False,
-            'manual_gain': False, 'automatic_gain': False,
-            'resolution_source': 'V4L2 advertised modes',
-            'frame_rate_source': 'V4L2 advertised modes',
-        }
-        device = int(self.device) if str(self.device).isdigit() else self.device
-        capture = cv2.VideoCapture(device)
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-        capture.set(cv2.CAP_PROP_FPS, self.requested_fps)
-        if not capture.isOpened():
-            raise RuntimeError('Camera/video source could not be opened: ' + str(self.device))
         return capture
+
+    def recording_ring(self, role):
+        if role in ('active', self.camera_role):
+            return self.capture
+        worker = self.secondary_cameras.get(role)
+        return worker.ring if worker and not worker.stopping.is_set() else None
 
     def _start_capture(self):
         device = self._open_capture()
         if not self.stop_event.is_set() and self.source in ('v4l2', 'picamera2', 'picamera', 'zwoasi'):
-            return CameraFrameBuffer(device, self.source, self.buffer_depth)
+            ring = CameraFrameBuffer(device, self.source, self.buffer_depth)
+            ring.device_id = self.device
+            return ring
         return device
 
     def _camera_control(self, method, *args):
@@ -5868,9 +5963,7 @@ class VisionDashboardEngine:
             target=worker, name='camera-recovery', daemon=True)
         self.camera_recovery_thread.start()
 
-    def set_camera(self, device, width, height, fps, role='tracking'):
-        if self.hil_enabled:
-            raise ValueError('Turn tracking output OFF before changing cameras')
+    def _camera_selection(self, device, width, height, fps, role):
         device = str(device)
         width, height, fps = int(width), int(height), float(fps)
         camera = next((item for item in self.cameras if item['device'] == device), None)
@@ -5885,6 +5978,30 @@ class VisionDashboardEngine:
         if not any(item['width'] == width and item['height'] == height
                    and abs(item['fps'] - fps) < .01 for item in camera['settings']):
             raise ValueError('Select a resolution and frame rate advertised by that camera')
+        return device, width, height, fps
+
+    def start_secondary_camera(self, device, width, height, fps, role):
+        if role not in ('acquisition', 'recording') or role == self.camera_role:
+            raise ValueError('Choose an unused acquisition or recording role')
+        device, width, height, fps = self._camera_selection(device, width, height, fps, role)
+        owner = camera_owner_key(device)
+        if owner in (camera_owner_key(self.device), camera_owner_key(getattr(self.capture, 'device_id', ''))):
+            raise ValueError('This device already supplies the active camera feed')
+        for name, worker in self.secondary_cameras.items():
+            if worker.thread.is_alive() and (name == role or camera_owner_key(worker.session.device) == owner):
+                raise ValueError(f'Stop the {name} camera first')
+        worker = SecondaryCamera(CameraSession(device, width, height, fps), self.buffer_depth)
+        self.secondary_cameras[role] = worker
+        worker.thread.start()
+
+    def set_camera(self, device, width, height, fps, role='tracking'):
+        if self.hil_enabled:
+            raise ValueError('Turn tracking output OFF before changing cameras')
+        device, width, height, fps = self._camera_selection(device, width, height, fps, role)
+        for other_role, worker in self.secondary_cameras.items():
+            if worker.thread.is_alive() and (other_role == role or
+                    camera_owner_key(worker.session.device) == camera_owner_key(device)):
+                raise ValueError(f'Stop the {other_role} camera first')
         self.device, self.width, self.height, self.requested_fps = device, width, height, fps
         self.camera_role = role
         self.desired_source = camera_source_for_device(device)
@@ -7999,6 +8116,8 @@ class VisionDashboardEngine:
                 'cycle_count': status.get('cycle_count'),
                 'cycle_overruns': status.get('cycle_overruns'),
                 'encoder_poll_count': status.get('encoder_poll_count'),
+                'encoder_read_counts': status.get('encoder_read_counts'),
+                'encoder_read_retries': status.get('encoder_read_retries'),
                 'runtime_rx_count': status.get('runtime_rx_count'),
                 'target_confirmation': status.get('target_confirmation'),
                 'last_achieved_cycle_rate_hz': status.get('last_achieved_cycle_rate_hz'),
@@ -8669,6 +8788,8 @@ class VisionDashboardEngine:
             ring = capture.status() if isinstance(capture, CameraFrameBuffer) else None
             snapshot['camera_buffer'] = ring
             snapshot['camera_buffer_depth'] = self.buffer_depth
+            snapshot['secondary_cameras'] = {r: w.status() for r, w in self.secondary_cameras.items()
+                                             if w.thread.is_alive()}
             snapshot['raw_capture_fps'] = ring['fps'] if ring else None
             times = self.preview_times
             snapshot['preview_fps'] = ((len(times) - 1) / (times[-1] - times[0])
@@ -8928,10 +9049,22 @@ class VisionDashboardEngine:
     def _command_impl(self, message):
         action = message.get('action')
         with self.lock:
-            if action == 'set_camera_buffer_depth':
+            if action == 'start_secondary_camera':
+                self.start_secondary_camera(message['device'], message['width'], message['height'],
+                                            message['fps'], message['role'])
+            elif action == 'stop_secondary_camera':
+                worker = self.secondary_cameras.get(message['role'])
+                if worker:
+                    worker.stopping.set()
+            elif action == 'set_camera_buffer_depth':
                 self.buffer_depth = CameraFrameBuffer.validate_capacity(message.get('frames'))
                 if isinstance(self.capture, CameraFrameBuffer):
                     self.capture.resize(self.buffer_depth)
+                for worker in self.secondary_cameras.values():
+                    worker.capacity = self.buffer_depth
+                    ring = worker.ring
+                    if ring:
+                        ring.resize(self.buffer_depth)
             elif action == 'select_track':
                 self.tracker.select(message['track_id'])
                 self._manual_target_changed('Target lock manually changed')
@@ -9125,6 +9258,30 @@ class VisionDashboardEngine:
         return self.snapshot()
 
 
+def recording_pnm(sample, previous):
+    """Encode a single lossless PGM/PPM raster with acquisition timing in its header."""
+    seq, stamp, image, _, _ = sample
+    if image.ndim == 2:
+        magic = 'P5'
+    elif image.ndim == 3 and image.shape[2] == 3:
+        magic = 'P6'
+        # V4L2, legacy Pi and libcamera RGB888 buffers use B,G,R byte order.
+        image = image[:, :, ::-1]
+    else:
+        raise ValueError('Unsupported acquisition image shape')
+    if image.dtype == np.uint8:
+        maximum = 255
+    elif image.dtype == np.uint16:
+        image = image.astype('>u2', copy=False)
+        maximum = 65535
+    else:
+        raise ValueError('Unsupported acquisition image depth')
+    height, width = image.shape[:2]
+    header = (f'{magic}\n# sequence={seq} acquired_ns={stamp} skipped={seq-previous-1}\n'
+              f'{width} {height}\n{maximum}\n').encode('ascii')
+    return header, image.tobytes(order='C')
+
+
 def create_app(engine, static_directory=None):
     try:
         from fastapi import (FastAPI, HTTPException, Request, WebSocket,
@@ -9190,6 +9347,65 @@ def create_app(engine, static_directory=None):
         except (WebSocketDisconnect, OSError):
             pass
 
+    @app.get('/api/camera/{role}/frame.jpg')
+    def role_snapshot(role: str):
+        ring = engine.recording_ring(role)
+        if not isinstance(ring, CameraFrameBuffer):
+            raise HTTPException(status_code=503, detail='Camera role is offline')
+        try:
+            samples = ring.recent(1)
+            after = samples[0][0] if samples else 0
+            sample = ring.latest(after, timeout=2.)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        if sample is None:
+            raise HTTPException(status_code=503, detail='No new camera frame within two seconds')
+        ok, image = cv2.imencode('.jpg', sample[2])
+        if not ok:
+            raise HTTPException(status_code=503, detail='Could not encode camera frame')
+        return Response(image.tobytes(), media_type='image/jpeg', headers={
+            'Cache-Control': 'no-store', 'X-Telescope-Frame': str(sample[0])})
+
+    @app.get('/api/camera/acquisition.pnm')
+    def acquisition_stream(frames: int = 0, role: str = 'active'):
+        """FFmpeg-compatible lossless recording stream from one camera session."""
+        if frames < 0:
+            raise HTTPException(status_code=400, detail='frames must be zero or positive')
+        ring = engine.recording_ring(role)
+        if not isinstance(ring, CameraFrameBuffer):
+            raise HTTPException(status_code=503, detail='No acquisition buffer for the selected role')
+        try:
+            first = ring.latest(ring.status()['sequence'], timeout=2.)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        if first is None:
+            raise HTTPException(status_code=503, detail='Waiting for the first camera frame')
+
+        async def stream():
+            sample = first
+            sent = 0
+            previous = first[0] - 1
+            loop = asyncio.get_running_loop()
+            while not engine.stop_event.is_set() and engine.recording_ring(role) is ring:
+                if sample is not None:
+                    if sample[2].shape != first[2].shape or sample[2].dtype != first[2].dtype:
+                        break
+                    header, pixels = await loop.run_in_executor(None, recording_pnm, sample, previous)
+                    yield header
+                    yield pixels
+                    previous = sample[0]
+                    sent += 1
+                    if frames and sent >= frames:
+                        break
+                if ring.stopping.is_set():
+                    break
+                try:
+                    sample = await loop.run_in_executor(None, ring.next_recording_sample, previous)
+                except (RuntimeError, OSError):
+                    break
+        return StreamingResponse(stream(), media_type='application/octet-stream',
+                                 headers={'Cache-Control': 'no-store'})
+
     @app.get('/api/frame/raw.jpg')
     def raw_frame():
         return frame_response(False)
@@ -9197,6 +9413,62 @@ def create_app(engine, static_directory=None):
     @app.get('/api/frame/annotated.jpg')
     def annotated_frame():
         return frame_response(True)
+
+    def profile_helper():
+        root = Path(os.getenv('CELESTRON_PROJECT_DIR', Path.home() / 'celestron-telescope-network-control'))
+        helper = root / 'connection_profiles.py'
+        if not helper.is_file():
+            raise HTTPException(status_code=503, detail='Install the companion Bridge profile manager on this host')
+        return str(helper)
+
+    def profile_call(action, *args):
+        try:
+            result = subprocess.run([sys.executable, profile_helper(), action, *args],
+                                    capture_output=True, text=True, timeout=45, check=True)
+            return json.loads(result.stdout) if result.stdout.strip() else {}
+        except subprocess.CalledProcessError as error:
+            lines = (error.stderr or '').strip().splitlines()
+            raise HTTPException(status_code=400, detail=lines[-1] if lines else 'Bridge profile request failed')
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise HTTPException(status_code=503, detail=str(error))
+
+    @app.get('/api/telescope/profiles')
+    def scope_profiles():
+        return dict(profile_call('list'), running=engine.scope_profile_id,
+                    link={key: engine.bridge_status.get(key) for key in
+                          ('telescope_upstream_state', 'telescope_upstream_endpoint', 'ready')})
+
+    @app.post('/api/telescope/discover')
+    def discover_scopes():
+        return profile_call('discover')
+
+    @app.post('/api/telescope/profiles')
+    def save_scope(message: dict):
+        args = [str(message.get(k, '')) for k in ('name', 'host', 'port', 'transport')]
+        if message.get('mac'):
+            args.append(str(message['mac']))
+        profile_call('save', *args)
+        return profile_call('list')
+
+    @app.post('/api/telescope/select')
+    def select_scope(message: dict):
+        key = message.get('id')
+        catalog = profile_call('list')
+        if not any(item['id'] == key for item in catalog['profiles']):
+            raise HTTPException(status_code=400, detail='Unknown telescope profile')
+        if key == catalog['active']:
+            return {'message': 'This telescope is already selected.'}
+        with engine.lock:
+            if (engine.hil_enabled or (engine.hil_controller and engine.hil_controller.status().get('motion') == 'manual_jog') or
+                    (engine.orientation_calibration_thread and engine.orientation_calibration_thread.is_alive())):
+                raise HTTPException(status_code=409, detail='Stop tracking, jogging or learning before switching telescopes')
+        try:
+            subprocess.run(['systemd-run', '--user', '--collect', '--unit=telescope-profile-change',
+                            sys.executable, profile_helper(), 'apply', key],
+                           check=True, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise HTTPException(status_code=503, detail='Could not start telescope switch: ' + str(error))
+        return {'message': 'Switching telescope. The dashboard will reconnect with tracking off.'}
 
     @app.get('/api/status')
     async def status():

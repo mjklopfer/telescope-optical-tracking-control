@@ -7,6 +7,16 @@ from tracking_stream import TrackingStream
 
 
 class PositionTests(unittest.TestCase):
+    def test_silent_axis_backs_off_while_other_axis_keeps_its_poll_rate(self):
+        c = PositionController('192.0.2.230')
+        with patch.object(c, 'send_runtime_request') as send:
+            for tick in range(17):
+                c.pending_encoder_reads.pop(16, None)  # Responsive azimuth reply
+                c.poll_encoders(tick * .25)
+        self.assertEqual(c.encoder_read_counts, {16: 17, 17: 4})
+        self.assertEqual(c.encoder_read_retries[17], 3)
+        self.assertEqual(send.call_count, 21)
+
     def test_target_packet_scoped_and_checksummed(self):
         packet = target_packet(0x10, 12345)
         self.assertEqual(packet[3:5], b'\x10\x02')

@@ -281,3 +281,17 @@ Elevation Learn takes up slack at the selected maximum slew level and stops earl
 Open the tracking settings for precision and the starting-direction gesture. With the gesture enabled, drag the purple box to indicate the initial direction. Manual pointing, orientation, preview settings, recording and detailed Bridge diagnostics are available in expandable panels. The top link status shows the recovery action while the Bridge attempts reconnection.
 
 Each axis lists its capture resolution and recorded slew ceiling. Older records may omit the ceiling. Signed target speeds use AZ and EL coordinates. The total is their geometric magnitude. Waiting for usable observations leaves the fields blank. Jog readouts show encoder speed separately.
+
+## Recording and secondary cameras
+
+Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring.
+
+Read `/api/camera/acquisition.pnm?role=active&frames=30` to collect 30 lossless frames from the selected camera. Use `role=acquisition` or `role=recording` for a secondary camera. Omit the frame limit for continuous output. Mono frames use PGM and color frames use PPM. Each header includes the source sequence, monotonic acquisition timestamp in nanoseconds and the count skipped since the last frame. Consumers start on a fresh frame. A stream ends when its camera session or format changes. Reopen it to follow the new session.
+
+For a monochrome stream, this example records on the machine running FFmpeg. Set the input rate to the desired playback rate. For color use `ppm` as the input codec. Preserve source timestamps separately for timing analysis.
+
+```sh
+ffmpeg -f image2pipe -framerate 15 -c:v pgm -i 'http://PI_ADDRESS:8000/api/camera/acquisition.pnm?role=active&frames=30' -c:v ffv1 capture.mkv
+```
+
+**Select telescope** opens the saved routes from the companion control software. Select an existing scope or discover and save a local endpoint. Finish any active jog, tracking or learning operation before applying a different scope. Both services reload. Check the two encoder ages before starting tracking on the new scope.

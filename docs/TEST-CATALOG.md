@@ -296,3 +296,6 @@ Do not commit raw captures, runtime logs, local IP inventories, credentials or
 personal paths. Summarize verified results in the handoff and preserve only
 small, reusable, non-personal fixtures when a regression test needs them.
 
+## Acquisition, telescope selection and polling
+
+`test_camera_sources.py` exercises independent sequential ring cursors and overruns. `test_vision_dashboard.py` covers acquisition encoding and secondary role ownership. `test_camera_capture_lab.py` decodes FFV1 output with ffprobe. `test_position_control.py` checks that delays on one encoder leave the other axis on schedule. The companion repository tests selection and rollback in `test_connection_profiles.py`. [External recording results](evidence/2026-12-01-camera-throughput/external-recording.json) and [Bridge incident query counts](evidence/2026-12-01-bridge-encoder-loss/poll-summary.json) are available for comparison.

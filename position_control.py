@@ -106,6 +106,10 @@ class PositionController:
         self.last_cycle_period_ms = None
         self.max_cycle_duration_ms = 0.0
         self.encoder_poll_count = 0
+        self.pending_encoder_reads = {}
+        self.encoder_read_retries = {axis: 0 for axis in AXES}
+        self.encoder_read_counts = {axis: 0 for axis in AXES}
+
         self.runtime_rx_count = 0
         self.target_confirmation = {
             'state': 'idle',
@@ -387,6 +391,8 @@ class PositionController:
                     'cycle_count': self.cycle_count,
                     'cycle_overruns': self.cycle_overruns,
                     'encoder_poll_count': self.encoder_poll_count,
+                    'encoder_read_counts': dict(self.encoder_read_counts),
+                    'encoder_read_retries': dict(self.encoder_read_retries),
                     'runtime_rx_count': self.runtime_rx_count,
                     'target_confirmation': dict(self.target_confirmation),
                     'last_cycle_duration_ms': self.last_cycle_duration_ms,
@@ -474,6 +480,7 @@ class PositionController:
                     with self.lock:
                         self.positions[source] = count
                         self.position_times[source] = now
+                        self.pending_encoder_reads.pop(source, None)
                     self.event('encoder', axis=source, count=count,
                                asynchronous=True)
                     encoder_updates.append((source, count))
@@ -482,6 +489,25 @@ class PositionController:
                                destination=destination, command=command,
                                asynchronous=True)
         return encoder_updates
+
+    def poll_encoders(self, now):
+        """Schedule each axis independently; a missing reply slows only that axis's reads."""
+        sent = False
+        for axis in AXES:
+            pending = self.pending_encoder_reads.get(axis)
+            delay = max(.5, self.feedback_poll_interval * 2)
+            if pending:
+                deadline, delay = pending
+                if now < deadline:
+                    continue
+                self.encoder_read_retries[axis] += 1
+                delay = min(2., delay * 2)
+            self.send_runtime_request(axis, 0x01)
+            self.pending_encoder_reads[axis] = (now + delay, delay)
+            self.encoder_read_counts[axis] += 1
+            sent = True
+        if sent:
+            self.encoder_poll_count += 1
 
     def observe_target_progress(self, sent_target):
         """Update non-gating target confirmation telemetry.
@@ -610,6 +636,7 @@ class PositionController:
                     target_error = {}
                     previous_dispatch_start = None
                     next_dispatch = time.monotonic()
+                    self.pending_encoder_reads.clear()
                     next_feedback_poll = next_dispatch
                     feedback_stale_reported = False
                     # Startup identity probes above are allowed to wait because
@@ -806,9 +833,7 @@ class PositionController:
                         # Their replies are parsed on a later loop iteration.
                         now = time.monotonic()
                         if now >= next_feedback_poll:
-                            for axis in AXES:
-                                self.send_runtime_request(axis, 0x01)
-                            self.encoder_poll_count += 1
+                            self.poll_encoders(now)
                             next_feedback_poll = max(
                                 next_feedback_poll + self.feedback_poll_interval,
                                 now + self.feedback_poll_interval)

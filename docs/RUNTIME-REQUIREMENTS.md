@@ -90,3 +90,7 @@ Dynamic Tracking parameter profiles are stored in
 `dynamic-tracking-profiles.json` beneath that directory. Calibration/mapping,
 camera and audit files remain separate. A missing profile file is not fatal; it
 means no named dynamic-control profiles have been saved yet.
+
+## Optional recording tools
+
+Camera Capture Lab uses the FFmpeg executable for FFV1 recording. Its recording regression uses ffprobe to count decoded frames. Dashboard acquisition streaming uses the camera ring directly. Install FFmpeg on the receiving machine to save that stream as video.

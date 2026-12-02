@@ -1,0 +1,26 @@
+[
+  {
+    "role": "active",
+    "width": 1280,
+    "height": 960,
+    "received": 16,
+    "decoded": 16,
+    "first": 593,
+    "last": 649,
+    "skipped": 41,
+    "source_span_seconds": 3.994,
+    "primary_processed_advance": 117
+  },
+  {
+    "role": "acquisition",
+    "width": 640,
+    "height": 480,
+    "received": 8,
+    "decoded": 8,
+    "first": 5,
+    "last": 12,
+    "skipped": 0,
+    "source_span_seconds": 0.739,
+    "primary_processed_advance": 39
+  }
+]

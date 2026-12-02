@@ -1,0 +1,93 @@
+{
+  "interval_seconds": 30,
+  "last_position_reply_monotonic": 70872.398316893,
+  "seconds_logged_after_last_position_reply": 26.67,
+  "windows": {
+    "earlier": {
+      "azimuth": {
+        "gotos": 90,
+        "reads": 113,
+        "peak_unmatched_reads": 81,
+        "stops": 42,
+        "replies": 32,
+        "unmatched_at_end": 81,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      },
+      "elevation": {
+        "gotos": 92,
+        "reads": 113,
+        "peak_unmatched_reads": 82,
+        "stops": 42,
+        "replies": 31,
+        "unmatched_at_end": 82,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      }
+    },
+    "preceding": {
+      "azimuth": {
+        "reads": 119,
+        "peak_unmatched_reads": 41,
+        "replies": 78,
+        "gotos": 40,
+        "stops": 15,
+        "unmatched_at_end": 41,
+        "isolated_reply_median_ms": 41.9,
+        "isolated_reply_samples": 1
+      },
+      "elevation": {
+        "gotos": 83,
+        "reads": 119,
+        "peak_unmatched_reads": 68,
+        "replies": 51,
+        "stops": 15,
+        "unmatched_at_end": 68,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      }
+    },
+    "last_replies": {
+      "azimuth": {
+        "replies": 47,
+        "gotos": 69,
+        "reads": 116,
+        "peak_unmatched_reads": 70,
+        "stops": 21,
+        "unmatched_at_end": 70,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      },
+      "elevation": {
+        "gotos": 82,
+        "reads": 116,
+        "peak_unmatched_reads": 84,
+        "replies": 33,
+        "stops": 21,
+        "unmatched_at_end": 83,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      }
+    },
+    "after_last_reply": {
+      "azimuth": {
+        "reads": 87,
+        "peak_unmatched_reads": 87,
+        "stops": 33,
+        "gotos": 22,
+        "unmatched_at_end": 87,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      },
+      "elevation": {
+        "reads": 87,
+        "peak_unmatched_reads": 87,
+        "stops": 33,
+        "gotos": 22,
+        "unmatched_at_end": 87,
+        "isolated_reply_median_ms": null,
+        "isolated_reply_samples": 0
+      }
+    }
+  }
+}
