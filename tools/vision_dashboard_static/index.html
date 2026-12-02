@@ -821,7 +821,11 @@
           return result('Bridge online · telescope accepted TCP but encoders did not reply',
             'The Bridge is retrying the upstream connection. Use Select telescope to check the address if retries continue.', 'AWAITING ENCODERS');
         }
-        if (up === 'stale' || (up === 'unreachable' && /encoder replies missing/i.test(b.telescope_upstream_last_error || ''))) {
+        if ((up === 'connecting' || up === 'unreachable') && /no replies to repeated encoder reads/i.test(b.telescope_upstream_last_error || '')) {
+          return result('Bridge online · reopening the telescope connection after both encoders fell silent',
+            `Retrying ${endpoint}. If replies do not return, use Select telescope to verify the address.`, 'RETRYING LINK');
+        }
+        if (up === 'stale') {
           return result('Bridge online · telescope encoder replies missing',
             'Waiting for replies. The persistent Bridge reopens the upstream connection after sustained unanswered reads.', 'AWAITING ENCODERS');
         }

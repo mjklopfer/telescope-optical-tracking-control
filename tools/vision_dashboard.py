@@ -2156,9 +2156,8 @@ class VisionDashboardEngine:
             # An open dashboard socket is not proof that the Bridge is still
             # receiving telescope replies.  PositionController declares
             # feedback stale only after its configured watchdog expires.  If
-            # that state survives a second monitor pass, run the existing full
-            # recovery automatically.  Cooldown prevents a broken/unpowered
-            # telescope from causing an endless rapid restart loop.
+            # that state persists, use management and upstream evidence to choose
+            # between waiting for the relay and reconnecting the dashboard client.
             controller = self.hil_controller
             if (controller and not self.bridge_service_restart_in_progress and
                     not self.bridge_client_recovery_in_progress):
@@ -2213,8 +2212,8 @@ class VisionDashboardEngine:
                         # the cheap dashboard-client reconnect first after we
                         # have ever verified this Bridge during the run. The
                         # client-recovery worker has its own 15-second deadline
-                        # and will escalate only if both encoders still fail to
-                        # return. This keeps the Bridge heartbeat/upstream TCP
+                        # and checks supervisor ownership before escalating.
+                        # This keeps the Bridge heartbeat/upstream TCP
                         # ownership intact through ordinary scheduler or socket
                         # gaps instead of manufacturing a full restart outage.
                         heartbeat_known = bool(

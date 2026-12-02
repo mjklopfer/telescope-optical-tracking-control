@@ -236,15 +236,21 @@ and publishes the endpoint, last error and retry state on management port 3000.
 A Bridge service restart is reserved for a management process that is actually
 absent, not an offline telescope endpoint.
 
-If the telescope accepts TCP but returns no firmware/encoder replies, the fault
-is upstream of the dashboard. Disconnect competing telescope clients, confirm
-telescope/AUX power and network association, then retry. A telescope power cycle
-may be required for the legacy Wi-Fi adapter.
+A previously working connection can keep accepting TCP writes while both
+encoders fall silent. After 30 seconds of repeated unanswered position reads
+on both axes, the supervised Bridge closes that upstream socket and reconnects
+to the saved endpoint. On Linux it also bounds unacknowledged TCP writes to
+30 seconds. The dashboard's 10-second stale notice is a separate timer.
 
-The current dashboard controls one configured telescope. A discovery-backed
-scope/profile popup for legacy SkyQLink, modern Celestron Wi-Fi, future USB/AUX
-or ESP32 bridges, and multiple named scopes is planned but not yet implemented.
-Do not apply one mount/camera mapping profile to another physical telescope.
+If retries continue, open **Select telescope**, run module discovery, compare
+the reported identity and address with the active profile, and select the
+matching endpoint. Check for another app connected directly to the adapter
+and verify power and Wi-Fi association if discovery also fails. Recovery is
+confirmed when both encoder ages refresh and the dashboard data link is live.
+
+The dashboard controls one selected telescope at a time. The selector manages
+named endpoints through the companion app and supports legacy WiFly and direct
+AUX profiles. Choose the profile for the physical mount and camera in use.
 
 ## Test Mode
 

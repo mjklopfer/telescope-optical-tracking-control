@@ -104,7 +104,8 @@ have separate implementation and acceptance steps below.
   a one-hour tracking/encoder soak plus forced client-socket, Bridge-process and
   telescope-network interruptions, with automatic recovery, truthful actionable
   status, preserved target/profile state and no latched motor motion.
-  Latest November 30 evidence: after a telescope reset the Bridge management
+  December 2 bench regression covers a TCP peer that acknowledges writes but stops answering both encoder reads, with automatic upstream reconnection. On hardware, record the first failure, endpoint, retry count, both reply ages and whether motion resumed only as intended during the remaining soak.
+  Earlier November 30 evidence: after a telescope reset the Bridge management
   endpoint stayed live, reported `192.168.1.231:2000` connecting/refused, then
   the AUX relay re-established itself and both encoder streams became fresh.
   Repeat this without manual Bridge intervention and complete the one-hour soak.

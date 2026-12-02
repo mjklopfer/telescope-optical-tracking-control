@@ -563,8 +563,9 @@ both encoder replies have been verified. The dashboard therefore distinguishes
 **Bridge unavailable** from **Bridge live — telescope endpoint unreachable**.
 Advanced diagnostics retain separate client-only and Bridge-restart actions.
 Neither path restarts the telescope Wi-Fi adapter or another control application.
-If the adapter itself is offline or refuses connections, the service continues
-retrying and the page states that telescope-side condition explicitly. Sustained
+An unsuccessful connection attempt identifies the endpoint tried. A live Bridge
+reopens a stalled upstream socket and retries the configured endpoint. Use
+**Select telescope** to check the current address if retries persist. Sustained
 stability is not yet accepted: a one-hour soak plus forced client, Bridge-process
 and telescope-network interruptions remains a P0 release gate.
 

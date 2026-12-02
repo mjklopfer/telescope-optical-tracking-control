@@ -6,6 +6,8 @@ Bridge discovery observed the SkyQLink / WiFly RN-171 at `192.168.1.231:2000`, t
 
 After switching the saved profile back to .231, both encoder replies were about 0.15 seconds old. The link subsequently stalled at that same address. The Pi still listed the WiFly neighbor as reachable, but TCP had 1,470 bytes queued, retransmissions in progress and no recent acknowledgements. The encoder cache was over 150 seconds old. A successful discovery or a short run of fresh replies establishes connectivity only for that interval.
 
+The retained TCP session recovered after a fresh upstream connection at .231. The failure evidence supports retrying that connection before suggesting a telescope reset. The initiating cause of the stall and long-duration hardware reliability remain open. See [Recover the telescope link](USER-GUIDE.md#recover-the-telescope-link) for the operator procedure.
+
 ## December 1 vector tracking
 
 The dashboard and camera changes are deployed. The 1280×960 buffered ZWO run sustained a median 8.47 processed FPS. One physical intercept entered the capture radius and the diagonal comparison failed to converge. Documented next steps are matched axis runs, encoder/image timing comparison and a sustained moving-target trial. [Run evidence](evidence/2026-12-01-camera-throughput/README.md) · [Tracking plan](VECTOR-TRACKING-IMPLEMENTATION-PLAN.md)
