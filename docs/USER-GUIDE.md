@@ -29,7 +29,7 @@ Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of co
 
 ## Motion coordination
 
-In Live Mode, **Start Tracking** turns yellow when the target is locked, the primary camera is delivering frames, the measured mapping is available and both encoders are live. Click it to begin. The button turns green while tracking is active. If the motor link drops, the highlight clears and the button reports the current state, such as **Awaiting encoders**, **Reconnecting** or **Scope offline**. The line below gives the next action.
+In Live Mode, **Start Tracking** turns yellow when the target is locked, the primary camera is delivering frames, the measured mapping is available and both encoders are live. Click it to begin. The button turns green while tracking is active. If the motor link drops, the highlight clears and the button reports the current state, such as **Awaiting encoders**, **Reconnecting** or **Retrying link**. The line below gives the next action.
 
 Above **Start Tracking**, choose **Mount tracking method**. **Coordinated vector** is
 the default. Select **Independent axes (legacy axis-by-axis)** to use the previous
@@ -297,7 +297,7 @@ For a monochrome stream, this example records on the machine running FFmpeg. Set
 ffmpeg -f image2pipe -framerate 15 -c:v pgm -i 'http://PI_ADDRESS:8000/api/camera/acquisition.pnm?role=active&frames=30' -c:v ffv1 capture.mkv
 ```
 
-**Select telescope** opens the saved routes from the companion control software. Select an existing scope or discover and save a local endpoint. Finish any active jog, tracking or learning operation before applying a different scope. Both services reload. Check the two encoder ages before starting tracking on the new scope.
+**Select telescope** opens the saved routes from the companion control software. Select an existing scope or discover and save a local endpoint. Finish any active jog, tracking or learning operation before applying a different scope. Both services reload. Check the two encoder ages before starting tracking on the new scope. If replies stop on both axes, leave the Bridge running while it retries. The supervised Bridge reopens the telescope socket after 30 seconds of repeated unanswered reads from both axes, or when TCP times out with unacknowledged data. If retries continue, search for the module in **Select telescope** and compare the detected address with the active profile.
 
 Under **Select telescope**, review the active Bridge and encoder ages, search for modules, or edit a named telescope profile. Discovery uses the same identification rules as the Bridge desktop application. If DHCP moves a module whose MAC is saved, **Use module in profile** fills the existing profile with its new IP. Save changes and apply to reconnect. Select **Celestron module · direct AUX** for a modern native AUX-over-TCP endpoint, including a compatible ESP32. The same Bridge supervises the connection. Use **SkyQLink · legacy WiFly** for the RN-171. Save an edited active endpoint, then apply it when ready to reconnect. Under **Persistent telescope connection and polling**, enable **Persistent telescope connection** to use the legacy Bridge’s idle heartbeat. The Pi default is on with a two-second quiet interval. Normal traffic postpones the heartbeat and the Bridge reuses pending queries. Position polling is independently configurable and defaults to off. Apply and wait for confirmation from the running Bridge. Encoder ages measure time since each axis last replied and can exceed the idle interval.
 

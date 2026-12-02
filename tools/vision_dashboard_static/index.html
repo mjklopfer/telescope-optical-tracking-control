@@ -819,23 +819,23 @@
       if (b.management_reachable && b.verified_proxy) {
         if ((up === 'unreachable' || up === 'connecting') && /encoder replies missing/i.test(b.telescope_upstream_last_error || '')) {
           return result('Bridge online · telescope accepted TCP but encoders did not reply',
-            'Retrying automatically. Close other telescope clients and check whether the hand controller responds.', 'AWAITING ENCODERS');
+            'The Bridge is retrying the upstream connection. Use Select telescope to check the address if retries continue.', 'AWAITING ENCODERS');
         }
         if (up === 'stale' || (up === 'unreachable' && /encoder replies missing/i.test(b.telescope_upstream_last_error || ''))) {
-          const wait = b.automatic_recovery_wait_seconds;
-          const next = wait > 0 ? `Automatic retry in about ${Math.ceil(wait)} s.` : 'Automatic recovery continues.';
           return result('Bridge online · telescope encoder replies missing',
-            `${next} Check whether the hand controller responds.`, 'AWAITING ENCODERS');
+            'Waiting for replies. The persistent Bridge reopens the upstream connection after sustained unanswered reads.', 'AWAITING ENCODERS');
         }
         if (up === 'unreachable' || up === 'connecting') {
           const wait = Number.isFinite(retry) ? `Retry in ${Math.ceil(retry)} s.` : 'Retrying automatically.';
-          return result(up === 'connecting' ? 'Bridge online · connecting to telescope' : 'Bridge online · telescope unreachable',
-            `${wait} If ${endpoint} stays offline, check telescope power and Wi-Fi.`,
-            up === 'connecting' ? 'CONNECTING' : 'SCOPE OFFLINE');
+          return result(up === 'connecting' ? 'Bridge online · connecting to telescope' : 'Bridge online · upstream connection attempt failed',
+            `${wait} If retries at ${endpoint} continue, use Select telescope to search for its current address.`,
+            up === 'connecting' ? 'CONNECTING' : 'RETRYING LINK');
         }
         if (up === 'confirmed' && (!hil.feedback_live || hil.connection !== 'live')) {
+          const wait = b.automatic_recovery_wait_seconds;
           return result('Bridge sees both encoders · dashboard client reconnecting',
-            'Wait for the client to reconnect, or use Recover Telescope Link.', 'RECONNECTING');
+            wait > 0 ? `Automatic client retry in about ${Math.ceil(wait)} s. Use Recover Telescope Link to retry now.`
+                     : 'Wait for the client to reconnect, or use Recover Telescope Link.', 'RECONNECTING');
         }
       }
       if (b.client_recovery_in_progress || hil.link_action_pending) return result('Dashboard motor client reconnecting', 'Wait for fresh encoder replies.', 'RECONNECTING');
@@ -1252,7 +1252,7 @@
       if(bridge.verified_proxy&&bridge.management_reachable&&upstream==='unreachable'){
         const endpoint=bridge.telescope_upstream_endpoint||'configured endpoint';
         const retry=Number(bridge.telescope_upstream_next_retry_seconds);
-        document.getElementById('bridgeReady').textContent='Bridge live — telescope unreachable';
+        document.getElementById('bridgeReady').textContent='Bridge live — retrying telescope connection';
         document.getElementById('bridgeFeedback').textContent=`UNREACHABLE — ${endpoint}; Bridge retry ${Number.isFinite(retry)?`in ${retry.toFixed(1)} s`:'continues automatically'}`;
       }else if(bridge.verified_proxy&&bridge.management_reachable&&upstream==='connecting'){
         document.getElementById('bridgeReady').textContent='Bridge live — connecting upstream';
