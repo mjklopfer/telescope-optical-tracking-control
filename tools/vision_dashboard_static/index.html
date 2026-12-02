@@ -167,8 +167,14 @@
     section.control-menu { padding:10px; }
     label.inline-check { display:flex; flex-direction:row; align-items:center; gap:.5em; margin:.6em 0; }
     label.inline-check input[type=checkbox] { width:auto; margin:0; }
-      #scopeDialog{background:#17212b;color:inherit;border:1px solid #627784;max-width:min(90vw,32rem)}
-    #scopeDialog label{display:grid;gap:.25rem;margin:.5rem 0} #scopeDialog details{margin:.75rem 0}
+    #scopeDialog{background:#17212b;color:#edf3f7;border:1px solid #627784;border-radius:.6rem;width:min(42rem,90vw);max-height:85vh;overflow:auto;padding:1rem;box-sizing:border-box}
+    #scopeDialog .scope-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.6rem}
+    #scopeDialog label{display:grid;gap:.25rem;min-width:0}
+    #scopeDialog input:not([type=checkbox]),#scopeDialog select{width:100%;min-width:0;box-sizing:border-box}
+    #scopeDialog fieldset,#scopeDialog details{margin:.75rem 0;min-width:0}
+    #scopeDialog .scope-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.6rem}
+    #scopeDialog output{display:block;overflow-wrap:anywhere;margin:.35rem 0;color:#bad8e9}
+    #scopeDialog dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .7rem;margin:.4rem 0} #scopeDialog dd{margin:0;overflow-wrap:anywhere}
     #scopeDialog::backdrop{background:#0009}
 </style>
 </head>
@@ -199,22 +205,33 @@
         <button id="recoverTelescopeLink">Recover Telescope Link</button>
           <button id="scopeSettings">Select telescope…</button>
           <dialog id="scopeDialog" aria-labelledby="scopeTitle">
-            <h3 id="scopeTitle">Telescope connection</h3>
-            <label>Saved telescope <select id="scopeSelect"></select></label>
-            <button id="useScope">Use selected telescope</button>
-            <details><summary>Add a telescope</summary>
-              <button id="findScopes">Search connected networks</button>
-              <select id="discoveredScopes" aria-label="Discovered telescopes"></select>
-              <label>Name <input id="scopeName" maxlength="80"></label>
-              <label>Host <input id="scopeHost" inputmode="decimal"></label>
-              <label>Port <input id="scopePort" type="number" value="2000" min="1" max="65535"></label>
-              <label>Transport <select id="scopeTransport"><option value="legacy-wifly">Legacy WiFly</option><option value="direct-aux">Direct AUX (modern Wi-Fi)</option></select></label>
-              <button id="saveScope">Save telescope</button>
-            </details>
-            <details id="pollingMenu"><summary>Bridge keep-alive and position polling</summary>
+            <h3 id="scopeTitle">Telescope connection settings</h3>
+            <fieldset><legend>Active Control Bridge</legend>
+              <dl id="scopeCapabilities"></dl>
+              <button id="refreshScopeStatus">Refresh status</button>
+            </fieldset>
+            <fieldset><legend>Detected modules</legend>
+              <div class="scope-grid"><label>Search network<select id="scopeNetwork"><option value="auto">Connected networks</option><option value="infrastructure">Infrastructure LAN</option><option value="direct">Direct SkyQLink Wi-Fi</option></select></label>
+              <label>Search port<input id="scanPort" type="number" min="1" max="65535" value="2000"></label></div>
+              <div class="scope-actions"><button id="findScopes">Search for modules</button></div>
+              <label>Module<select id="discoveredScopes"></select></label>
+              <output id="moduleDetails"></output><output id="scanResult" aria-live="polite"></output>
+              <button id="loadModule">Use module in profile</button>
+            </fieldset>
+            <fieldset><legend>Connection profile</legend>
+              <label>Saved telescope<select id="scopeSelect"></select></label>
+              <div class="scope-grid">
+                <label>Profile name<input id="scopeName" maxlength="80" required></label>
+                <label>Communications profile<select id="scopeTransport"><option value="">Choose profile…</option><option value="legacy-wifly">SkyQLink · legacy WiFly</option><option value="direct-aux">Celestron module · direct AUX</option></select></label>
+                <label>Telescope IP address<input id="scopeHost" inputmode="decimal" required></label>
+                <label>Telescope port<input id="scopePort" type="number" value="2000" min="1" max="65535" required></label>
+              </div>
+              <div class="scope-actions"><button id="saveScope">Save changes</button><button id="useScope">Connect to saved profile</button></div>
+            </fieldset>
+            <details id="pollingMenu"><summary>Persistent telescope connection and polling</summary>
               <fieldset id="pollingControls" disabled>
-                <label><span><input type="checkbox" id="scopeHeartbeat"> Keep connection alive / heartbeat</span></label>
-                <label>Quiet interval (seconds)<input id="scopeQuiet" type="number" min="1" max="300" step="any"></label>
+                <label><span><input type="checkbox" id="scopeHeartbeat"> Persistent telescope connection (Bridge heartbeat)</span></label>
+                <label>Maximum idle time (1–2 seconds)<input id="scopeQuiet" type="number" min="1" max="2" step="any"></label>
                 <label><span><input type="checkbox" id="scopeMonitor"> Position polling / recording</span></label>
                 <label>Polling interval (seconds)<input id="scopeInterval" type="number" min="0.2" max="300" step="any"></label>
                 <button id="applyPolling">Apply to active Bridge</button><button id="resetPolling">Restore Bridge defaults</button>
@@ -1021,12 +1038,12 @@
       document.getElementById('headingHelp').textContent = headingDrawing ? 'Drag toward the direction the target is traveling.' :
         (data.heading_hint ? 'Starting direction set.' : (headingButton.disabled ? 'Available with a selected target and vector tracking stopped.' : ''));
       const precisionDistance=document.getElementById('precisionDistance');
-      precisionDistance.hidden=!(data.precision?.enabled && hil.enabled && data.state==='LOCKED'
+      precisionDistance.hidden=!(data.precision?.enabled && data.state==='LOCKED'
         && Number.isFinite(data.error_x_px) && Number.isFinite(data.error_y_px));
       if(!precisionDistance.hidden){
         const distance=Math.hypot(data.error_x_px,data.error_y_px), radius=data.precision.jitter_px;
         precisionDistance.textContent='Precision Track · '+distance.toFixed(1)+' px from aim · '+
-          radius+' px radius · '+(distance<=radius?'inside radius':'outside radius');
+          radius+' px radius · '+(distance<=radius?'inside radius':'outside radius')+(hil.enabled?'':' · tracking paused');
       }
       const motionReadout = document.getElementById('vectorMotionStatus');
       const observation = hil.observed_target_motion;
@@ -1496,19 +1513,66 @@
       if(!response.ok)throw new Error(data.detail||'Telescope request failed');
       return data;
     }
-    let scopeCatalog=[],foundScopes=[],runningScope,scopeLink;
-    function describeScope(){
-      const scope=scopeCatalog.find(s=>s.id===scopeEl('scopeSelect').value);
-      scopeEl('useScope').disabled=!scope||scope.id===runningScope;
-      if(scope)scopeEl('scopeStatus').textContent=(scope.id===runningScope?(scopeLink?.telescope_upstream_state||'Current telescope')+' · ':'Saved telescope · ')+scope.transport+' · '+scope.host+':'+scope.port;
+    let scopeCatalog=[], scannedModules=[], foundScopes=[], runningScope, scopeLink={}, moduleMac=null;
+    const appendFact=(list,label,value)=>{
+      if(value===null||value===undefined||value==='')return;
+      const dt=document.createElement('dt'), dd=document.createElement('dd');
+      dt.textContent=label;dd.textContent=value;list.append(dt,dd);
+    };
+    function drawModules(){
+      const running=scopeCatalog.find(s=>s.id===runningScope);
+      foundScopes=[...scannedModules];
+      if(running && scopeLink.verified_proxy && scopeLink.scope_profile_id===runningScope && scopeLink.ready &&
+          !foundScopes.some(m=>m.ip===running.host && m.port===running.port)){
+        foundScopes.unshift({ip:running.host,port:running.port,module_type:'Active telescope via Bridge',
+          transport:scopeLink.transport,observed_mac:running.mac,
+          verification_note:'Bridge owns the telescope connection. Upstream feedback: '+scopeLink.telescope_upstream_state});
+      }
+      const menu=scopeEl('discoveredScopes'), previous=menu.selectedOptions[0]?.text;
+      menu.replaceChildren(...foundScopes.map((m,i)=>new Option((m.module_type||'AUX endpoint')+' · '+m.ip+':'+m.port,String(i))));
+      if(!foundScopes.length)menu.add(new Option('Search for modules',''));
+      const same=[...menu.options].find(o=>o.text===previous);if(same)menu.value=same.value;
+      showModule();
     }
-    async function loadScopes(preferred){
-      const data=await scopeRequest('profiles');scopeCatalog=data.profiles;runningScope=data.running;scopeLink=data.link;
-      const select=scopeEl('scopeSelect');select.replaceChildren(...scopeCatalog.map(s=>new Option(s.name,s.id)));
-      select.value=preferred||runningScope;describeScope();
+    function showModule(){
+      const m=foundScopes[scopeEl('discoveredScopes').selectedIndex];
+      scopeEl('loadModule').disabled=!m || m.endpoint_kind==='software_proxy';
+      scopeEl('moduleDetails').textContent=m?[m.recommended_profile,m.module_version,m.observed_mac,m.interface,
+        ...Object.entries(m.motor_versions||{}).map(([axis,v])=>axis+' firmware '+v),m.verification_note].filter(Boolean).join(' · '):'';
+    }
+    function showProfile(){
+      const key=scopeEl('scopeSelect').value, saved=scopeCatalog.find(s=>s.id===key);
+      const p=saved?.pending||saved||{};
+      scopeEl('scopeName').value=p.name||'';scopeEl('scopeHost').value=p.host||'';
+      scopeEl('scopePort').value=p.port||2000;scopeEl('scopeTransport').value=p.transport||'';
+      moduleMac=p.mac||null;
+      scopeEl('useScope').disabled=!saved||(key===runningScope&&!saved.pending);
+      scopeEl('useScope').textContent=saved?.pending?'Apply saved changes and reconnect':'Connect to saved profile';
+      scopeEl('scopeStatus').textContent=saved?.pending?'Changes saved. Apply to reconnect.':'';
+    }
+    async function loadScopes(preferred,refreshOnly=false){
+      const data=await scopeRequest('profiles');scopeCatalog=data.profiles;runningScope=data.running;scopeLink=data.link||{};
+      const list=scopeEl('scopeCapabilities');list.replaceChildren();
+      appendFact(list,'Bridge',scopeLink.verified_proxy?scopeLink.version:'Status unavailable');
+      appendFact(list,'Active telescope',scopeCatalog.find(s=>s.id===runningScope)?.name);
+      appendFact(list,'Upstream',[(scopeLink.telescope_upstream_endpoint||''),scopeLink.telescope_upstream_state].filter(Boolean).join(' · '));
+      appendFact(list,'Relay / management',scopeLink.verified_proxy?data.bridge_host+':'+scopeLink.data_port+' / '+scopeLink.management_port:null);
+      const pos=scopeLink.cached_positions||{};
+      appendFact(list,'Encoder replies',[['16','AZ'],['17','EL']].map(([key,label])=>label+' '+(Number.isFinite(pos[key]?.age_seconds)?pos[key].age_seconds.toFixed(1)+' s old':'awaiting reply')).join(' · '));
+      const polling=scopeLink.background_reads;
+      appendFact(list,'Persistent connection',scopeLink.transport==='legacy-wifly'&&polling?
+        (polling.heartbeat_enabled?'On · '+polling.heartbeat_interval+' s quiet interval':'Off'):'Unavailable for this connection');
+      scopeEl('pollingMenu').hidden=scopeLink.transport==='direct-aux';
+      if(!refreshOnly){
+        const menu=scopeEl('scopeSelect');
+        menu.replaceChildren(...scopeCatalog.map(p=>new Option(p.name+(p.id===runningScope?' (active)':''),p.id)),new Option('New telescope profile…',''));
+        menu.value=preferred??runningScope;showProfile();
+      }
+      drawModules();
     }
     const scopeError=e=>scopeEl('scopeStatus').textContent=e.message;
     scopeEl('scopeSettings').onclick=()=>{scopeEl('scopeDialog').showModal();loadScopes().catch(scopeError);};
+    scopeEl('refreshScopeStatus').onclick=()=>loadScopes(undefined,true).catch(scopeError);
     let pollingProfile;
     const pollingControls=scopeEl('pollingControls'), pollingStatus=scopeEl('pollingStatus');
     function showPolling(values){
@@ -1542,7 +1606,7 @@
           await new Promise(resolve=>setTimeout(resolve,1000));
           const actual=await readPolling();
           if(Object.keys(requested).every(k=>actual[k]===requested[k])){
-            showPolling(actual);pollingStatus.textContent='Active Bridge confirmed these settings.';return;
+            showPolling(actual);await loadScopes(undefined,true);pollingStatus.textContent='Active Bridge confirmed these settings.';return;
           }
         }
         pollingStatus.textContent='Saved. Reopen this menu to check what the Bridge has applied.';
@@ -1551,23 +1615,43 @@
     scopeEl('applyPolling').onclick=()=>applyPolling(false);
     scopeEl('resetPolling').onclick=()=>applyPolling(true);
     scopeEl('closeScopes').onclick=()=>scopeEl('scopeDialog').close();
-    scopeEl('scopeSelect').onchange=describeScope;
+    scopeEl('scopeSelect').onchange=showProfile;
     scopeEl('useScope').onclick=async()=>{try{
-      const result=await scopeRequest('select',{id:scopeEl('scopeSelect').value});scopeEl('scopeStatus').textContent=result.message;
+      const result=await scopeRequest('select',{id:scopeEl('scopeSelect').value});
+      scopeEl('scopeStatus').textContent=result.message;
     }catch(e){scopeError(e);}};
     scopeEl('findScopes').onclick=async()=>{try{
-      scopeEl('findScopes').disabled=true;scopeEl('scopeStatus').textContent='Searching with the Control Bridge…';
-      const data=await scopeRequest('discover',{});foundScopes=(data.matches||[]).filter(s=>s.endpoint_kind!=='software_proxy');
-      scopeEl('discoveredScopes').replaceChildren(new Option('Select a discovery',''),...foundScopes.map((s,i)=>new Option((s.module_type||'Celestron')+' · '+s.ip,String(i))));
-      scopeEl('scopeStatus').textContent=data.error||foundScopes.length+' telescope(s) identified.';
-    }catch(e){scopeError(e);}finally{scopeEl('findScopes').disabled=false;}};
-    scopeEl('discoveredScopes').onchange=()=>{const value=scopeEl('discoveredScopes').value;if(!value)return;
-      const s=foundScopes[Number(value)];scopeEl('scopeName').value=s.module_type||'Celestron';
-      scopeEl('scopeHost').value=s.ip;scopeEl('scopePort').value=s.port||2000;scopeEl('scopeTransport').value=s.endpoint_kind==='physical_wifly'?'legacy-wifly':'direct-aux';};
-    scopeEl('saveScope').onclick=async()=>{try{const host=scopeEl('scopeHost').value.trim(),port=Number(scopeEl('scopePort').value),transport=scopeEl('scopeTransport').value;
-      const result=await scopeRequest('profiles',{name:scopeEl('scopeName').value,host,port,transport,mac:foundScopes.find(s=>s.ip===host)?.observed_mac});
-      const saved=result.profiles.find(s=>s.id!=='installed'&&s.host===host&&s.port===port&&s.transport===transport);
-      await loadScopes(saved?.id);
+      if(!scopeEl('scanPort').reportValidity())return;
+      scopeEl('findScopes').disabled=true;scopeEl('scanResult').textContent='Searching with the Bridge…';
+      const report=await scopeRequest('discover',{mode:scopeEl('scopeNetwork').value,port:scopeEl('scanPort').valueAsNumber});
+      scannedModules=report.matches||[];drawModules();
+      scopeEl('scanResult').textContent=report.error||report.no_match_reason||
+        (scannedModules.length+' identified by discovery · '+(report.networks_checked||[]).join(', ')+(report.timed_out?' · search timed out':''));
+    }catch(e){scopeEl('scanResult').textContent=e.message;}finally{scopeEl('findScopes').disabled=false;}};
+    scopeEl('discoveredScopes').onchange=showModule;
+    scopeEl('loadModule').onclick=()=>{
+      const m=foundScopes[scopeEl('discoveredScopes').selectedIndex];if(!m||m.endpoint_kind==='software_proxy')return;
+      const existing=scopeCatalog.find(p=>p.host===m.ip&&p.port===m.port);
+      scopeEl('scopeSelect').value=existing?.id||'';showProfile();
+      scopeEl('scopeHost').value=m.ip;scopeEl('scopePort').value=m.port;
+      if(!existing)scopeEl('scopeName').value=m.module_type||'Telescope';
+      scopeEl('scopeTransport').value=m.transport||({'SkyQLink':'legacy-wifly','Celestron module':'direct-aux'}[m.recommended_profile])||existing?.transport||'';
+      moduleMac=m.observed_mac||existing?.mac||null;
+    };
+    for(const key of ['scopeHost','scopeName','scopePort','scopeTransport']){
+      scopeEl(key).oninput=()=>{
+        if(key==='scopeHost')moduleMac=null;
+        scopeEl('useScope').disabled=true;
+        scopeEl('scopeStatus').textContent='Save your changes before connecting.';
+      };
+    }
+    scopeEl('saveScope').onclick=async()=>{try{
+      if(!['scopeName','scopeHost','scopePort'].every(id=>scopeEl(id).reportValidity()))return;
+      const id=scopeEl('scopeSelect').value,host=scopeEl('scopeHost').value.trim(),port=scopeEl('scopePort').valueAsNumber,transport=scopeEl('scopeTransport').value;
+      if(!transport)throw new Error('Choose a communications profile for this module.');
+      const result=await scopeRequest('profiles',{id,name:scopeEl('scopeName').value.trim(),host,port,transport,mac:moduleMac});
+      const saved=result.profiles.find(p=>id?p.id===id:p.host===host&&p.port===port&&p.transport===transport);
+      await loadScopes(saved?.id);if(!saved?.pending)scopeEl('scopeStatus').textContent='Profile saved.';
     }catch(e){scopeError(e);}};
     document.getElementById('startSecondaryCamera').onclick=()=>{
       const setting=document.getElementById('cameraSetting').value;

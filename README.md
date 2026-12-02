@@ -21,6 +21,8 @@ azimuth/elevation feedback and optical tracking active.*
 
 Calibration can measure both backlash directions during an azimuth, elevation or combined run. The profile records the image dimensions and slew level for each new axis measurement. Verify compares signed image displacement per encoder degree and reports the direction and scale differences. See the [user guide](docs/USER-GUIDE.md) for the controls and the [hardware checkpoint](DEVELOPMENT-RESUME.md) for test results.
 
+**Select telescope** shows the active Bridge, telescope endpoint and encoder reply ages. Search for modules or save a named IP, port and connection profile. The legacy WiFly Bridge owns its persistent connection and supplies a heartbeat after two seconds of idle time by default. The dashboard can change it while running. [Telescope setup and controls](docs/USER-GUIDE.md)
+
 ## Project status
 
 The system is functioning end to end on a Raspberry Pi 3B+/pi-top development

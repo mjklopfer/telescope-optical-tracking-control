@@ -976,3 +976,7 @@ have separate implementation and acceptance steps below.
   rule instead.
 
 - Evaluate timestamped short-window motion differences on reduced-size copies of ring frames. Compare motion estimates with unblended centroid measurements during shake, diagonal motion and reacquisition, including the CPU and memory cost on a Pi 3B+.
+
+### Persistent link acceptance
+
+Record Bridge outbound AUX timestamps and both encoder reply ages during idle, tracking, a return to idle and a dashboard reconnect on a joined telescope. Verify the existing idle heartbeat takes over at the configured interval, ordinary traffic suppresses redundant queries, and the Bridge retains upstream ownership through client transitions. Include a sustained run and measure the final optical centroid distance against the selected precision radius.

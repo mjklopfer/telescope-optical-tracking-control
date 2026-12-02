@@ -2131,6 +2131,11 @@ class VisionDashboardEngine:
         except (OSError, ValueError, json.JSONDecodeError):
             return {}
 
+    @staticmethod
+    def _bridge_owns_persistent_link(bridge):
+        return bool(bridge.get('verified_proxy') and bridge.get('management_reachable')
+                    and (bridge.get('background_reads') or {}).get('heartbeat_enabled'))
+
     def _bridge_monitor(self):
         while not self.stop_event.is_set():
             if self.hil_route_target and not self.bridge_service_restart_in_progress:
@@ -2166,6 +2171,13 @@ class VisionDashboardEngine:
                         self.bridge_status.get('verified_proxy') and
                         self.bridge_status.get('telescope_upstream_state') in
                         ('connecting', 'unreachable'))
+                    if (self._bridge_owns_persistent_link(self.bridge_status)
+                            and status.get('connection') == 'live'
+                            and self.bridge_status.get('telescope_upstream_state') in ('stale', 'unknown')):
+                        self.bridge_service_restart_result = 'Bridge is polling the telescope; awaiting upstream encoder replies.'
+                        self.bridge_feedback_stale_since = None
+                        self.stop_event.wait(2.)
+                        continue
                     if persistent_upstream_wait:
                         endpoint = self.bridge_status.get(
                             'telescope_upstream_endpoint') or 'configured endpoint'
@@ -2314,6 +2326,8 @@ class VisionDashboardEngine:
                         'retrying the telescope upstream. The dashboard did '
                         'not restart the Bridge; it will reconnect its motor '
                         'client after the upstream is verified.')
+                elif self._bridge_owns_persistent_link(bridge):
+                    self.bridge_service_restart_result = 'Bridge connection retained; waiting for telescope replies.'
                 else:
                     self.bridge_service_restart_result = (
                         'Dashboard client reconnect did not restore both encoders; '
@@ -2322,6 +2336,9 @@ class VisionDashboardEngine:
                         automatic=True, resume_tracking=resume_tracking,
                         selection_generation=selection_generation)
             except (ConnectionError, RuntimeError, ValueError) as error:
+                if self._bridge_owns_persistent_link(self._poll_bridge_management(force=True)):
+                    self.bridge_service_restart_result = f'Dashboard client will retry. Bridge heartbeat remains active. {error}'
+                    return
                 self.bridge_service_restart_result = (
                     f'Dashboard client recovery failed: {error}; escalating '
                     'to a Control Bridge restart.')
@@ -3033,13 +3050,13 @@ class VisionDashboardEngine:
                                   axes=None, verify=False, fine_tune=False,
                                   advanced_fine_tune=False, measure_backlash=False):
         """Reconnect stale motor feedback, then perform the requested action."""
-        if not self.hil_controller:
+        if not self.hil_controller and not self.hil_host:
             raise ValueError('Motor control was not configured at launch')
         if self.hil_link_action_thread and self.hil_link_action_thread.is_alive():
             return
         if action == 'learn' and not self.last_selected:
             raise ValueError('Lock a stable visible feature before learning the mapping')
-        if self.hil_controller.status().get('connection') == 'live':
+        if self.hil_controller and self._motor_feedback_confirmed(self.hil_controller.status()):
             if action == 'enable':
                 self.set_hil_enabled(True)
             else:
@@ -3056,10 +3073,12 @@ class VisionDashboardEngine:
 
         def worker():
             try:
-                self.reconnect_bridge_client()
+                if not (self.bridge_client_recovery_in_progress or self.bridge_service_restart_in_progress):
+                    self.reconnect_bridge_client()
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline and not self.hil_link_action_cancel.is_set():
-                    if self.hil_controller.status().get('connection') == 'live':
+                    controller = self.hil_controller
+                    if controller and self._motor_feedback_confirmed(controller.status()):
                         if action == 'enable':
                             with self.lock:
                                 if (selection_generation == self.target_selection_generation
@@ -9469,9 +9488,11 @@ def create_app(engine, static_directory=None):
 
     @app.get('/api/telescope/profiles')
     def scope_profiles():
-        return dict(profile_call('list'), running=engine.scope_profile_id,
-                    link={key: engine.bridge_status.get(key) for key in
-                          ('telescope_upstream_state', 'telescope_upstream_endpoint', 'ready')})
+        return dict(profile_call('list'), running=engine.scope_profile_id, bridge_host=engine.hil_host,
+                    link={key: engine.bridge_status.get(key) for key in (
+                        'management_reachable', 'verified_proxy', 'version', 'data_port', 'management_port',
+                        'scope_profile_id', 'transport', 'background_reads', 'background_read_defaults',
+                        'telescope_upstream_state', 'telescope_upstream_endpoint', 'cached_positions', 'ready')})
 
     @app.get('/api/telescope/polling')
     def scope_polling():
@@ -9488,15 +9509,30 @@ def create_app(engine, static_directory=None):
             raise HTTPException(status_code=409, detail='Wait for the active legacy Bridge to report its polling controls')
         if 'settings' not in message or message.get('profile') != engine.scope_profile_id:
             raise HTTPException(status_code=400, detail='Reopen Bridge polling for the current telescope')
-        profile_call('polling', engine.scope_profile_id, json.dumps(message['settings']))
-        return {'requested': message['settings'] or state['background_read_defaults']}
+        requested = message['settings']
+        defaults = state['background_read_defaults']
+        if requested is None and defaults['heartbeat_interval'] > 2.:
+            # A running older Pi launcher still reports its original five-second default.
+            requested = dict(defaults, heartbeat_enabled=True, heartbeat_interval=2.)
+        if requested is not None:
+            if not isinstance(requested, dict) or not isinstance(requested.get('heartbeat_interval'), (float, int)):
+                raise HTTPException(status_code=400, detail='Enter a numeric Bridge idle interval')
+            if not 1. <= requested['heartbeat_interval'] <= 2.:
+                raise HTTPException(status_code=400, detail='Choose a Bridge idle interval between 1 and 2 seconds')
+        profile_call('polling', engine.scope_profile_id, json.dumps(requested))
+        return {'requested': requested or defaults}
 
     @app.post('/api/telescope/discover')
-    def discover_scopes():
-        return profile_call('discover')
+    def discover_scopes(message: dict = None):
+        options = message or {}
+        return profile_call('discover', str(options.get('mode', 'auto')), str(options.get('port', 2000)))
 
     @app.post('/api/telescope/profiles')
     def save_scope(message: dict):
+        if message.get('id'):
+            fields = {k: message.get(k) for k in ('name', 'host', 'port', 'transport', 'mac')}
+            profile_call('edit', str(message['id']), json.dumps(fields))
+            return profile_call('list')
         args = [str(message.get(k, '')) for k in ('name', 'host', 'port', 'transport')]
         if message.get('mac'):
             args.append(str(message['mac']))
@@ -9509,7 +9545,7 @@ def create_app(engine, static_directory=None):
         catalog = profile_call('list')
         if not any(item['id'] == key for item in catalog['profiles']):
             raise HTTPException(status_code=400, detail='Unknown telescope profile')
-        if key == catalog['active']:
+        if key == catalog['active'] and not any(p.get('pending') for p in catalog['profiles'] if p['id'] == key):
             return {'message': 'This telescope is already selected.'}
         with engine.lock:
             if (engine.hil_enabled or (engine.hil_controller and engine.hil_controller.status().get('motion') == 'manual_jog') or

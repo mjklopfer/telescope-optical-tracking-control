@@ -1037,6 +1037,23 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('will not restart it',
                       engine.bridge_service_restart_result)
 
+    def test_persistent_heartbeat_retains_live_bridge_while_positions_age(self):
+        engine = VisionDashboardEngine(source='synthetic', hil_host='127.0.0.1', hil_route_target=None)
+        engine.hil_controller = MagicMock()
+        engine.hil_controller.status.return_value = dict(connection='live', feedback_live=False)
+        engine.bridge_status = dict(management_reachable=True, verified_proxy=True,
+                                    telescope_upstream_state='stale',
+                                    background_reads=dict(heartbeat_enabled=True))
+        engine._poll_bridge_management = MagicMock(return_value=engine.bridge_status)
+        engine.bridge_feedback_stale_since = 0
+        engine._start_bridge_client_recovery = MagicMock()
+        engine.restart_bridge_service = MagicMock()
+        engine.stop_event.wait = MagicMock(side_effect=lambda seconds: engine.stop_event.set())
+        engine._bridge_monitor()
+        engine._start_bridge_client_recovery.assert_not_called()
+        engine.restart_bridge_service.assert_not_called()
+        self.assertIn('awaiting upstream encoder replies', engine.bridge_service_restart_result)
+
     def test_bridge_monitor_bypasses_long_cooldown_for_disconnected_client_when_upstream_fresh(self):
         engine = VisionDashboardEngine(
             source='synthetic', hil_host='127.0.0.1',
