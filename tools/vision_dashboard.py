@@ -3174,8 +3174,8 @@ class VisionDashboardEngine:
         if mode not in ('stop', 'predictive-coast', 'return-last-lock'):
             raise ValueError('Select Stop, Predictive coast, or Return to last lock')
         coast_seconds = float(coast_seconds)
-        if coast_seconds not in (.25, .5, 1, 2, 3, 5):
-            raise ValueError('Predictive coast must be 0.25, 0.5, 1, 2, 3, or 5 seconds')
+        if coast_seconds not in (.25, .5, .75, 1, 2, 3, 5):
+            raise ValueError('Predictive coast must be 0.25, 0.5, 0.75, 1, 2, 3, or 5 seconds')
         self.hil_loss_mode = mode
         self.hil_coast_seconds = coast_seconds
 
@@ -7897,7 +7897,10 @@ class VisionDashboardEngine:
 
     def _resolve_optical_lock(self, selected, now):
         """Called under the frame lock, once per observation, before motor dispatch."""
-        if selected is None:
+        # Keep the last credible precision samples over a short identity check.
+        # No rejected frame enters the median. A longer gap starts a new filter.
+        if (self.optical_last_seen is None or
+                now - self.optical_last_seen > min(.75, self.hil_coast_seconds)):
             self.precision_samples.clear()
         if self.optical_selection_expired:
             return None
@@ -7906,6 +7909,9 @@ class VisionDashboardEngine:
             self._expire_optical_lock()
             return None
         if selected is not None:
+            if deadline is not None and self.optical_last_seen is not None:
+                self._audit('optical_lock_reacquired', gap_seconds=now - self.optical_last_seen,
+                            coast_seconds=self.hil_coast_seconds, motor_requested=self.hil_enabled)
             if self.optical_last_seen is not None and deadline is None and now > self.optical_last_seen:
                 self.optical_frame_periods.append(now - self.optical_last_seen)
             self._cancel_optical_loss_timer()
@@ -8162,20 +8168,28 @@ class VisionDashboardEngine:
                             self.hil_last_visible_target = (target_now, azimuth, elevation)
                             target = (azimuth, elevation)
                         elif (not dispatch_due and self.motion_coordination == 'vector'
-                              and self.hil_last_visible_target and self.hil_target_rate):
+                              and self.hil_last_visible_target and self.hil_current_target):
                             # Measure the coast timeout from the last credible
                             # camera frame, even between command dispatches.
                             self.hil_last_visible_target = (target_now, *self.hil_last_visible_target[1:])
                         if feedback_live:
                             self.hil_error = None
                     elif (self.hil_loss_mode == 'predictive-coast'
-                          and self.hil_last_visible_target and self.hil_target_rate
+                          and self.hil_last_visible_target and self.hil_current_target
+                          and (self.hil_target_rate or self.motion_coordination == 'vector')
                           and target_now - self.hil_last_visible_target[0] <= self.hil_coast_seconds):
                         lost_for = target_now - self.hil_last_visible_target[0]
                         _seen, last_azimuth, last_elevation = self.hil_last_visible_target
-                        target = ((last_azimuth + self.hil_target_rate['azimuth_deg_s'] * lost_for) % 360,
-                                  last_elevation + self.hil_target_rate['elevation_deg_s'] * lost_for)
-                        self.hil_error = f'Predictive coast active for {lost_for:.2f}s; awaiting selected track.'
+                        slow_goto = self.hil_current_target.get('slow_goto', False)
+                        if self.hil_target_rate:
+                            target = ((last_azimuth + self.hil_target_rate['azimuth_deg_s'] * lost_for) % 360,
+                                      last_elevation + self.hil_target_rate['elevation_deg_s'] * lost_for)
+                            self.hil_error = f'Predictive coast active for {lost_for:.2f}s; awaiting selected track.'
+                        else:
+                            # A stationary object's drift is zero even while the
+                            # mount is centering it. Finish the last finite move.
+                            target = (last_azimuth, last_elevation)
+                            self.hil_error = f'Finishing last centering step during reacquisition ({lost_for:.2f}s).'
                     elif self.hil_loss_mode == 'return-last-lock' and self.hil_last_locked_marker:
                         if self.hil_return_started is None:
                             self.hil_return_started = target_now

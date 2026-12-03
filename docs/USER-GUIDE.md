@@ -89,7 +89,7 @@ bounded to 1–5 seconds and at least the chosen coast interval. At 0.7 seconds
 per processed frame this gives 4.2 seconds to confirm the original feature.
 After a recent mount command, a wider search can recover a displaced patch
 when surrounding textured features also support the shift. With **Predictive coast**, the mount
-continues along the last credible drift for at most the selected motor coast interval when a rate estimate is available. The camera can keep searching until the optical deadline. The dashed amber box shows where the camera is looking.
+continues along the last credible drift for at most the selected motor coast interval. During a coordinated centering move on a stationary feature, the mount can finish its last finite step at the same speed setting. The **0.75 s** option tolerates short gaps during the approach. The camera can keep searching until the optical deadline. The dashed amber box shows where the camera is looking. The audit log records the identity check at the start of a gap and its duration when lock returns.
 While vector tracking is armed, the feature tracker searches
 for the original patch along the short path from its trusted position to its
 expected position. It requires two consistent matches and rejects competing

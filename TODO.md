@@ -84,6 +84,7 @@ have separate implementation and acceptance steps below.
   transform the matrix explicitly. Never infer pixel scale from width alone.
 
 - [ ] Repeat the [December 2 precision test](artifacts/tracking-tuning/precision-20261202.md) from fresh offsets and both approach directions. Record time to enter the selected ring, fraction inside during the hold, reacquisition and overshoot. Repeat on moving sky targets and with tripod shake filtering enabled before treating this single-field result as general acceptance.
+- [ ] Evaluate a buffer-assisted centroid check during slews. The December 3 streetlight run produced 25 identity checks with valid template frames after a single selection. Record the capture sequence gap and innovation for each check. When a raw frame exists between the last trusted observation and the current candidate, test matching the same local patch in that intermediate frame. Keep steering from the newest confirmed frame. Compare time spent reacquiring, wrong-feature acceptance and processing latency against the 0.75 s coast trial.
 - [ ] **P0 — validate the now-persistent motor/encoder recovery path under
   sustained tracking.** The November 30 implementation added a Bridge
   supervisor whose TCP 3000 management endpoint remains available while the

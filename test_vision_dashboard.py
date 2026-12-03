@@ -2820,6 +2820,44 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertTrue(engine.hil_enabled)
         self.assertFalse(engine.optical_selection_expired)
 
+    def test_static_precision_intercept_continues_finite_move_across_rejected_frames(self):
+        engine = VisionDashboardEngine(source='synthetic', width=640, height=480)
+        engine.hil_controller = MagicMock()
+        engine.set_hil_loss_behavior('predictive-coast', .75)
+        engine.hil_enabled = True
+        engine.set_precision_track(True, 3., False)
+        engine.hil_controller.status.return_value = {
+            'connection': 'live', 'feedback_live': True, 'armed': True,
+            'motion': 'target_sent', 'local_reference_set': True,
+            'positions': {'Azimuth': {'reference_degrees': 180., 'age_seconds': .04},
+                          'Elevation': {'reference_degrees': 0., 'age_seconds': .04}}}
+        engine.hil_display_span_degrees = .5
+        detection = engine._feature_detection((405, 220, 40, 40))
+        def frame(selected, now):
+            with engine.frame_ready, patch('tools.vision_dashboard.time.monotonic', return_value=now):
+                return engine._hil_update(engine._resolve_optical_lock(selected, now), 640, 480)
+        with patch('tools.vision_dashboard.threading.Timer'):
+            for now in (10., 10.08, 10.16):
+                frame(detection, now)
+            original = engine.hil_controller.submit.call_args
+            self.assertTrue(original[1]['slow'])
+            self.assertIsNone(engine.hil_target_rate)
+            samples = list(engine.precision_samples)
+            engine.hil_controller.reset_mock()
+            frame(None, 10.22)
+            self.assertEqual(list(engine.precision_samples), samples)
+            frame(None, 10.33)
+            coast = engine.hil_controller.submit.call_args
+            self.assertEqual(coast[0][:2], original[0][:2])
+            self.assertTrue(coast[1]['slow'])
+            frame(None, 10.84)
+            frame(detection, 10.86)
+            engine.hil_controller.freeze.assert_not_called()
+            frame(None, 11.62)
+            engine.hil_controller.freeze.assert_called_once()
+            self.assertTrue(engine.hil_enabled)
+            self.assertFalse(engine.precision_samples)
+
     def test_slow_camera_can_recover_after_motor_coast_ends(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_controller = MagicMock()

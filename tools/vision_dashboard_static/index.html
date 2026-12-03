@@ -555,7 +555,7 @@
 </div>
 <div data-tuning-page="loss" hidden>
           <label>When optical lock is lost<select id="liveLossMode"><option value="stop">Stop and search at current position</option><option value="return-last-lock" selected>Return to last confirmed encoder position</option><option value="predictive-coast">Predictive coast, then Stop</option></select></label>
-          <label>Motor loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
+          <label>Motor loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="0.75">0.75 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
           <button id="liveLossApply">Apply lost-lock settings</button>
 
 
@@ -667,7 +667,7 @@
         </label>
         <label>Target-loss behavior
           <div class="row"><select id="hilLossMode"><option value="stop">Stop and reacquire</option><option value="predictive-coast">Predictive coast, then Stop</option></select>
-            <select id="hilCoast"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s — aggressive</option></select>
+            <select id="hilCoast"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="0.75">0.75 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s — aggressive</option></select>
             <button id="hilLossButton">Apply while output is OFF</button></div>
         </label>
         <label>Initial slow-object trajectory feed-forward
