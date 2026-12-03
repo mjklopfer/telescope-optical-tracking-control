@@ -9,6 +9,8 @@ The lab benchmarks camera transport independently. For results with a selected f
 
 ## Architecture
 
+For a display-only view while the dashboard owns the camera, serve the preview page from the Pi with `python3 -m http.server 8010 --directory tools/camera_capture_view` from the repository root. Open port 8010 in the browser. The page uses the running dashboard's preview on port 8000 and reconnects after an interruption. The standalone capture tests below use port 8010 when the display server is stopped.
+
 One producer thread owns the camera and continuously reads frames into a small,
 bounded in-memory buffer. Preview reads the newest frame. A separate recorder drains retained frames in sequence into FFmpeg using lossless FFV1 in Matroska. The status fields `recorded_frames`, `recording_skipped` and `recording_error` distinguish delivered frames, buffer overruns and writer failures.
 

@@ -430,20 +430,13 @@ class PositionController:
                 time.sleep(interval)
         self.event('stops_sent', passes=passes, interval_seconds=interval)
 
-    def send_target(self, axis, encoder, *, slow=False):
-        """Transmit one finite position target without blocking on its ACK.
-
-        The motor controller normally acknowledges finite GoTo commands, but the
-        acknowledgement can be delayed or absent under load. Waiting for the
-        azimuth acknowledgement before transmitting elevation starves the second
-        axis and turns one missed ACK into a three-second control stall. Both
-        targets are therefore sent promptly; later asynchronous encoder samples
-        provide observational motion confirmation.
-        """
-        packet = target_packet(axis, encoder, slow=slow)
-        self.sock.sendall(packet)
-        self.event('target_tx', axis=axis, command=packet[4], encoder=encoder,
-                   hex=packet.hex(), acknowledgement_required=False)
+    def send_targets(self, axes, encoders, *, slow=False):
+        """Submit changed axes in one TCP write, with one valid AUX frame per axis."""
+        packets = [target_packet(axis, encoders[axis], slow=slow) for axis in axes]
+        self.sock.sendall(b''.join(packets))
+        for axis, packet in zip(axes, packets):
+            self.event('target_tx', axis=axis, command=packet[4], encoder=encoders[axis],
+                       hex=packet.hex(), acknowledgement_required=False)
 
     def send_runtime_request(self, axis, command, data=b''):
         """Transmit a runtime AUX request and return immediately.
@@ -800,13 +793,11 @@ class PositionController:
                                                sequence=target['sequence'],
                                                encoders=dict(target['encoders']))
                             if changed_axes:
-                                for axis in changed_axes:
-                                    if (not self.armed or self.stop_event.is_set()
-                                            or time.time() - target['utc'] > target['ttl']):
-                                        self.send_stops()
-                                        break
-                                    self.send_target(axis, target['encoders'][axis], slow=target['slow'])
+                                if (not self.armed or self.stop_event.is_set()
+                                        or time.time() - target['utc'] > target['ttl']):
+                                    self.send_stops()
                                 else:
+                                    self.send_targets(changed_axes, target['encoders'], slow=target['slow'])
                                     sent_slow = target['slow']
                                     if sent_target is None:
                                         sent_target = dict(target['encoders'])

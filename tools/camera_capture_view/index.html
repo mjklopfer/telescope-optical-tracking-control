@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Capture Lab</title>
+<style>
+  body { margin: 1rem auto; max-width: 76rem; padding: 0 1rem; background: #0c131d; color: #e8f0fa; font: 1rem system-ui; }
+  h1 { font-size: 1.4rem; }
+  img { display: block; width: 100%; max-height: 78vh; object-fit: contain; }
+  img[hidden] { display: none; }
+</style>
+<h1>Camera Capture Lab</h1>
+<p id="status" role="status">Connecting to the dashboard camera…</p>
+<img id="frame" alt="Live camera preview" hidden>
+<script>
+  const frame = document.getElementById('frame');
+  const statusLine = document.getElementById('status');
+  function connect() {
+    const url = new URL('/ws/preview', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.port = '8000';
+    const socket = new WebSocket(url);
+    let lastFrame;
+    let objectURL;
+    const watch = setInterval(() => {
+      if (performance.now() - lastFrame > 3000) {
+        frame.hidden = true;
+        statusLine.textContent = 'Waiting for a fresh camera frame…';
+      }
+    }, 500);
+    function requestFrame() {
+      if (socket.readyState === WebSocket.OPEN) socket.send('next');
+    }
+    socket.onopen = () => { lastFrame = performance.now(); requestFrame(); };
+    socket.onmessage = ({data}) => {
+      if (!data.size) { requestFrame(); return; }
+      if (objectURL) URL.revokeObjectURL(objectURL);
+      objectURL = URL.createObjectURL(data);
+      frame.onload = () => {
+        lastFrame = performance.now();
+        frame.hidden = false;
+        statusLine.textContent = 'Live camera';
+        requestFrame();
+      };
+      frame.onerror = () => socket.close();
+      frame.src = objectURL;
+    };
+    socket.onclose = () => {
+      clearInterval(watch);
+      frame.onload = frame.onerror = null;
+      frame.hidden = true;
+      if (objectURL) URL.revokeObjectURL(objectURL);
+      statusLine.textContent = 'Camera connection lost. Reconnecting…';
+      setTimeout(connect, 1500);
+    };
+  }
+  connect();
+</script>
+</html>

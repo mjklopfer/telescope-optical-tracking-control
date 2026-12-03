@@ -2,11 +2,35 @@ import time
 import unittest
 from unittest.mock import patch
 from position_control import PositionController, target_packet
-from test_motor_control import Adapter, FakeRecorder
+from celestron_probe import FrameParser
+from test_motor_control import Adapter as MotorAdapter, FakeRecorder
 from tracking_stream import TrackingStream
 
 
+class Adapter(MotorAdapter):
+    def __init__(self):
+        super().__init__()
+        self.parser = FrameParser()
+
+    def sendall(self, data):
+        for frame in self.parser.feed(data):
+            self.receive_frame(frame)
+
+    receive_frame = MotorAdapter.sendall
+
+
 class PositionTests(unittest.TestCase):
+    def test_two_changed_axes_share_one_target_write(self):
+        from unittest.mock import Mock
+        controller = PositionController('192.0.2.230')
+        controller.sock = Mock()
+        encoders = {16: 11, 17: 22}
+        for slow in (True, False):
+            controller.sock.reset_mock()
+            controller.send_targets([16, 17], encoders, slow=slow)
+            controller.sock.sendall.assert_called_once_with(
+                target_packet(16, 11, slow=slow) + target_packet(17, 22, slow=slow))
+
     def test_silent_axis_backs_off_while_other_axis_keeps_its_poll_rate(self):
         c = PositionController('192.0.2.230')
         with patch.object(c, 'send_runtime_request') as send:
@@ -67,12 +91,12 @@ class PositionTests(unittest.TestCase):
 
     def test_worker_gates_motion_and_uses_latest_target(self):
         adapter = Adapter()
-        original = adapter.sendall
+        original = adapter.receive_frame
         def send(frame):
             if frame[4] == 2:
                 adapter.positions[frame[3]] = int.from_bytes(frame[5:-1], 'big')
             original(frame)
-        adapter.sendall = send
+        adapter.receive_frame = send
         controller = PositionController('192.0.2.230')
         with patch('position_control.socket.create_connection', return_value=adapter), \
              patch('position_control.Recorder', FakeRecorder), patch('position_control.check_direct_route'):
@@ -192,7 +216,7 @@ class PositionTests(unittest.TestCase):
 
     def test_missing_azimuth_target_ack_does_not_starve_elevation(self):
         adapter = Adapter()
-        original = adapter.sendall
+        original = adapter.receive_frame
 
         def omit_target_ack(frame):
             # Apply both targets to the simulated motors, but deliberately do
@@ -203,7 +227,7 @@ class PositionTests(unittest.TestCase):
                 return
             original(frame)
 
-        adapter.sendall = omit_target_ack
+        adapter.receive_frame = omit_target_ack
         controller = PositionController('192.0.2.230')
         with patch('position_control.socket.create_connection', return_value=adapter), \
              patch('position_control.Recorder', FakeRecorder), patch('position_control.check_direct_route'):
@@ -241,7 +265,7 @@ class PositionTests(unittest.TestCase):
                 controller.reference(0, 0)
                 controller.arm()
 
-                original = adapter.sendall
+                original = adapter.receive_frame
                 def suppress_encoder_replies(frame):
                     if frame[4] == 0x01:
                         adapter.sent.append((time.monotonic(), frame))
@@ -249,7 +273,7 @@ class PositionTests(unittest.TestCase):
                     if frame[4] == 0x02:
                         adapter.positions[frame[3]] = int.from_bytes(frame[5:-1], 'big')
                     original(frame)
-                adapter.sendall = suppress_encoder_replies
+                adapter.receive_frame = suppress_encoder_replies
 
                 # Force the observational watchdog stale without waiting for
                 # the production timeout. Staleness must not gate dispatch.
