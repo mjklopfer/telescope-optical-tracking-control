@@ -11,6 +11,16 @@ The lab benchmarks camera transport independently. For results with a selected f
 
 For a display-only view while the dashboard owns the camera, serve the preview page from the Pi with `python3 -m http.server 8010 --directory tools/camera_capture_view` from the repository root. Open port 8010 in the browser. The page uses the running dashboard's preview on port 8000 and reconnects after an interruption. The standalone capture tests below use port 8010 when the display server is stopped.
 
+### Record from a second computer while tracking
+
+Use the dashboard's `/api/camera/acquisition.pnm?role=active` endpoint. It reads unannotated images from the active camera's acquisition buffer. On the recording computer, this example writes a lossless monochrome video and runs until you press **q** in FFmpeg.
+
+```sh
+ffmpeg -f image2pipe -framerate 15 -c:v pgm -i "http://PI_ADDRESS:8000/api/camera/acquisition.pnm?role=active" -c:v ffv1 capture.mkv
+```
+
+Set the playback rate to suit the capture. FFmpeg assigns evenly spaced timestamps with this command. Each source image header carries the actual acquisition time, sequence number and skipped-frame count for timing analysis. A slow client can miss frames. Reopen the stream after switching cameras or formats. The standalone lab's Start/Stop controls below record on the Pi.
+
 One producer thread owns the camera and continuously reads frames into a small,
 bounded in-memory buffer. Preview reads the newest frame. A separate recorder drains retained frames in sequence into FFmpeg using lossless FFV1 in Matroska. The status fields `recorded_frames`, `recording_skipped` and `recording_error` distinguish delivered frames, buffer overruns and writer failures.
 

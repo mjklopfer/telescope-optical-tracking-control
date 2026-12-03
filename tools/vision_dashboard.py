@@ -900,6 +900,7 @@ class VisionDashboardEngine:
                     'negative_degrees': .20,
                     'source': 'preliminary real-world estimate'}}}
         self.orientation_calibration_thread = None
+        self.learning_identity_anchor = None
         self.orientation_feature_box_size = None
         self.orientation_cancel = threading.Event()
         self.soft_start_step_degrees = .05
@@ -3479,6 +3480,8 @@ class VisionDashboardEngine:
                              0 <= selected['y'] < frame_height)
             if not center_inside or visible_fraction < .72:
                 return None
+            if gray is not None and now is not None:
+                selected = self._check_learning_identity(selected, gray, now)
         if selected and self.hil_enabled and self.motion_coordination == 'vector':
             return self._vector_centroid(selected, time.monotonic() if now is None else now, gray)
         if not selected or not self.vibration_filter_enabled:
@@ -3735,31 +3738,9 @@ class VisionDashboardEngine:
             'Feature lock centroid was unstable or jumped during learning; '
             'reacquire a distinctive feature and retry')
 
-    def _reseed_feature_at(self, point):
-        """Recreate the feature tracker at a known pixel after a probe return."""
-        with self.lock:
-            frame_width = max(1, self.telemetry.get('width', self.width))
-            frame_height = max(1, self.telemetry.get('height', self.height))
-            box_width, box_height = self.feature_initial_size or (
-                round(frame_width * self.live_lock_box_fraction),
-                round(frame_height * self.live_lock_box_fraction))
-            box_width = max(8, min(frame_width, int(box_width)))
-            box_height = max(8, min(frame_height, int(box_height)))
-            left = round(max(0, min(frame_width - box_width,
-                                    float(point[0]) - box_width / 2)))
-            top = round(max(0, min(frame_height - box_height,
-                                   float(point[1]) - box_height / 2)))
-            self.feature_tracker = None
-            self.feature_roi_pending = (left, top, box_width, box_height)
-            self.feature_selected_id = None
-            self.last_selected = None
-            self.feature_samples.clear()
-            self._reset_feature_guard(clear_reference=False)
-
     def _return_to_probe_start(self, baseline, baseline_px):
-        """Return to exact starting encoders and reacquire only the same ROI."""
+        """Return to the starting encoders and sample the original feature."""
         self._probe_target(*baseline)
-        self._reseed_feature_at(baseline_px)
         return self._stable_feature_sample(time.monotonic(), timeout=4)
 
     def _selected_feature_frame_clearance(self):
@@ -4050,7 +4031,8 @@ class VisionDashboardEngine:
                 raise RuntimeError(
                     f'{motor} backlash-compensated return did not settle; '
                     f'{abs(residual):.3f}° remains')
-        self._reseed_feature_at(baseline_px)
+        # The encoder return can leave an optical offset. Keep tracking the
+        # original patch instead of replacing it with whatever occupies baseline_px.
         return self._stable_feature_sample(time.monotonic(), timeout=4)
 
     @staticmethod
@@ -4817,8 +4799,20 @@ class VisionDashboardEngine:
             unit = sign * slope / scale
             along = float(np.dot(delta, unit))
             cross = float(np.linalg.norm(delta - along * unit))
-            if travel <= 0 or along < threshold or cross > max(threshold, along * .4):
-                raise RuntimeError(f'{motor} reversal did not produce credible motion along the measured image direction')
+            cross_limit = max(threshold, along * .4)
+            if travel <= 0 or along < threshold or cross > cross_limit:
+                reason = ('encoder moved too little or in the wrong direction' if travel <= 0
+                          else 'too little image motion in the expected direction' if along < threshold
+                          else 'excess cross-axis image motion')
+                self._update_training_diagnostics(
+                    motor, phase='backlash reversal', state='rejected', reason=reason,
+                    direction=sign, encoder_travel_degrees=travel, optical_pixels=along,
+                    minimum_optical_pixels=threshold, cross_axis_pixels=cross,
+                    maximum_cross_axis_pixels=cross_limit, start_px=list(start), end_px=list(end))
+                raise RuntimeError(
+                    f'{motor} {sign:+d} reversal: {reason}. Encoder travel {travel:+.4f}°, '
+                    f'along-axis {along:+.1f} px (minimum {threshold:.1f}), '
+                    f'cross-axis {cross:.1f} px (maximum {cross_limit:.1f}).')
             slack = travel - along / scale
             if slack < -threshold / scale:
                 raise RuntimeError(f'{motor} image displacement exceeded measured encoder travel')
@@ -5773,6 +5767,7 @@ class VisionDashboardEngine:
         for name, measurement in retained_axes.items():
             self.orientation_calibration[
                 '{}_vector_px'.format(name)] = measurement.get('vector_px')
+        self.learning_identity_anchor = None
         self.orientation_calibration_thread = threading.Thread(
             target=self._learn_orientation_worker,
             args=(step, rate, bool(freeze_exposure), requested_axes,
@@ -7676,6 +7671,45 @@ class VisionDashboardEngine:
             return 0.0
         return float(cv2.matchTemplate(
             candidate, reference, cv2.TM_CCOEFF_NORMED)[0, 0])
+
+    def _check_learning_identity(self, selected, gray, observed):
+        """Keep a displaced lookalike out of training while the original is still visible."""
+        if (not selected or self.tracking_mode != 'feature-roi' or
+                not self.orientation_calibration_thread or not self.orientation_calibration_thread.is_alive()):
+            return selected
+        bbox = tuple(selected['bbox'])
+        anchor = self.learning_identity_anchor
+        if anchor is not None:
+            previous_time, previous_bbox = anchor
+            dx = selected['x'] - (previous_bbox[0] + previous_bbox[2] / 2)
+            dy = selected['y'] - (previous_bbox[1] + previous_bbox[3] / 2)
+            tolerance = max(3., self.vibration_threshold_px)
+            if math.hypot(dx, dy) > 2 * tolerance:
+                motion = self.frame_motion_state
+                sx, sy = motion.get('shift_px', (0., 0.))
+                scene_agrees = (motion.get('available') and motion.get('response', 0.) >= .35
+                                and motion.get('previous_monotonic') == previous_time
+                                and motion.get('monotonic') == observed
+                                and math.hypot(dx - sx, dy - sy) <= tolerance)
+                if not scene_agrees:
+                    old_score = self._feature_similarity(gray, previous_bbox)
+                    new_score = self._feature_similarity(gray, bbox)
+                    if (old_score is not None and old_score >= .80 and
+                            (new_score is None or new_score < old_score + .05)):
+                        self._audit('learning_feature_jump_rejected', phase=self.orientation_calibration.get('phase'),
+                                    trusted_box=previous_bbox, candidate_box=bbox,
+                                    original_score=old_score, candidate_score=new_score, shift_px=[dx, dy])
+                        self.feature_tracker = None
+                        self.feature_reacquiring = True
+                        self.feature_reacquire_candidate = None
+                        self.feature_reacquire_confirmations = 0
+                        self.feature_last_confirmed = (
+                            previous_bbox[0] + previous_bbox[2] / 2,
+                            previous_bbox[1] + previous_bbox[3] / 2, previous_time)
+                        self.feature_samples.clear()
+                        return None
+        self.learning_identity_anchor = (observed, bbox)
+        return selected
 
     def _feature_candidate_is_credible(self, bbox, similarity, now=None):
         """Reject tracker drift without making the normal lock less sensitive."""

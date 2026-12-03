@@ -1289,6 +1289,28 @@ class VisionDashboardTests(unittest.TestCase):
         mildly_clipped = {'x': 20, 'y': 31, 'bbox': [-5, 2, 50, 58]}
         self.assertIsNotNone(engine._filter_selected(mildly_clipped))
 
+    def test_learning_preserves_original_lock_when_tracker_jumps_to_a_copy(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.tracking_mode = 'feature-roi'
+        engine.orientation_calibration_thread = MagicMock()
+        original = (20, 20, 20, 20)
+        duplicate = (80, 20, 20, 20)
+        image = np.zeros((100, 120), dtype=np.uint8)
+        template = np.random.RandomState(7).randint(0, 256, (20, 20)).astype(np.uint8)
+        image[20:40, 20:40] = image[20:40, 80:100] = template
+        engine.feature_reference_patch = template
+        first = engine._feature_detection(original)
+        moved = engine._feature_detection(duplicate)
+        self.assertIsNotNone(engine._filter_selected(first, 1., image))
+        self.assertIsNone(engine._filter_selected(moved, 2., image))
+        self.assertEqual(engine.learning_identity_anchor, (1., original))
+        self.assertTrue(engine.feature_reacquiring)
+        self.assertIs(engine.feature_reference_patch, template)
+        # When the scene actually translates, the original feature is at the new location.
+        image[20:40, 20:40] = 0
+        self.assertIsNotNone(engine._filter_selected(moved, 3., image))
+        self.assertEqual(engine.learning_identity_anchor, (3., duplicate))
+
     def test_feature_similarity_rejects_blank_or_unrelated_roi(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         image = np.zeros((100, 100), dtype=np.uint8)
@@ -1589,14 +1611,17 @@ class VisionDashboardTests(unittest.TestCase):
                 'backlash': {'positive_degrees': .16}},
             1: {'approach_direction': -1,
                 'backlash': {'negative_degrees': .20}}}
+        tracker = engine.feature_tracker = object()
+        reference = engine.feature_reference_patch = np.zeros((20, 20), dtype=np.uint8)
         with patch.object(engine, '_slew_axis_to_encoder_reference') as move, \
-                patch.object(engine, '_reseed_feature_at') as reseed, \
                 patch.object(engine, '_stable_feature_sample',
                              return_value=(160.0, 120.0)):
             result = engine._return_to_probe_start_rate(
                 (123.0, 25.0), (160.0, 120.0), 5, strategies)
         move.assert_not_called()
-        reseed.assert_called_once_with((160.0, 120.0))
+        self.assertIs(engine.feature_tracker, tracker)
+        self.assertIs(engine.feature_reference_patch, reference)
+        self.assertIsNone(engine.feature_roi_pending)
         self.assertEqual(result, (160.0, 120.0))
 
     def test_encoder_return_uses_selected_rate_as_ceiling_and_slows_near_target(self):
@@ -2007,7 +2032,6 @@ class VisionDashboardTests(unittest.TestCase):
             'negative_degrees': .04}}}
         with patch.object(engine, '_slew_axis_to_encoder_reference',
                           side_effect=move) as displacement, \
-                patch.object(engine, '_reseed_feature_at'), \
                 patch.object(engine, '_stable_feature_sample',
                              return_value=(160.0, 120.0)):
             engine._return_to_probe_start_rate(
