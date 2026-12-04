@@ -1,0 +1,151 @@
+{
+  "utc": "2026-12-04T01:47:29.728710+00:00",
+  "endpoint": "192.168.1.231:2000",
+  "reads": [
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0xfe",
+      "reply_hex": "0518"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0xfe",
+      "reply_hex": "0518"
+    },
+    {
+      "id": "0x1",
+      "name": "Main board",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0x4",
+      "name": "Hand controller",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xd",
+      "name": "Hand controller plus",
+      "command": "0xfe",
+      "reply_hex": "05220811"
+    },
+    {
+      "id": "0x12",
+      "name": "Focuser",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb0",
+      "name": "GPS",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb0",
+      "name": "GPS",
+      "command": "0x3",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb2",
+      "name": "RTC (model-dependent)",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb2",
+      "name": "RTC (model-dependent)",
+      "command": "0x3",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb5",
+      "name": "Wi-Fi adapter",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb6",
+      "name": "Battery",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xb7",
+      "name": "Charger",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0xbf",
+      "name": "Light",
+      "command": "0xfe",
+      "reply_hex": null
+    },
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0x40",
+      "reply_hex": "0d"
+    },
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0x41",
+      "reply_hex": "0d"
+    },
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0x47",
+      "reply_hex": "01"
+    },
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0xfc",
+      "reply_hex": "01"
+    },
+    {
+      "id": "0x10",
+      "name": "Azimuth motor",
+      "command": "0x1",
+      "reply_hex": "0204b4"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0x40",
+      "reply_hex": "11"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0x41",
+      "reply_hex": "11"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0x47",
+      "reply_hex": "01"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0xfc",
+      "reply_hex": "01"
+    },
+    {
+      "id": "0x11",
+      "name": "Elevation motor",
+      "command": "0x1",
+      "reply_hex": "fd93c2"
+    }
+  ],
+  "log_directory": "/home/pi/.cosmos90gt/logs/20261204T014729Z-setup-app-a62bbe"
+}

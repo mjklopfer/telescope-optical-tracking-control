@@ -23,6 +23,8 @@ have separate implementation and acceptance steps below.
 
 ## Backlash ownership and known-position initialization
 
+The [December 3 baseline and endpoint survey](docs/evidence/2026-12-03-native-backlash/README.md) records the installed AZ 13/13 and EL 17/17 controller values and initial jog observations. A same-feature finite GoTo comparison and power-cycle persistence check remain open.
+
 December 3 investigation. The companion's **Motor control → Controller Angle / Backlash Settings → Telescope controller** already reads positive and negative values for each axis and checks writes by acknowledgement and readback. Its settings tool requires exclusive access. On the installed mount the recorded SkySafari session shows both axes accepting writes, positive readback changing from 0 to 7, and later writes of 21 for azimuth and 28 for elevation. These are historical controller values. [Hardware trace](https://github.com/mjklopfer/celestron-telescope-network-control/blob/main/docs/engineering/2026-11-17-skysafari-aux-observations.md)
 
 Celestron describes extra motor travel on reversal. A manual slew against active tracking can trigger take-up both when the arrow is pressed and when it is released. Compare native jog and the dashboard's finite GoTo separately. Before adjusting anything, read and save all four installed values and the mount tracking state. Repeat the same bounded reversals on a stationary feature at the same slew setting. Record encoder displacement until coherent optical movement, reversal delay, optical jump and settled error. Compare one compensation owner at a time, restore the original settings, and verify all four readbacks. The measured degree values in the paired optical profile are a baseline for this comparison. [Celestron's explanation](https://www.celestron.com/blogs/knowledgebase/controlling-backlash-in-your-mount)
@@ -53,16 +55,9 @@ Celestron describes extra motor travel on reversal. A manual slew against active
   Disable or clearly reject this operation when Celestron firmware owns
   backlash compensation so native and application compensation cannot be
   applied together accidentally.
-- [ ] Add explicit backlash ownership modes: **Celestron firmware managed**,
-  **application managed**, and **restore saved mount values**. Before any
-  write, read and durably archive azimuth/elevation positive and negative
-  controller values. Application-managed mode may offer an explicit confirmed
-  write of zero to all four native values; never combine native and application
-  compensation silently. Verify AUX reads `0x40/0x41`, writes `0x10/0x11`,
-  readback, power-cycle persistence and rollback on the physical mount.
-  Firmware-managed backlash is preferred if those tests pass because the motor
-  controller observes the mechanism continuously; application phase estimation
-  then becomes verification telemetry rather than competing compensation.
+- [ ] Provide a single ownership selector with **Application compensates**, **Telescope compensates**, and **Restore original settings**. Before the first change on a mount, archive all four firmware readbacks with mount identity and time. Preserve that original backup across mode switches. For application ownership, verify four zeros before enabling software take-up. For telescope ownership, suspend software take-up, apply the operator’s four 0–99 values, and read them back. Show partial writes or missing replies explicitly and offer verified restoration.
+- [ ] Recheck the expected four values through the Bridge’s existing socket owner on reconnect, following a setting change, and periodically when traffic permits. Record expected/observed values, last successful check time, and a mismatch or unavailable status. Avoid competing clients or silent rewrites. Track mechanical effectiveness separately using optical reversal evidence for the actual command path.
+- [ ] Verify power-cycle persistence and rollback on this mount. Compare reversal delay and optical overshoot under native jog and finite GoTo before selecting the default compensation owner.
 - [ ] Convert measured optical backlash in degrees to Celestron controller
   units only through a rate-specific empirical calibration. The mount values
   are unitless 0–99 compensation settings, not degrees, and Celestron notes

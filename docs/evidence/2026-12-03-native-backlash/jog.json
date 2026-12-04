@@ -1,0 +1,830 @@
+{
+  "utc": "2026-12-04T01:45:04.994886+00:00",
+  "rate": 5,
+  "samples": [
+    {
+      "t": 247596.185272019,
+      "label": "baseline",
+      "frame": 15918,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        49595,
+        1475
+      ]
+    },
+    {
+      "t": 247596.198867347,
+      "label": "before azimuth1",
+      "frame": 15918,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        49595,
+        1475
+      ]
+    },
+    {
+      "t": 247596.764677326,
+      "label": "azimuth1",
+      "frame": 15920,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        490.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        50225,
+        1475
+      ]
+    },
+    {
+      "t": 247597.828327668,
+      "label": "settled azimuth1",
+      "frame": 15923,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        491.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247598.354806294,
+      "label": "settled azimuth1",
+      "frame": 15925,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        493.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247598.911512506,
+      "label": "settled azimuth1",
+      "frame": 15927,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247599.439965038,
+      "label": "settled azimuth1",
+      "frame": 15929,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        490.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247599.951534372,
+      "label": "settled azimuth1",
+      "frame": 15931,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247600.46578027,
+      "label": "settled azimuth1",
+      "frame": 15933,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        488.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247600.973310639,
+      "label": "settled azimuth1",
+      "frame": 15935,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        495.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247601.476584439,
+      "label": "settled azimuth1",
+      "frame": 15937,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247601.988111528,
+      "label": "settled azimuth1",
+      "frame": 15939,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247602.504736226,
+      "label": "settled azimuth1",
+      "frame": 15941,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247602.540999444,
+      "label": "before azimuth-1",
+      "frame": 15942,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        488.5
+      ],
+      "fresh": true,
+      "counts": [
+        52015,
+        1475
+      ]
+    },
+    {
+      "t": 247603.093816732,
+      "label": "azimuth-1",
+      "frame": 15943,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        51402,
+        1475
+      ]
+    },
+    {
+      "t": 247604.191609578,
+      "label": "settled azimuth-1",
+      "frame": 15947,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        488.5
+      ],
+      "fresh": true,
+      "counts": [
+        50590,
+        1475
+      ]
+    },
+    {
+      "t": 247604.454290236,
+      "label": "settled azimuth-1",
+      "frame": 15948,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        50590,
+        1475
+      ]
+    },
+    {
+      "t": 247604.749335618,
+      "label": "settled azimuth-1",
+      "frame": 15950,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        50590,
+        1475
+      ]
+    },
+    {
+      "t": 247604.999921366,
+      "label": "settled azimuth-1",
+      "frame": 15950,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247605.266344163,
+      "label": "settled azimuth-1",
+      "frame": 15952,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        489.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247605.786618074,
+      "label": "settled azimuth-1",
+      "frame": 15953,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        490.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247606.296679369,
+      "label": "settled azimuth-1",
+      "frame": 15955,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        492.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247606.825657975,
+      "label": "settled azimuth-1",
+      "frame": 15957,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        486.0,
+        493.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247607.327824676,
+      "label": "settled azimuth-1",
+      "frame": 15959,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        493.0,
+        488.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247607.850784366,
+      "label": "settled azimuth-1",
+      "frame": 15961,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        492.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247607.874531111,
+      "label": "before elevation1",
+      "frame": 15962,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        487.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247608.171763,
+      "label": "elevation1",
+      "frame": 15962,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        492.0,
+        487.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247608.462798163,
+      "label": "elevation1",
+      "frame": 15964,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        495.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247609.054542457,
+      "label": "settled elevation1",
+      "frame": 15966,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247609.308786537,
+      "label": "settled elevation1",
+      "frame": 15966,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247609.58724804,
+      "label": "settled elevation1",
+      "frame": 15968,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247609.851277754,
+      "label": "settled elevation1",
+      "frame": 15968,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247610.144976563,
+      "label": "settled elevation1",
+      "frame": 15970,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247610.402297989,
+      "label": "settled elevation1",
+      "frame": 15970,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247610.688072206,
+      "label": "settled elevation1",
+      "frame": 15972,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        494.0,
+        485.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247610.948213478,
+      "label": "settled elevation1",
+      "frame": 15972,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        494.0,
+        485.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247611.217986426,
+      "label": "settled elevation1",
+      "frame": 15974,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        484.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247611.47140743,
+      "label": "settled elevation1",
+      "frame": 15974,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        484.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247611.487148384,
+      "label": "before elevation-1",
+      "frame": 15974,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        484.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        1475
+      ]
+    },
+    {
+      "t": 247611.819149472,
+      "label": "elevation-1",
+      "frame": 15975,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        486.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        663
+      ]
+    },
+    {
+      "t": 247612.360828598,
+      "label": "elevation-1",
+      "frame": 15977,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        491.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        33
+      ]
+    },
+    {
+      "t": 247612.951546785,
+      "label": "settled elevation-1",
+      "frame": 15980,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        485.0,
+        493.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776454
+      ]
+    },
+    {
+      "t": 247613.224860256,
+      "label": "settled elevation-1",
+      "frame": 15980,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        485.0,
+        493.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776454
+      ]
+    },
+    {
+      "t": 247613.519467811,
+      "label": "settled elevation-1",
+      "frame": 15982,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776454
+      ]
+    },
+    {
+      "t": 247614.037375448,
+      "label": "settled elevation-1",
+      "frame": 15983,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776454
+      ]
+    },
+    {
+      "t": 247614.554842511,
+      "label": "settled elevation-1",
+      "frame": 15985,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        492.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    },
+    {
+      "t": 247614.831001451,
+      "label": "settled elevation-1",
+      "frame": 15986,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    },
+    {
+      "t": 247615.335320633,
+      "label": "settled elevation-1",
+      "frame": 15988,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        488.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    },
+    {
+      "t": 247615.641234291,
+      "label": "settled elevation-1",
+      "frame": 15990,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        491.0,
+        486.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    },
+    {
+      "t": 247616.128628713,
+      "label": "settled elevation-1",
+      "frame": 15991,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        489.0,
+        490.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    },
+    {
+      "t": 247616.673037154,
+      "label": "settled elevation-1",
+      "frame": 15993,
+      "state": "LOCKED",
+      "id": 1,
+      "xy": [
+        487.0,
+        491.5
+      ],
+      "fresh": true,
+      "counts": [
+        48766,
+        16776056
+      ]
+    }
+  ],
+  "start_counts": [
+    49595,
+    1475
+  ],
+  "jog_orientation": {
+    "horizontal_reversed": false,
+    "vertical_reversed": false
+  }
+}

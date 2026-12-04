@@ -1,0 +1,37 @@
+{
+  "timestamp_utc": "2026-12-04T01:42:10.815067+00:00",
+  "endpoint": "192.168.1.231:2000",
+  "dashboard_tracking_output": false,
+  "native_sky_tracking_mode": "unknown",
+  "calibration": "50 mm spotter - 1280x960 - paired calibration",
+  "axes": {
+    "azimuth": {
+      "host": "192.168.1.231",
+      "port": 2000,
+      "axis": 16,
+      "writes": [],
+      "movement_sent": false,
+      "values": {
+        "encoder": 49595,
+        "degrees": 1.0641932487487793,
+        "positive_backlash": 13,
+        "negative_backlash": 13
+      },
+      "log_directory": "/home/pi/.cosmos90gt/logs/20261204T014211Z-setup-app-dbe62b"
+    },
+    "elevation": {
+      "host": "192.168.1.231",
+      "port": 2000,
+      "axis": 17,
+      "writes": [],
+      "movement_sent": false,
+      "values": {
+        "encoder": 1475,
+        "degrees": 0.03165006637573242,
+        "positive_backlash": 17,
+        "negative_backlash": 17
+      },
+      "log_directory": "/home/pi/.cosmos90gt/logs/20261204T014213Z-setup-app-41c4ca"
+    }
+  }
+}

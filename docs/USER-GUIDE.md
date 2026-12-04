@@ -305,6 +305,8 @@ Each axis lists its capture resolution and recorded slew ceiling. Older records 
 
 ## Recording and secondary cameras
 
+For a display-only live view, open [Camera Capture Lab on the installed Pi](http://192.168.1.209:8010/). On another installation, use that Pi’s address with port 8010. The page requests the dashboard’s preview frames at `/ws/preview` on port 8000. It shares the active camera and leaves camera settings and telescope control in the dashboard. For recording from another computer, use the acquisition stream below.
+
 Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring.
 
 Read `/api/camera/acquisition.pnm?role=active&frames=30` to collect 30 lossless frames from the selected camera. Use `role=acquisition` or `role=recording` for a secondary camera. Omit the frame limit for continuous output. Mono frames use PGM and color frames use PPM. Each header includes the source sequence, monotonic acquisition timestamp in nanoseconds and the count skipped since the last frame. Consumers start on a fresh frame. A stream ends when its camera session or format changes. Reopen it to follow the new session.
