@@ -295,6 +295,8 @@ Celestron describes extra motor travel on reversal. A manual slew against active
   this separate from the existing purple hold/drag workflow, which freezes
   correction, reseeds the optical feature tracker, and then tracks the selected
   feature to center. Require a nonsingular mapping, bounded move and Stop.
+- [ ] Check whether target-lock exposure-freeze **timeout** causes the reported ZWO white flash. On a steady scene, timestamp the timeout and exact restored AE/AGC mode, exposure and gain. Match these to consecutive raw frame IDs, mean brightness, saturated-pixel fraction and any centroid jump. Compare expiry into automatic and manual modes with a run that stays frozen. Record whether the preview or tracker accepts the transient and whether the target lock survives. The target-lock release audit now identifies timed expiry, grace expiry, explicit clear and disable. Existing evidence ties a previous flash to a camera control transition; the timeout trigger for this occurrence still needs confirmation.
+  - Pi audit `vision-audit-20261204T011140Z-7735.jsonl`: the system applied automatic integrate mode at 05:15:58.368 UTC on December 4. At 05:15:58.955 UTC the filter rejected a frame with mean 255 and 100% saturation; the previous mean was 75.489. The control event records system origin without the specific restore reason.
 - [ ] Physically validate the new full-frame saturation filter during idle,
   target lock and Learn. Audit evidence identified the observed ZWO white flash
   as an automatic-exposure/control transition: consecutive frames were 100%

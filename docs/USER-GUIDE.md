@@ -145,8 +145,15 @@ camera families.
 ## Exposure and gain
 
 Automatic exposure/gain can be used for acquisition. When a target is locked,
-the default target-lock exposure hold temporarily freezes the active exposure
-values so a brightness transient does not move the centroid.
+**Exposure while target is locked** freezes the current exposure and gain. Select the behavior and click **Apply lock-exposure setting**.
+
+| Freeze exposure | Persistent lock | Editable timing field | Camera behavior |
+| --- | --- | --- | --- |
+| On | Unchecked (default) | Freeze expiration (default 30 s) | Restores the previous exposure controls when the timer expires or the lock ends. |
+| On | Checked | Reacquisition grace (default 0.75 s) | Holds throughout the lock. Reacquisition before the grace deadline keeps the same exposure and gain. |
+| Off | Disabled | Neither | Restores the previous camera controls. |
+
+The inactive numeric field is greyed out. Set grace to zero for immediate release on loss. **Clear target lock** releases a target exposure hold immediately. The grace period applies to the camera exposure hold only. Training has its own exposure freeze.
 
 For ZWO cameras:
 

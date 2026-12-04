@@ -1,5 +1,10 @@
 # Development resume and evidence history
 
+## Exposure hold update
+
+The target-lock camera hold supports timed expiry and a persistent hold with a configurable reacquisition grace. The camera and tracking timers operate independently. See the [operator controls](docs/USER-GUIDE.md#exposure-and-gain) and [regression tests](docs/TEST-CATALOG.md#target-lock-exposure). Match the audit event `target_lock_exposure_restored` and its reason to camera statistics when investigating white flashes.
+
+
 ## Precision centering follow-up
 
 The December 2 [hardware retest](artifacts/tracking-tuning/precision-20261202.md) traces the same streetlight feature through the precision final approach, with both remote services reloaded. It supersedes the pending physical test below for this camera, field and orientation.

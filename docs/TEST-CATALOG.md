@@ -1,5 +1,10 @@
 # Test and reusable-tool catalog
 
+## Target-lock exposure
+
+Run `python -m unittest test_vision_dashboard.VisionDashboardTests.test_target_lock_exposure_freezes_expires_and_rearms test_vision_dashboard.VisionDashboardTests.test_persistent_exposure_reacquisition_uses_one_camera_hold test_vision_dashboard.VisionDashboardTests.test_persistent_exposure_clear_and_zero_grace_release_immediately`. These cover timed expiry, a long credible lock, a brief loss, release at the grace deadline, zero grace and explicit clear. In the live settings panel, toggle Persistent lock before Apply and through a status refresh. Only the applicable numeric input should accept focus or edits.
+
+
 Status date: **December 3, 2026**
 
 The [precision-centering retest](../artifacts/tracking-tuning/precision-20261202.md) indexes the physical samples and the finite-motor stopping-offset regression.

@@ -1532,6 +1532,38 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertFalse(engine.target_lock_exposure_enabled)
         self.assertEqual(engine.target_lock_exposure_timeout_seconds, 45)
 
+    def test_persistent_exposure_reacquisition_uses_one_camera_hold(self):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+        engine.configure_target_lock_exposure(True, 1, persistent=True)
+        previous = {'automatic': True}
+        with patch.object(engine, '_lock_orientation_exposure', return_value=previous) as freeze, \
+                patch.object(engine, '_restore_orientation_exposure') as restore:
+            engine._update_target_lock_exposure(True, now=10)
+            engine._update_target_lock_exposure(True, now=40)
+            engine._update_target_lock_exposure(False, now=41)
+            self.assertEqual(engine._target_lock_exposure_snapshot(41.25)['grace_remaining_seconds'], .5)
+            engine._update_target_lock_exposure(True, now=41.5)
+            self.assertIsNone(engine._target_lock_exposure_snapshot(41.5)['grace_remaining_seconds'])
+            freeze.assert_called_once()
+            restore.assert_not_called()
+            engine._update_target_lock_exposure(False, now=42)
+            engine._update_target_lock_exposure(False, now=42.75)
+            engine._update_target_lock_exposure(False, now=43)
+            restore.assert_called_once_with(previous)
+            engine._update_target_lock_exposure(True, now=44)
+            self.assertEqual(freeze.call_count, 2)
+
+    def test_persistent_exposure_clear_and_zero_grace_release_immediately(self):
+        for grace, clear in ((.75, True), (0, False)):
+            with self.subTest(grace=grace):
+                engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+                engine.configure_target_lock_exposure(True, persistent=True, grace_seconds=grace)
+                with patch.object(engine, '_lock_orientation_exposure', return_value={'automatic': True}), \
+                        patch.object(engine, '_restore_orientation_exposure') as restore:
+                    engine._update_target_lock_exposure(True, now=1)
+                    engine._update_target_lock_exposure(False, now=2, clear=clear)
+                    restore.assert_called_once_with({'automatic': True})
+
     def test_orientation_exposure_match_uses_camera_metadata_tolerance(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.source = 'zwoasi'

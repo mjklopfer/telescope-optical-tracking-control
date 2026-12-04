@@ -34,7 +34,7 @@ host:
 - live azimuth/elevation encoder feedback through the Control Bridge;
 - manual four-direction jogging and all nine Celestron slew levels;
 - bounded optical correction, lost-lock handling and Emergency Stop;
-- camera-specific exposure/gain controls and target-lock exposure hold;
+- camera-specific exposure/gain controls with a timed or persistent [target-lock exposure hold](docs/USER-GUIDE.md#exposure-and-gain);
 - synthetic Moon, moving-object, transfer-function and hybrid test modes;
 - JSONL audit logging, telemetry charts and API/MCP observation endpoints.
 

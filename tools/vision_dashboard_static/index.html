@@ -229,7 +229,8 @@
     #scopeDialog output{display:block;overflow-wrap:anywhere;margin:.35rem 0;color:#bad8e9}
     #scopeDialog dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .7rem;margin:.4rem 0} #scopeDialog dd{margin:0;overflow-wrap:anywhere}
     #scopeDialog::backdrop{background:#0009}
-</style>
+#targetLockExposureTimeout:disabled, #targetLockExposureGrace:disabled { opacity: .5; cursor: not-allowed; }
+    </style>
 </head>
 <body>
   <header>
@@ -515,7 +516,12 @@
         <fieldset>
           <legend>Exposure while target is locked</legend>
           <label><span><input id="targetLockExposureEnabled" type="checkbox" checked> Freeze exposure while a credible target lock is active</span></label>
-          <div class="row"><label>Freeze expiration (seconds)<input id="targetLockExposureTimeout" type="number" min="1" max="3600" step="1" value="30"></label><button id="targetLockExposureApply">Apply lock-exposure setting</button></div>
+          <label><span><input id="targetLockExposurePersistent" type="checkbox"> Persistent lock for the duration of the active target</span></label>
+          <div class="row">
+            <label>Freeze expiration (seconds)<input id="targetLockExposureTimeout" type="number" min="1" max="3600" step="any" value="30"></label>
+            <label>Reacquisition grace (seconds)<input id="targetLockExposureGrace" type="number" min="0" max="3600" step="any" value="0.75" disabled></label>
+          </div>
+          <button id="targetLockExposureApply">Apply lock-exposure setting</button>
           <p id="targetLockExposureStatus" class="small">Ready — exposure will freeze when a credible target lock begins.</p>
 
         </fieldset>
@@ -1268,7 +1274,7 @@
       document.getElementById('recoverTelescopeLink').disabled=!hil.available||recovering;
       const jogOrientation=data.manual_jog_orientation||{};[['manualJogHorizontalReversed','horizontal_reversed'],['manualJogVerticalReversed','vertical_reversed']].forEach(([id,key])=>{const element=document.getElementById(id),reported=Boolean(jogOrientation[key]);if(element.dataset.pending){if(element.dataset.applied==='1'&&element.checked===reported){delete element.dataset.pending;delete element.dataset.applied;}}else{element.checked=reported;}});
       const azPos=hil.encoder_positions?.Azimuth,elPos=hil.encoder_positions?.Elevation,encoderUnavailable=bridgeRestarting?'Bridge recovery in progress':(hil.connection==='live'?'Waiting for encoder reply':'Telescope / Bridge unavailable');const azRate=encoderSpeed('Azimuth',azPos),elRate=encoderSpeed('Elevation',elPos);document.getElementById('manualAzEncoder').textContent=azPos?`${azPos.encoder} counts / ${Number(azPos.raw_degrees).toFixed(5)}° (${azRate})`:`NO CURRENT VALUE — ${encoderUnavailable}`;document.getElementById('manualElEncoder').textContent=elPos?`${elPos.encoder} counts / ${Number(elPos.raw_degrees).toFixed(5)}° (${elRate})`:`NO CURRENT VALUE — ${encoderUnavailable}`;const positionAges=[azPos?.age_seconds,elPos?.age_seconds].filter(Number.isFinite);document.getElementById('manualEncoderAge').textContent=positionAges.length?`${Math.max(...positionAges).toFixed(2)} s (${azPos?.live&&elPos?.live?'live':'stale'})`:'No encoder packets received';if(manualJogOrigin&&azPos&&elPos){const da=((Number(azPos.raw_degrees)-manualJogOrigin.az+540)%360)-180,de=Number(elPos.raw_degrees)-manualJogOrigin.el;document.getElementById('manualJogDelta').textContent=`AZ ${da>=0?'+':''}${da.toFixed(5)}°; EL ${de>=0?'+':''}${de.toFixed(5)}°`;}
-      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=data.capture_fps,requestedFps=data.camera_settings?.fps;document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=softRunning?(cal.message||'Training in progress. Use Abort active axis to stop.') : data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');const targetExposure=data.target_lock_exposure||{},targetExposureEnabled=document.getElementById('targetLockExposureEnabled'),targetExposureTimeout=document.getElementById('targetLockExposureTimeout');if(!targetExposureEnabled.dataset.pending)targetExposureEnabled.checked=targetExposure.enabled!==false;if(!targetExposureTimeout.dataset.pending&&targetExposure.timeout_seconds!=null)targetExposureTimeout.value=String(targetExposure.timeout_seconds);document.getElementById('targetLockExposureStatus').textContent=targetExposure.active?`${targetExposure.status||'Exposure frozen.'} ${Number(targetExposure.remaining_seconds||0).toFixed(1)} seconds remain.`:(targetExposure.status||'Target-lock exposure status unavailable.');
+      document.getElementById('liveTargetState').textContent=data.state||'—';document.getElementById('liveDx').textContent=fmt(data.error_x_px,' px');document.getElementById('liveDy').textContent=fmt(data.error_y_px,' px');document.getElementById('liveFps').textContent=fmt(data.capture_fps,' FPS');const achievedFps=data.capture_fps,requestedFps=data.camera_settings?.fps;document.getElementById('liveLink').textContent=hil.connection||'unavailable';document.getElementById('liveCamera').textContent=data.camera_device||'—';document.getElementById('liveMessage').textContent=softRunning?(cal.message||'Training in progress. Use Abort active axis to stop.') : data.tracking_error||data.error||hil.error||(data.feature_reacquiring?'Original feature is not credible; predictive motion continues while the app attempts reacquisition.':data.selected_track_id==null?'Click a high-contrast feature to create a lock.':hil.enabled?'Optical corrections are ON.':'Target locked; switch TRACKING ON to start corrections.');renderTargetExposure(data.target_lock_exposure||{});
       const rawRate = data.raw_capture_fps, budget = requestedFps > 0 ? 1000 / requestedFps : null;
       const exposureUs = data.camera_auto?.exposure_time_us;
       document.getElementById('liveFrameInterval').textContent = fmt(achievedFps > 0 ? 1000 / achievedFps : null, ' ms');
@@ -1598,9 +1604,50 @@
     document.getElementById('liveTracker').onchange=e=>{e.target.dataset.pending='1';send({action:'set_tracking_mode',mode:'feature-roi',algorithm:e.target.value,lock_size:true});delete e.target.dataset.pending;};
     ['liveCandidatePolarity','liveCandidateThreshold','liveCandidateMinArea','liveCandidateMaxObjects'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');
     document.getElementById('liveCandidateApply').onclick=()=>{const ids=['liveCandidatePolarity','liveCandidateThreshold','liveCandidateMinArea','liveCandidateMaxObjects'],elements=ids.map(id=>document.getElementById(id));send({action:'configure_detector',polarity:elements[0].value,threshold:Number(elements[1].value),min_area:Number(elements[2].value),max_objects:Number(elements[3].value)});elements.forEach(element=>delete element.dataset.pending);};
-    document.getElementById('targetLockExposureEnabled').onchange=e=>e.target.dataset.pending='1';
-    document.getElementById('targetLockExposureTimeout').onchange=e=>e.target.dataset.pending='1';
-    document.getElementById('targetLockExposureApply').onclick=()=>{const enabled=document.getElementById('targetLockExposureEnabled'),timeout=document.getElementById('targetLockExposureTimeout');send({action:'configure_target_lock_exposure',enabled:enabled.checked,timeout_seconds:Number(timeout.value)});delete enabled.dataset.pending;delete timeout.dataset.pending;};
+    const freezeEnabled = document.getElementById('targetLockExposureEnabled');
+    const freezePersistent = document.getElementById('targetLockExposurePersistent');
+    const freezeTimeout = document.getElementById('targetLockExposureTimeout');
+    const freezeGrace = document.getElementById('targetLockExposureGrace');
+    const freezeStatus = document.getElementById('targetLockExposureStatus');
+    let freezeEditing = false, freezeSubmitted = null;
+
+    function updateFreezeInputs() {
+      freezePersistent.disabled = !freezeEnabled.checked;
+      freezeTimeout.disabled = !freezeEnabled.checked || freezePersistent.checked;
+      freezeGrace.disabled = !freezeEnabled.checked || !freezePersistent.checked;
+    }
+    function renderTargetExposure(state) {
+      if (freezeSubmitted && Object.keys(freezeSubmitted).every(key => state[key] === freezeSubmitted[key])) {
+        freezeEditing = false;
+        freezeSubmitted = null;
+      }
+      if (!freezeEditing) {
+        freezeEnabled.checked = state.enabled !== false;
+        freezePersistent.checked = !!state.persistent;
+        freezeTimeout.value = state.timeout_seconds ?? 30;
+        freezeGrace.value = state.grace_seconds ?? 0.75;
+      }
+      updateFreezeInputs();
+      let status = state.status || 'Target-lock exposure status unavailable.';
+      const remaining = state.grace_remaining_seconds ?? state.remaining_seconds;
+      if (state.active && remaining != null) status += ' ' + Number(remaining).toFixed(2) + ' seconds remain.';
+      freezeStatus.textContent = status;
+    }
+    for (const input of [freezeEnabled, freezePersistent, freezeTimeout, freezeGrace]) {
+      input.oninput = () => { freezeEditing = true; freezeSubmitted = null; updateFreezeInputs(); };
+    }
+    document.getElementById('targetLockExposureApply').onclick = () => {
+      for (const input of [freezeTimeout, freezeGrace]) {
+        if (!input.disabled && (!input.value || !input.reportValidity())) { input.focus(); return; }
+      }
+      const settings = {enabled: freezeEnabled.checked, persistent: freezePersistent.checked,
+        timeout_seconds: freezeTimeout.valueAsNumber, grace_seconds: freezeGrace.valueAsNumber};
+      // Keep the last valid inactive value if a half-edited field was disabled.
+      if (freezeTimeout.disabled && !(settings.timeout_seconds >= 1 && settings.timeout_seconds <= 3600)) settings.timeout_seconds = 30;
+      if (freezeGrace.disabled && !(settings.grace_seconds >= 0 && settings.grace_seconds <= 3600)) settings.grace_seconds = 0.75;
+      freezeSubmitted = settings;
+      send({action: 'configure_target_lock_exposure', ...settings});
+    };
     document.getElementById('orientationStep').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('orientationRate').onchange=e=>e.target.dataset.pending='1';
     document.getElementById('orientationScope').onchange=e=>{e.target.dataset.pending='1';document.getElementById('learnOrientation').textContent=e.target.selectedOptions[0]?.textContent||'Run selected operation';};
@@ -1758,7 +1805,7 @@
     }catch(e){scopeError(e);}};
     scopeEl('findScopes').onclick=async()=>{try{
       if(!scopeEl('scanPort').reportValidity())return;
-      scopeEl('findScopes').disabled=true;scopeEl('scanResult').textContent='Searching with the Bridge…';
+      scopeEl('findScopes').disabled=true;scopeEl('scanResult').textContent='Searching for telescopes…';
       const report=await scopeRequest('discover',{mode:scopeEl('scopeNetwork').value,port:scopeEl('scanPort').valueAsNumber});
       scannedModules=report.matches||[];drawModules();
       scopeEl('scanResult').textContent=report.error||report.no_match_reason||

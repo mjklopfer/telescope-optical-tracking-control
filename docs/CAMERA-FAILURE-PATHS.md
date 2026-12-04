@@ -1,11 +1,15 @@
 # Camera failure paths and recovery evidence
 
-Updated December 1, 2026.
+Updated December 3, 2026 (Pacific).
 
 This file records observed camera failures, how to distinguish them, and the
 least disruptive recovery. A running dashboard process is not proof of live
 video. A cached recovery message is not proof either: the frame sequence must
 advance across several reads.
+
+## White frame after restoring automatic exposure
+
+The December 4 UTC Pi audit recorded automatic integration at 05:15:58.368. The filter rejected a fully saturated frame 0.587 seconds later. Its mean brightness was 255, up from 75.489. The historical control event did not identify why automatic exposure resumed. New target-lock restore events include a reason, such as `timed_expiry` or `grace_expired`. Compare their timestamps with raw frame statistics and the selected centroid before assigning a cause. The [open test](../TODO.md) calls for a steady scene and comparisons with both manual and automatic restore.
 
 ## Distinguishing acquisition, tracking and preview
 
