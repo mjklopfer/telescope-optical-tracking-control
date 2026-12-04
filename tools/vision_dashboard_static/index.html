@@ -10,12 +10,19 @@
     * { box-sizing:border-box; }
     body { margin:0; font:14px system-ui, sans-serif; background:#0e141b; color:var(--text); }
     header { padding:14px 18px; border-bottom:1px solid var(--line); display:grid;
-      grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:14px; align-items:center; }
+      grid-template-columns:minmax(0,1fr) minmax(0,max-content); gap:14px; align-items:center; }
     .header-status-strip { display:flex; align-items:center; gap:8px; min-width:0;
       overflow-x:auto; scrollbar-width:none; }
+    .header-status-strip { --mode-width:6.25rem; --badge-height:2.5rem; --motor-width:29em; }
+    .header-status-strip .mode-rocker button { width:var(--mode-width); height:var(--badge-height); min-width:0; padding:0; }
+    .header-status-strip .badge { display:grid; place-items:center; height:var(--badge-height); text-align:center; }
+    #socketBadge { width:9.1em; }
+    #trackBadge { width:8.5em; }
+    #motorBadge { width:var(--motor-width); }
     .header-status-strip::-webkit-scrollbar { display:none; }
     #compactMotorLabel { display:none; }
-    @media (max-width:650px) {
+    @media (max-width:1000px) {
+      .header-status-strip { --motor-width:10em; }
       #compactMotorLabel { display:inline; }
       #fullMotorLabel { display:none; }
       header { padding-inline:8px; }
@@ -25,9 +32,20 @@
       header { grid-template-columns:minmax(0,1fr); }
     }
     @media (max-width:850px) {
-      .header-status-strip { gap:4px; }
+      .header-status-strip { gap:3px; --mode-width:4.85rem; --badge-height:2rem; --motor-width:9.5em; }
       .header-status-strip .badge { padding:4px; font-size:11px; }
-      .header-status-strip .mode-rocker button { min-width:0; padding:7px 5px; font-size:11px; }
+      .header-status-strip .mode-rocker button { font-size:11px; }
+    }
+    @media (max-width:480px) {
+      .header-status-strip { gap:2px; --mode-width:2rem; --motor-width:9em; }
+      .mode-suffix { display:none; }
+      .header-status-strip .badge { font-size:10px; padding:2px; }
+      .header-status-strip .mode-rocker button { font-size:10px; }
+    }
+    @media (max-width:370px) {
+      header { padding-inline:4px; }
+      .header-status-strip { --mode-width:1.9rem; --motor-width:7.3em; }
+      .header-status-strip .badge, .header-status-strip .mode-rocker button { font-size:9px; }
     }
     .app-title { min-width:0; }
     h1 { font-size:19px; margin:0; }
@@ -85,8 +103,7 @@
     .mode-rocker .active { opacity:1; font-weight:850; box-shadow:0 0 12px currentColor; }
     body.live-mode #liveMode { background:#17653a; border-color:#4ee38a; color:#d9ffe8; }
     body:not(.live-mode) #testMode { background:#8a4b12; border-color:#ffad42; color:#fff0d1; }
-    .mode-selectors { display:grid; gap:6px; }
-    .test-mode-tabs { display:flex; gap:5px; justify-content:center; }
+    .test-mode-tabs { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
     .test-mode-tabs button { padding:5px 9px; font-size:12px; opacity:.65; }
     .test-mode-tabs button.active { opacity:1; font-weight:800; border-color:#ffad42; }
     body.live-mode .test-mode-tabs { display:none; }
@@ -216,10 +233,7 @@
   <header>
     <div class="app-title"><h1>Celestron Telescope Optical Tracking Control</h1><span class="app-subtitle">Wi-Fi GoTo mount optical tracking via Raspberry Pi</span></div>
     <div class="header-status-strip">
-      <div class="mode-selectors">
-        <div class="mode-rocker"><button id="liveMode">LIVE MODE</button><button id="testMode">TEST MODE</button></div>
-        <div id="testModeTabs" class="test-mode-tabs"><button id="demoMode">Synthetic Demo</button><button id="hybridMode">Hybrid Camera</button><button id="transferMode">Transfer Function</button></div>
-      </div>
+      <div class="mode-rocker"><button id="liveMode" aria-label="Live mode">LIVE<span class="mode-suffix"> MODE</span></button><button id="testMode" aria-label="Test mode">TEST<span class="mode-suffix"> MODE</span></button></div>
       <span id="socketBadge" class="badge searching">CONNECTING</span>
       <span id="trackBadge" class="badge searching">STARTING</span>
       <span id="motorBadge" class="badge error" title="Motor output disabled"><span id="fullMotorLabel">MOTOR OUTPUT DISABLED</span><span id="compactMotorLabel">MOTOR OFF</span></span>
@@ -227,7 +241,9 @@
     <div class="emergency-stop-row"><button id="emergencyStop" class="link-unconfirmed" title="Motor link unconfirmed. Stop delivery cannot be confirmed.">EMERGENCY STOP · LINK UNCONFIRMED</button></div>
   </header>
   <main>
-    <section id="modeBanner" class="mode-banner"><strong id="modeBannerTitle">LIVE MODE — REAL CAMERA / REAL TELESCOPE</strong><span id="modeBannerText">Click a real image feature, then switch optical corrections to TRACKING ON. The motor link remains independently connected and monitored.</span></section>
+    <section id="modeBanner" class="mode-banner"><strong id="modeBannerTitle">LIVE MODE — REAL CAMERA / REAL TELESCOPE</strong><span id="modeBannerText">Click a real image feature, then switch optical corrections to TRACKING ON. The motor link remains independently connected and monitored.</span>
+      <div id="testModeTabs" class="test-mode-tabs"><button id="demoMode">Synthetic Demo</button><button id="hybridMode">Hybrid Camera</button><button id="transferMode">Transfer Function</button></div>
+    </section>
     <section class="top">
       <div class="panel">
         <h2>Live camera and selectable objects</h2>
@@ -363,8 +379,8 @@
         <label>Settings
           <select id="operatorSettings">
             <option value="camera">Camera selection</option><option value="exposure">Exposure and gain</option>
-            <option value="pointing">Tracking aim</option><option value="features">Target selection and image</option>
-            <option value="mapping">Learn and verify mapping</option><option value="dynamic">Dynamic Tracking Parameters</option>
+            <option value="pointing">Tracking aim</option>
+            <option value="mapping">Learn and verify mapping</option>
           </select>
         </label>
         <details class="settings-help"><summary>Help</summary><p id="settingsHelpText"></p>
@@ -444,6 +460,14 @@
         </fieldset>
 </div>
 <div data-settings-page="pointing" hidden>
+        <label>Tracking aim settings
+          <select id="aimTopic">
+            <option value="aim">Aim and slew rate</option>
+            <option value="features">Target selection and image</option>
+            <option value="dynamic">Dynamic Tracking Parameters</option>
+          </select>
+        </label>
+<div data-aim-page="aim">
         <label>Tracking aim
           <select id="aimMode"><option value="center">Bring selected feature to frame center</option><option value="hold">Track at its present field position</option></select>
         </label>
@@ -452,7 +476,122 @@
         </label>
         <button id="centerSelected">Center selected point</button>
         <p id="centerSelectedStatus" class="warning">Select and lock a green feature before requesting centering.</p>
+          <fieldset>
+            <legend>Tracking correction rate limit</legend>
+            <label>Maximum tracking slew rate<select id="trackingSlewLimit"><option value="0.002278">Rate 1 — approximately 0.0023°/s</option><option value="0.004234">Rate 2 — approximately 0.0042°/s</option><option value="0.017272">Rate 3 — approximately 0.017°/s</option><option value="0.036242">Rate 4 — approximately 0.036°/s</option><option value="0.0753" selected>Rate 5 — approximately 0.075°/s — default</option><option value="0.272472">Rate 6 — approximately 0.27°/s</option><option value="1.010633">Rate 7 — approximately 1.01°/s</option><option value="1.761224">Rate 8 — approximately 1.76°/s</option><option value="2.908309">Rate 9 — approximately 2.91°/s</option></select></label>
+            <button id="trackingSlewLimitButton">Apply tracking rate</button>
+          </fieldset>
+</div>
+<div data-aim-page="features" hidden>
+        <label>Live target-selection method
+          <select id="liveSelectionMode"><option value="feature-roi" selected>Click any image feature — default</option><option value="threshold">Pick from detected threshold objects</option></select>
+        </label>
+        <label>Live feature tracker
+          <select id="liveTracker"><option value="TEMPLATE">Template — built in / portable</option><option value="KCF">KCF — fast when installed</option><option value="MOSSE">MOSSE — fastest when installed</option><option value="CSRT">CSRT — accurate / high CPU</option></select>
+        </label>
+        <fieldset>
+          <legend>Detection and tracking image processing</legend>
 
+          <label>Black point <input id="curveBlack" type="range" min="0" max="254" value="0"></label>
+          <label>White point <input id="curveWhite" type="range" min="1" max="255" value="255"></label>
+          <label>Gamma <input id="curveGamma" type="range" min="0.2" max="3" step="0.05" value="1"></label>
+          <button id="applyCurve">Apply image curve</button>
+          <p id="curveSummary" style="color:var(--muted)">Black 0; white 255; gamma 1.00.</p>
+          <div id="candidateSettings"><h4>Visible tracking candidates</h4>
+          <div class="row">
+            <label>Polarity<select id="liveCandidatePolarity"><option value="bright">Bright on dark</option><option value="dark">Dark on light</option></select></label>
+            <label>Threshold (1–254)<input id="liveCandidateThreshold" type="number" min="1" max="254" value="160"></label>
+            <label>Minimum area (pixels)<input id="liveCandidateMinArea" type="number" min="1" max="100000" step="1" value="2"></label>
+            <label>Maximum candidates<input id="liveCandidateMaxObjects" type="number" min="1" max="50" step="1" value="20"></label>
+            <button id="liveCandidateApply">Apply candidate filters</button>
+          </div></div>
+
+        </fieldset>
+        <label>Click-to-lock box size
+          <select id="liveBoxSize"><option value="0.06">6% — small feature</option><option value="0.12" selected>12% — normal</option><option value="0.20">20% — large feature</option></select>
+        </label>
+        <fieldset>
+          <legend>Exposure while target is locked</legend>
+          <label><span><input id="targetLockExposureEnabled" type="checkbox" checked> Freeze exposure while a credible target lock is active</span></label>
+          <div class="row"><label>Freeze expiration (seconds)<input id="targetLockExposureTimeout" type="number" min="1" max="3600" step="1" value="30"></label><button id="targetLockExposureApply">Apply lock-exposure setting</button></div>
+          <p id="targetLockExposureStatus" class="small">Ready — exposure will freeze when a credible target lock begins.</p>
+
+        </fieldset>
+
+</div>
+<div data-aim-page="dynamic" hidden>
+        <section class="control-menu">
+          <label>Adjustment
+            <select id="tuningTopic"><option value="approach">Approach and braking</option>
+              <option value="response">Control response</option><option value="shake">Vibration and backlash</option>
+              <option value="loss">Lost target</option><option value="boundary">Travel boundary</option>
+              <option value="profiles">Saved profiles</option><option id="axisTopic" value="axis" hidden>Independent-axis priority</option>
+            </select></label>
+<div data-tuning-page="profiles">
+          <fieldset>
+            <legend>Saved Dynamic Tracking profile</legend>
+            <label>Profile name<input id="dynamicProfileName" type="text" maxlength="64" placeholder="Example: Streetlight gentle tracking"></label>
+            <label>Saved profiles<select id="dynamicProfileSelect"><option value="">No saved profile selected</option></select></label>
+            <button id="saveDynamicProfile">Save current menu settings</button>
+            <button id="loadDynamicProfile">Load and apply selected profile</button>
+            <p id="dynamicProfileStatus" class="small">Profiles save the complete Dynamic Tracking menu. An enabled travel boundary is rebased from fresh encoders when loaded; an old session origin is never restored.</p>
+          </fieldset>
+</div>
+<div data-tuning-page="boundary" hidden>
+          <fieldset>
+            <legend>Optional travel boundary</legend>
+            <label><span><input id="travelEnvelopeEnabled" type="checkbox"> Limit travel from the current session origin</span></label>
+            <label>Travel bound (degrees)<input id="travelEnvelopeDegrees" type="number" min="0.1" max="90" step="0.1" value="5"></label>
+            <button id="travelEnvelopeApply">Apply boundary and rebase origin</button>
+
+          </fieldset>
+</div>
+<div data-tuning-page="response" hidden>
+          <fieldset><legend>Control response</legend>
+            <label>Response preset<select id="controlPreset"><option value="off">Off — legacy full correction</option><option value="conservative">Conservative</option><option value="balanced" selected>Balanced — default</option><option value="aggressive">Aggressive</option><option value="auto">Auto-estimate lag</option><option value="custom">Custom</option></select></label>
+            <label>Prediction look-ahead (seconds)<input id="predictionHorizon" type="number" min="0" max="1.5" step="0.05" value="0.05"></label>
+            <label>Position gain<input id="proportionalLead" type="number" min="0" max="1" step="0.05" value="0.55"></label>
+            <label>Derivative braking (seconds)<input id="derivativeDamping" type="number" min="0" max="0.5" step="0.01" value="0.10"></label>
+            <label>Center deadband (degrees)<input id="correctionDeadband" type="number" min="0" max="0.5" step="0.01" value="0.02"></label>
+            <button id="controlPresetButton">Apply control response</button>
+          </fieldset>
+</div>
+<div data-tuning-page="axis" hidden>
+          <fieldset id="legacyAxisOptions" hidden><legend>Independent-axis acquisition order</legend>
+            <label><span><input id="dominantAxisPriorityEnabled" type="checkbox"> Start with the axis having the greatest calibrated error</span></label>
+            <label>Switch hysteresis ratio<input id="dominantAxisSwitchRatio" type="number" min="1" max="3" step="0.05" value="1.15"></label>
+            <label>Secondary-axis correction scale<input id="secondaryAxisScale" type="number" min="0" max="1" step="0.05" value="0"></label>
+            <button id="axisPriorityApply">Apply acquisition order while tracking is stopped</button>
+            <p id="axisPriorityStatus" class="small">Dominant-axis-first is OFF; both independent axes may correct together.</p>
+
+          </fieldset>
+
+</div>
+<div data-tuning-page="approach" hidden>
+          <label><span><input id="approachTaperEnabled" type="checkbox" checked> Slow finite target steps near center</span></label>
+          <label>Approach zone (pixels)<input id="approachZonePx" type="number" min="10" max="500" step="5" value="120"></label>
+          <label>Minimum step scale<input id="approachMinimumScale" type="number" min="0.02" max="1" step="0.01" value="0.12"></label>
+          <label>Taper exponent<input id="approachExponent" type="number" min="0.25" max="4" step="0.1" value="1.5"></label>
+          <label>Acceleration ramp (seconds)<input id="approachRampUp" type="number" min="0.1" max="5" step="0.05" value="0.75"></label>
+          <label>Deceleration ramp (seconds)<input id="approachRampDown" type="number" min="0.05" max="5" step="0.05" value="0.25"></label>
+          <button id="approachTaperApply">Apply approach settings</button>
+          <p id="approachTaperStatus" style="color:var(--muted)">Within 120 pixels, each finite target increment progressively shrinks to 12%. Derivative braking can issue Stop before crossing center.</p>
+</div>
+<div data-tuning-page="shake" hidden>
+          <label><span><input id="vibrationEnabled" type="checkbox" checked> Smooth post-move mount vibration</span></label>
+          <label>Vibration threshold (pixels)<input id="vibrationThreshold" type="number" min="0.5" max="25" step="0.5" value="3"></label>
+          <button id="vibrationApply">Apply vibration settings</button>
+          <p id="dynamicBacklashStatus" class="small">Waiting for directional backlash state.</p>
+</div>
+<div data-tuning-page="loss" hidden>
+          <label>When optical lock is lost<select id="liveLossMode"><option value="stop">Stop and search at current position</option><option value="return-last-lock" selected>Return to last confirmed encoder position</option><option value="predictive-coast">Predictive coast, then Stop</option></select></label>
+          <label>Motor loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="0.75">0.75 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
+          <button id="liveLossApply">Apply lost-lock settings</button>
+
+
+</div>
+        </section>
+</div>
 </div>
 <div data-settings-page="mapping" hidden>
         <fieldset>
@@ -512,125 +651,6 @@
 
 
         </fieldset>
-</div>
-<div data-settings-page="dynamic" hidden>
-        <section class="control-menu">
-          <label>Adjustment
-            <select id="tuningTopic"><option value="approach">Approach and braking</option><option value="speed">Maximum slew rate</option>
-              <option value="response">Control response</option><option value="shake">Vibration and backlash</option>
-              <option value="loss">Lost target</option><option value="boundary">Travel boundary</option>
-              <option value="profiles">Saved profiles</option><option id="axisTopic" value="axis" hidden>Independent-axis priority</option>
-            </select></label>
-<div data-tuning-page="profiles">
-          <fieldset>
-            <legend>Saved Dynamic Tracking profile</legend>
-            <label>Profile name<input id="dynamicProfileName" type="text" maxlength="64" placeholder="Example: Streetlight gentle tracking"></label>
-            <label>Saved profiles<select id="dynamicProfileSelect"><option value="">No saved profile selected</option></select></label>
-            <button id="saveDynamicProfile">Save current menu settings</button>
-            <button id="loadDynamicProfile">Load and apply selected profile</button>
-            <p id="dynamicProfileStatus" class="small">Profiles save the complete Dynamic Tracking menu. An enabled travel boundary is rebased from fresh encoders when loaded; an old session origin is never restored.</p>
-          </fieldset>
-</div>
-<div data-tuning-page="speed" hidden>
-          <fieldset>
-            <legend>Tracking correction rate limit</legend>
-            <label>Maximum tracking slew rate<select id="trackingSlewLimit"><option value="0.002278">Rate 1 — approximately 0.0023°/s</option><option value="0.004234">Rate 2 — approximately 0.0042°/s</option><option value="0.017272">Rate 3 — approximately 0.017°/s</option><option value="0.036242">Rate 4 — approximately 0.036°/s</option><option value="0.0753" selected>Rate 5 — approximately 0.075°/s — default</option><option value="0.272472">Rate 6 — approximately 0.27°/s</option><option value="1.010633">Rate 7 — approximately 1.01°/s</option><option value="1.761224">Rate 8 — approximately 1.76°/s</option><option value="2.908309">Rate 9 — approximately 2.91°/s</option></select></label>
-            <button id="trackingSlewLimitButton">Apply tracking rate</button>
-
-
-          </fieldset>
-</div>
-<div data-tuning-page="boundary" hidden>
-          <fieldset>
-            <legend>Optional travel boundary</legend>
-            <label><span><input id="travelEnvelopeEnabled" type="checkbox"> Limit travel from the current session origin</span></label>
-            <label>Travel bound (degrees)<input id="travelEnvelopeDegrees" type="number" min="0.1" max="90" step="0.1" value="5"></label>
-            <button id="travelEnvelopeApply">Apply boundary and rebase origin</button>
-
-          </fieldset>
-</div>
-<div data-tuning-page="response" hidden>
-          <fieldset><legend>Control response</legend>
-            <label>Response preset<select id="controlPreset"><option value="off">Off — legacy full correction</option><option value="conservative">Conservative</option><option value="balanced" selected>Balanced — default</option><option value="aggressive">Aggressive</option><option value="auto">Auto-estimate lag</option><option value="custom">Custom</option></select></label>
-            <label>Prediction look-ahead (seconds)<input id="predictionHorizon" type="number" min="0" max="1.5" step="0.05" value="0.05"></label>
-            <label>Position gain<input id="proportionalLead" type="number" min="0" max="1" step="0.05" value="0.55"></label>
-            <label>Derivative braking (seconds)<input id="derivativeDamping" type="number" min="0" max="0.5" step="0.01" value="0.10"></label>
-            <label>Center deadband (degrees)<input id="correctionDeadband" type="number" min="0" max="0.5" step="0.01" value="0.02"></label>
-            <button id="controlPresetButton">Apply control response</button>
-          </fieldset>
-</div>
-<div data-tuning-page="axis" hidden>
-          <fieldset id="legacyAxisOptions" hidden><legend>Independent-axis acquisition order</legend>
-            <label><span><input id="dominantAxisPriorityEnabled" type="checkbox"> Start with the axis having the greatest calibrated error</span></label>
-            <label>Switch hysteresis ratio<input id="dominantAxisSwitchRatio" type="number" min="1" max="3" step="0.05" value="1.15"></label>
-            <label>Secondary-axis correction scale<input id="secondaryAxisScale" type="number" min="0" max="1" step="0.05" value="0"></label>
-            <button id="axisPriorityApply">Apply acquisition order while tracking is stopped</button>
-            <p id="axisPriorityStatus" class="small">Dominant-axis-first is OFF; both independent axes may correct together.</p>
-
-          </fieldset>
-
-</div>
-<div data-tuning-page="approach" hidden>
-          <label><span><input id="approachTaperEnabled" type="checkbox" checked> Slow finite target steps near center</span></label>
-          <label>Approach zone (pixels)<input id="approachZonePx" type="number" min="10" max="500" step="5" value="120"></label>
-          <label>Minimum step scale<input id="approachMinimumScale" type="number" min="0.02" max="1" step="0.01" value="0.12"></label>
-          <label>Taper exponent<input id="approachExponent" type="number" min="0.25" max="4" step="0.1" value="1.5"></label>
-          <label>Acceleration ramp (seconds)<input id="approachRampUp" type="number" min="0.1" max="5" step="0.05" value="0.75"></label>
-          <label>Deceleration ramp (seconds)<input id="approachRampDown" type="number" min="0.05" max="5" step="0.05" value="0.25"></label>
-          <button id="approachTaperApply">Apply approach settings</button>
-          <p id="approachTaperStatus" style="color:var(--muted)">Within 120 pixels, each finite target increment progressively shrinks to 12%. Derivative braking can issue Stop before crossing center.</p>
-</div>
-<div data-tuning-page="shake" hidden>
-          <label><span><input id="vibrationEnabled" type="checkbox" checked> Smooth post-move mount vibration</span></label>
-          <label>Vibration threshold (pixels)<input id="vibrationThreshold" type="number" min="0.5" max="25" step="0.5" value="3"></label>
-          <button id="vibrationApply">Apply vibration settings</button>
-          <p id="dynamicBacklashStatus" class="small">Waiting for directional backlash state.</p>
-</div>
-<div data-tuning-page="loss" hidden>
-          <label>When optical lock is lost<select id="liveLossMode"><option value="stop">Stop and search at current position</option><option value="return-last-lock" selected>Return to last confirmed encoder position</option><option value="predictive-coast">Predictive coast, then Stop</option></select></label>
-          <label>Motor loss/coast interval<select id="liveLossTime"><option value="0.25">0.25 s</option><option value="0.5" selected>0.5 s</option><option value="0.75">0.75 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
-          <button id="liveLossApply">Apply lost-lock settings</button>
-
-
-</div>
-        </section>
-</div>
-<div data-settings-page="features" hidden>
-        <label>Live target-selection method
-          <select id="liveSelectionMode"><option value="feature-roi" selected>Click any image feature — default</option><option value="threshold">Pick from detected threshold objects</option></select>
-        </label>
-        <label>Live feature tracker
-          <select id="liveTracker"><option value="TEMPLATE">Template — built in / portable</option><option value="KCF">KCF — fast when installed</option><option value="MOSSE">MOSSE — fastest when installed</option><option value="CSRT">CSRT — accurate / high CPU</option></select>
-        </label>
-        <fieldset>
-          <legend>Detection and tracking image processing</legend>
-
-          <label>Black point <input id="curveBlack" type="range" min="0" max="254" value="0"></label>
-          <label>White point <input id="curveWhite" type="range" min="1" max="255" value="255"></label>
-          <label>Gamma <input id="curveGamma" type="range" min="0.2" max="3" step="0.05" value="1"></label>
-          <button id="applyCurve">Apply image curve</button>
-          <p id="curveSummary" style="color:var(--muted)">Black 0; white 255; gamma 1.00.</p>
-          <div id="candidateSettings"><h4>Visible tracking candidates</h4>
-          <div class="row">
-            <label>Polarity<select id="liveCandidatePolarity"><option value="bright">Bright on dark</option><option value="dark">Dark on light</option></select></label>
-            <label>Threshold (1–254)<input id="liveCandidateThreshold" type="number" min="1" max="254" value="160"></label>
-            <label>Minimum area (pixels)<input id="liveCandidateMinArea" type="number" min="1" max="100000" step="1" value="2"></label>
-            <label>Maximum candidates<input id="liveCandidateMaxObjects" type="number" min="1" max="50" step="1" value="20"></label>
-            <button id="liveCandidateApply">Apply candidate filters</button>
-          </div></div>
-
-        </fieldset>
-        <label>Click-to-lock box size
-          <select id="liveBoxSize"><option value="0.06">6% — small feature</option><option value="0.12" selected>12% — normal</option><option value="0.20">20% — large feature</option></select>
-        </label>
-        <fieldset>
-          <legend>Exposure while target is locked</legend>
-          <label><span><input id="targetLockExposureEnabled" type="checkbox" checked> Freeze exposure while a credible target lock is active</span></label>
-          <div class="row"><label>Freeze expiration (seconds)<input id="targetLockExposureTimeout" type="number" min="1" max="3600" step="1" value="30"></label><button id="targetLockExposureApply">Apply lock-exposure setting</button></div>
-          <p id="targetLockExposureStatus" class="small">Ready — exposure will freeze when a credible target lock begins.</p>
-
-        </fieldset>
-
 </div>
         <details class="control-menu"><summary>Telemetry and view tools</summary><div class="row"><button id="liveRecord">Start telemetry recording</button><button id="resetLiveView">Reset live view</button></div></details>
         <div class="readouts">
@@ -946,15 +966,15 @@
     function fmt(value, suffix='') { return value == null ? '—' : Number(value).toFixed(2) + suffix; }
 
     const operatorSettings = document.getElementById('operatorSettings');
+    const aimTopic = document.getElementById('aimTopic');
     const tuningTopic = document.getElementById('tuningTopic');
     const topicHelp = {
       camera:'Choose a camera and format, then select Use selected camera as live camera.',
       exposure:'Compare the camera readouts with your requested exposure and gain. Switch off automatic control to enter manual values.',
-      pointing:'Choose Center to bring the feature to the cross, or Hold to keep its current position.',
+      aim:'Choose the aim point, image click behavior and maximum automatic tracking rate. Manual jog speed is set under Manual pointing.',
       features:'Choose a feature tracker for click-to-lock or adjust the threshold to pick detected objects.',
       mapping:'Select a target before learning an axis. Verify a saved mapping after changing the camera setup.',
       approach:'Zone and exponent taper both axes along the same path. The minimum scale also sets the starting scale after reversal.',
-      speed:'Set the fastest permitted automatic correction. Jog speed is separate.',
       response:'Select a preset or set position gain, derivative braking and deadband.',
       shake:'Set the image movement threshold for vibration filtering. Check which gear face is engaged after a reversal.',
       loss:'Choose how long to coast and what to do if the original feature disappears.',
@@ -964,10 +984,12 @@
     };
     function showSettings() {
       document.querySelectorAll('[data-settings-page]').forEach(el => { el.hidden = el.dataset.settingsPage !== operatorSettings.value; });
+      document.querySelectorAll('[data-aim-page]').forEach(el => { el.hidden = el.dataset.aimPage !== aimTopic.value; });
       document.querySelectorAll('[data-tuning-page]').forEach(el => { el.hidden = el.dataset.tuningPage !== tuningTopic.value; });
-      document.getElementById('settingsHelpText').textContent = topicHelp[operatorSettings.value === 'dynamic' ? tuningTopic.value : operatorSettings.value];
+      const topic = operatorSettings.value === 'pointing' ? aimTopic.value : operatorSettings.value;
+      document.getElementById('settingsHelpText').textContent = topicHelp[topic === 'dynamic' ? tuningTopic.value : topic];
     }
-    operatorSettings.onchange = tuningTopic.onchange = showSettings;
+    operatorSettings.onchange = aimTopic.onchange = tuningTopic.onchange = showSettings;
     showSettings();
 
     function connect() {
@@ -1222,10 +1244,10 @@
       const confirmation = hil.target_confirmation || {};
       const motorBadge = document.getElementById('motorBadge');
       let motorLabels;
-      if (softRunning) motorLabels = ['SOFT START — TELESCOPE MOVING', 'CALIBRATING'];
+      if (softRunning) motorLabels = ['SOFT START — TELESCOPE MOVING', 'LEARNING'];
       else if (hil.enabled && confirmation.state === 'moving') motorLabels = ['TRACKING — ENCODER MOTION CONFIRMED', 'TRACKING'];
       else if (hil.enabled && confirmation.state === 'lagging') motorLabels = ['TRACKING COMMANDS — ENCODER MOTION LAGGING', 'MOTION LAG'];
-      else if (hil.enabled) motorLabels = ['TRACKING ARMED', 'TRACKING ARMED'];
+      else if (hil.enabled) motorLabels = ['TRACKING ARMED', 'ARMED'];
       else if (hil.available && hil.connection === 'live') motorLabels = ['MOTOR LINK READY', 'LINK READY'];
       else motorLabels = ['MOTOR LINK UNAVAILABLE', 'LINK DOWN'];
       document.getElementById('fullMotorLabel').textContent = motorLabels[0];

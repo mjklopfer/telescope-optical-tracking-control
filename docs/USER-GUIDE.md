@@ -5,14 +5,15 @@ Celestron Control Bridge is installed and configured for the mount.
 
 ## Finding live controls
 
-Use **Settings** in the right panel to select **Camera selection**, **Exposure and gain**, **Tracking aim**, **Target selection and image**, **Learn and verify mapping**, or **Dynamic Tracking Parameters**. Changing this menu only changes what is visible. The target lock, camera, motor link and any unapplied settings remain as they were. **Help** opens a short explanation for the selected task by tap, click or keyboard. Start, Stop, Clear Target and manual pointing remain beside the image.
+Use **Settings** in the right panel to select **Camera selection**, **Exposure and gain**, **Tracking aim**, or **Learn and verify mapping**. Changing this menu only changes what is visible. The target lock, camera, motor link and any unapplied settings remain as they were. **Help** opens a short explanation for the selected task by tap, click or keyboard. Start, Stop, Clear Target and manual pointing remain beside the image.
+
+Under **Tracking aim**, **Aim and slew rate** contains the aim point, image click behavior, Center selected point and maximum automatic tracking rate. **Target selection and image** contains the tracker, candidate filters, image curve, lock box size and exposure during lock. **Dynamic Tracking Parameters** opens approach, braking and the other tuning controls. Manual jog speed is beside the direction buttons under **Manual pointing**.
 
 Within **Dynamic Tracking Parameters**, use **Adjustment** to show one set of controls. The default view is **Approach and braking**. **Independent-axis priority** is available only with independent-axis motion. In vector mode a single taper scales both mount-axis components to preserve the calibrated path. There are no independent azimuth and elevation ramp settings. Directional backlash is maintained separately for each motor.
 
 | Adjustment | Operator use |
 | --- | --- |
 | Approach and braking | Set where the correction begins to taper in pixels, the minimum step fraction and the taper exponent. The ramps limit how quickly the scale changes. Turning distance taper off disables the zone and exponent. The minimum still affects reversals, and the ramps still apply. A capture brake resets commanded speed to zero and retains the backlash position. |
-| Maximum slew rate | Set the automatic tracking ceiling separately from jog speed. The displayed angular rates are approximate and depend on the mount and load. |
 | Control response | Choose a response preset or adjust position gain, derivative braking, look-ahead and deadband. |
 | Vibration and backlash | Set the image jitter threshold and inspect the estimated gear engagement for each axis. |
 | Lost target | Choose whether to stop, coast briefly, or return to the last encoder position. After optical recovery expires, select the target again. |
