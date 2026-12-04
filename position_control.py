@@ -204,7 +204,7 @@ class PositionController:
             self.target = None
         self.event('local_reference', azimuth=azimuth, elevation=elevation)
 
-    def submit(self, azimuth, elevation, sequence, utc, ttl=.75, *, slow=False):
+    def submit(self, azimuth, elevation, sequence, utc, ttl=.75, *, slow=False, coordinated=False):
         now = time.time()
         if (type(sequence) is not int or not all(math.isfinite(v) for v in (azimuth, elevation, utc, ttl))
                 or not 0 <= azimuth < 360 or not -90 <= elevation <= 90
@@ -226,7 +226,7 @@ class PositionController:
             self.sequence = sequence
             self.rate_request = None
             self.target = dict(encoders=targets, utc=utc, ttl=ttl, received=time.monotonic(),
-                               sequence=sequence, slow=slow)
+                               sequence=sequence, slow=slow, coordinated=coordinated)
         return {'accepted_sequence': sequence, 'queued_commands': 1, 'latest_target_replaces_previous': True}
 
     def arm(self):
@@ -430,6 +430,19 @@ class PositionController:
                 time.sleep(interval)
         self.event('stops_sent', passes=passes, interval_seconds=interval)
 
+    def _changed_target_axes(self, target, sent_target, sent_slow):
+        if sent_target is None or target['slow'] != sent_slow:
+            return list(AXES)
+        deltas = {axis: abs(relative_angle(target['encoders'][axis], sent_target[axis]))
+                  for axis in AXES}
+        if target.get('coordinated'):
+            # Threshold the whole vector. Once it advances, include the minor
+            # component in the same write even on a shallow diagonal.
+            if math.hypot(*deltas.values()) < self.target_change_threshold_degrees:
+                return []
+            return [axis for axis in AXES if deltas[axis] > 0.]
+        return [axis for axis in AXES if deltas[axis] >= self.target_change_threshold_degrees]
+
     def send_targets(self, axes, encoders, *, slow=False):
         """Submit changed axes in one TCP write, with one valid AUX frame per axis."""
         packets = [target_packet(axis, encoders[axis], slow=slow) for axis in axes]
@@ -630,6 +643,7 @@ class PositionController:
                     sent_manual_sequence = None
                     target_error = {}
                     previous_dispatch_start = None
+                    last_checked_sequence = None
                     next_dispatch = time.monotonic()
                     self.pending_encoder_reads.clear()
                     next_feedback_poll = next_dispatch
@@ -754,15 +768,21 @@ class PositionController:
 
                         # Dispatch is independently clocked. It never waits for
                         # the feedback poll scheduled below or for its reply.
-                        if now >= next_dispatch:
+                        # An idle check must not cost an arriving vector endpoint
+                        # a whole extra tick. Space actual writes by the configured
+                        # interval and still check expiry on the periodic clock.
+                        vector_due = (self.armed and target and target.get('coordinated')
+                                      and target['sequence'] != last_checked_sequence
+                                      and now - last_target_send >= self.cycle_interval)
+                        if now >= next_dispatch or vector_due:
+                            last_checked_sequence = target['sequence'] if target else None
                             if previous_dispatch_start is not None:
                                 with self.lock:
                                     self.last_cycle_period_ms = 1000 * (
                                         now - previous_dispatch_start)
                             previous_dispatch_start = now
                             dispatch_started = time.monotonic()
-                            next_dispatch = max(next_dispatch + self.cycle_interval,
-                                                now + self.cycle_interval)
+                            next_dispatch = now + self.cycle_interval
                         else:
                             dispatch_started = None
 
@@ -775,10 +795,7 @@ class PositionController:
                                     self.motion = 'stale_target_stopped'
                                     sent_target = None
                             else:
-                                changed_axes = [axis for axis in AXES if (
-                                    sent_target is None or target['slow'] != sent_slow or abs(relative_angle(
-                                        target['encoders'][axis], sent_target[axis])) >=
-                                    self.target_change_threshold_degrees)]
+                                changed_axes = self._changed_target_axes(target, sent_target, sent_slow)
                                 # A small finite GoTo can be swallowed by gear
                                 # backlash even while the socket and encoders
                                 # remain healthy. Renew the current target at a

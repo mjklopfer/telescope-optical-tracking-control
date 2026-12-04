@@ -800,6 +800,12 @@ have separate implementation and acceptance steps below.
     reference. Record frame timestamps and both encoder positions during each run.
     Compare optical speed through the turn and intervals in which only one axis
     advances. The hand controller's internal scheduling has not been established.
+    - A subsequent rate-3 selection produced 303 target batches in 123.8 s, with
+      14 optical reacquisitions, zero Stop bursts and zero stale-feedback events.
+      The two axes appeared in 237 and 256 batches respectively. In another
+      selection 17 of 87 batches were sent with an encoder read outstanding.
+      Repeat the comparison with vector-based change detection and dispatch on
+      the first eligible cycle. Match the initial offset and slew ceiling.
   Preserve **Axis-isolated / legacy test** as an explicit diagnostic alternative,
   not an automatic fallback. If coordinated vector operation cannot be supported,
   report that limitation and require an operator choice rather than silently

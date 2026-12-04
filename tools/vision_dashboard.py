@@ -8263,7 +8263,8 @@ class VisionDashboardEngine:
                         commanded_target = self._apply_outer_loop(target, marker)
                         self.hil_controller.submit(
                             commanded_target[0], commanded_target[1],
-                            self.hil_sequence, time.time(), ttl=.75, slow=slow_goto)
+                            self.hil_sequence, time.time(), ttl=.75, slow=slow_goto,
+                            coordinated=self.motion_coordination == 'vector')
                         self.hil_current_target = {'azimuth_degrees': target[0],
                                                    'elevation_degrees': target[1],
                                                    'slow_goto': slow_goto}

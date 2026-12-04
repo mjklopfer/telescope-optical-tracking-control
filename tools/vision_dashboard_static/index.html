@@ -147,6 +147,8 @@
     .controls fieldset { width:100%; max-width:100%; margin-inline:0; }
     .controls .row { flex-wrap:wrap; }
     .controls select,.controls input,.controls button { max-width:100%; }
+    .camera-view-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); gap:8px; align-items:start; margin-bottom:10px; }
+    .camera-view-settings select { width:100%; }
     .controls button { overflow-wrap:anywhere; }
     .control-menu { width:100%; border:1px solid #53687a; border-radius:6px; padding:0; background:#111b24; }
     .control-menu > summary { cursor:pointer; padding:11px; color:var(--cyan); user-select:none; }
@@ -396,9 +398,9 @@
           <p id="transferFunctionStatus" class="warning">Waiting for live encoders.</p>
         </fieldset>
 <div data-settings-page="camera">
-        <div class="row">
+        <div class="camera-view-settings">
           <label>Browser preview<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
-          <label>Camera buffer<select id="cameraBufferDepth"><option>8</option><option selected>16</option><option>24</option></select> frames</label>
+          <label>Camera buffer<select id="cameraBufferDepth"><option value="8">8 frames</option><option value="16" selected>16 frames</option><option value="24">24 frames</option></select></label>
         </div>
 
         <fieldset>

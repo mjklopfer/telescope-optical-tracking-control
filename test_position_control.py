@@ -31,6 +31,50 @@ class PositionTests(unittest.TestCase):
             controller.sock.sendall.assert_called_once_with(
                 target_packet(16, 11, slow=slow) + target_packet(17, 22, slow=slow))
 
+    def test_vector_dispatch_keeps_minor_axis_in_the_same_write(self):
+        controller = PositionController('192.0.2.230')
+        old = {16: 1000, 17: 1000}
+        # 0.001 degrees is about 47 encoder counts on a single axis.
+        target = dict(encoders={16: 1070, 17: 1008}, slow=False, coordinated=False)
+        self.assertEqual(controller._changed_target_axes(target, old, False), [16])
+        target['coordinated'] = True
+        self.assertEqual(controller._changed_target_axes(target, old, False), [16, 17])
+        target['encoders'] = {16: 1036, 17: 1036}
+        self.assertEqual(controller._changed_target_axes(target, old, False), [16, 17])
+        target['encoders'] = {16: 1004, 17: 1004}
+        self.assertEqual(controller._changed_target_axes(target, old, False), [])
+        target['encoders'] = {16: 1070, 17: 1000}
+        self.assertEqual(controller._changed_target_axes(target, old, False), [16])
+
+    def test_new_vector_after_idle_dispatches_without_waiting_an_extra_period(self):
+        adapter = Adapter()
+        controller = PositionController('192.0.2.230', dispatch_rate_hz=1)
+        def wait_for(check, timeout):
+            deadline = time.monotonic() + timeout
+            while not check() and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(check())
+        def azimuth_sends():
+            return [t for t, frame in adapter.sent if frame[3:5] == b'\x10\x02']
+        with patch('position_control.socket.create_connection', return_value=adapter), \
+             patch('position_control.Recorder', FakeRecorder), patch('position_control.check_direct_route'):
+            controller.start()
+            try:
+                wait_for(lambda: controller.connection == 'live', 4)
+                controller.reference(0, 0)
+                controller.arm()
+                previous = controller.cycle_count
+                wait_for(lambda: controller.cycle_count > previous, 2)
+                controller.submit(.1, .05, 1, time.time(), ttl=2., coordinated=True)
+                wait_for(lambda: len(azimuth_sends()) == 1, .6)
+                controller.submit(.2, .06, 2, time.time(), ttl=2., coordinated=True)
+                wait_for(lambda: len(azimuth_sends()) == 2, 1.5)
+                times = azimuth_sends()
+                self.assertGreaterEqual(times[1] - times[0], .98)
+            finally:
+                controller.stop()
+                controller.thread.join(3)
+
     def test_silent_axis_backs_off_while_other_axis_keeps_its_poll_rate(self):
         c = PositionController('192.0.2.230')
         with patch.object(c, 'send_runtime_request') as send:
