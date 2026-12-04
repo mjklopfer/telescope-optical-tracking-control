@@ -1,0 +1,191 @@
+{
+  "camera|example-telescope|zwoasi:0|1280x960|hrev0|vrev0": {
+    "axis_measurements": {
+      "azimuth": {
+        "adaptive_probe_attempts": [
+          {
+            "backlash_takeup_degrees": 0.17134570966850465,
+            "backlash_takeup_encoder_counts": 8421,
+            "backlash_takeup_pixel_motion": 123.30884221506132,
+            "direction": 1,
+            "distance_after_px": 219.64080678234637,
+            "distance_before_px": 191.985920121409,
+            "pixel_motion": 61.3039781696425,
+            "probe_slew_level": 5,
+            "result": "accepted",
+            "step_degrees": 0.05,
+            "takeup_slew_level": 5
+          }
+        ],
+        "backlash_characterization": {
+          "axis": "Azimuth",
+          "degrees": 0.17899789282561926,
+          "measured": false,
+          "method": "directional-prior-assisted-adaptive-probe",
+          "negative_degrees": 0.19665007598273387,
+          "positive_degrees": 0.16134570966850464,
+          "source": "measured",
+          "spread_degrees": 0.03530436631422923
+        },
+        "calibration_slew_ceiling": 5,
+        "encoder_delta_counts": 3464,
+        "measured_resolution": [
+          1280,
+          960
+        ],
+        "pixels_per_encoder_count": 0.01769745328222936,
+        "return_approach_direction": 1,
+        "saved_utc_epoch_s": 1796345397.5484006,
+        "step_degrees": 0.07432937622070312,
+        "valid": true,
+        "vector_px": [
+          -60.906240000000025,
+          -6.971920000000068
+        ]
+      },
+      "elevation": {
+        "adaptive_probe_attempts": [
+          {
+            "backlash_takeup_degrees": 0.21000000000000002,
+            "backlash_takeup_encoder_counts": 5620,
+            "backlash_takeup_pixel_motion": 4.356959522836935,
+            "direction": 1,
+            "distance_after_px": 234.264740501246,
+            "distance_before_px": 227.32355860777525,
+            "pixel_motion": 8.069725876151855,
+            "probe_slew_level": 4,
+            "result": "accepted",
+            "step_degrees": 0.05,
+            "takeup_slew_level": 5
+          }
+        ],
+        "backlash_characterization": {
+          "degrees": 0.09829059778592941,
+          "measured": true,
+          "method": "paired-optical-reversals",
+          "negative_degrees": 0.09179616462846217,
+          "passes": {
+            "negative_degrees": {
+              "cross_axis_pixels": 0.5398283620174569,
+              "degrees": 0.09179616462846217,
+              "encoder_travel_degrees": 0.21483421325683594,
+              "optical_pixels": 15.25106020876774
+            },
+            "positive_degrees": {
+              "cross_axis_pixels": 0.012666555474942567,
+              "degrees": 0.10478503094339667,
+              "encoder_travel_degrees": 0.17037391662597656,
+              "optical_pixels": 8.130005764252111
+            }
+          },
+          "positive_degrees": 0.10478503094339667,
+          "source": "encoder and settled optical displacement",
+          "spread_degrees": 0.012988866314934497
+        },
+        "calibration_slew_ceiling": 5,
+        "encoder_delta_counts": 3034,
+        "measured_resolution": [
+          1280,
+          960
+        ],
+        "pixels_per_encoder_count": 0.002659764626286043,
+        "return_approach_direction": 1,
+        "saved_utc_epoch_s": 1796345465.993403,
+        "step_degrees": 0.06510257720947266,
+        "valid": true,
+        "vector_px": [
+          -1.2728142088139975,
+          7.968715059912483
+        ]
+      }
+    },
+    "azimuth_vector_px": [
+      -60.906240000000025,
+      -6.971920000000068
+    ],
+    "backlash_characterization": {
+      "azimuth": {
+        "axis": "Azimuth",
+        "degrees": 0.17899789282561926,
+        "measured": false,
+        "method": "directional-prior-assisted-adaptive-probe",
+        "negative_degrees": 0.19665007598273387,
+        "positive_degrees": 0.16134570966850464,
+        "source": "measured",
+        "spread_degrees": 0.03530436631422923
+      },
+      "elevation": {
+        "degrees": 0.09829059778592941,
+        "measured": true,
+        "method": "paired-optical-reversals",
+        "negative_degrees": 0.09179616462846217,
+        "passes": {
+          "negative_degrees": {
+            "cross_axis_pixels": 0.5398283620174569,
+            "degrees": 0.09179616462846217,
+            "encoder_travel_degrees": 0.21483421325683594,
+            "optical_pixels": 15.25106020876774
+          },
+          "positive_degrees": {
+            "cross_axis_pixels": 0.012666555474942567,
+            "degrees": 0.10478503094339667,
+            "encoder_travel_degrees": 0.17037391662597656,
+            "optical_pixels": 8.130005764252111
+          }
+        },
+        "positive_degrees": 0.10478503094339667,
+        "source": "encoder and settled optical displacement",
+        "spread_degrees": 0.012988866314934497
+      }
+    },
+    "backlash_seed": {
+      "azimuth": {
+        "negative_degrees": 0.19665007598273387,
+        "positive_degrees": 0.16134570966850464,
+        "source": "previously measured azimuth prior"
+      },
+      "elevation": {
+        "negative_degrees": 0.09179616462846217,
+        "positive_degrees": 0.10478503094339667,
+        "source": "measured paired elevation reversals"
+      }
+    },
+    "camera_device": "zwoasi:0",
+    "camera_note": "ZWO ASI120MM Mini with 50 mm spotter scope",
+    "elevation_vector_px": [
+      -1.2728142088139975,
+      7.968715059912483
+    ],
+    "height": 960,
+    "image_horizontal_reversed": false,
+    "image_vertical_reversed": false,
+    "inverse_degrees_per_pixel": [
+      [
+        -0.0011984773994805466,
+        -0.00019142848646642942
+      ],
+      [
+        -0.0009183995007869135,
+        0.008023078350125563
+      ]
+    ],
+    "matrix_px_per_degree": [
+      [
+        -819.4100784480373,
+        -19.550903564364553
+      ],
+      [
+        -93.79763902899758,
+        122.40245166136076
+      ]
+    ],
+    "measured_step_degrees": [
+      0.07432937622070312,
+      0.06510257720947266
+    ],
+    "profile_name": "50 mm spotter - 1280x960 - paired calibration",
+    "profile_source": "camera",
+    "requested_step_degrees": 0.07432937622070312,
+    "width": 1280
+  }
+}

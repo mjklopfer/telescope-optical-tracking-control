@@ -7,6 +7,7 @@ experiments remain in the investigation log, not in this queue.
 
 ## Calibration and link acceptance
 
+- [ ] Repeat stationary-field centering with the December 3 paired 1280×960 profile and fresh replies from both axes. In vector mode compare the finite waypoint, encoder trace and camera motion during the approach. Record whether carrying the remaining forward portion of a waypoint reduces tripod shake, and check center error and overshoot. The operator observed smoother motion during the learning probes. The profile was recalled through the live dashboard with tracking off. [Profile evidence](examples/profile-exports/zwo-asi120mm-mini-50mm-1280x960-paired.json)
 - [ ] Compare the new staged elevation result against a repeat run at the same field and speed. At 1280×960 two historical elevation probes gave +11.4/−100.7 px over −0.18213° and −8.5/+67.6 px over +0.05371°. The normalized directions agree within one degree while their sensitivities differ by a factor of 2.28. Verify the scale before combining repeated runs. Keep separate directional backlash values.
 - [ ] Repeat the streetlight centering test with Precision Track and record whether short centroid checks still interrupt movement. The earlier log showed repeated 6–10 px prediction errors during credible template updates. Compare false reacquisitions and time held inside the selected jitter radius.
 - [ ] Exercise the companion's direct AUX transport on a physical modern Wi-Fi module. A network-selected scope/profile chooser and runtime transport changes are pending.

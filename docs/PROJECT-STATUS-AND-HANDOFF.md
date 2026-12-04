@@ -1,5 +1,9 @@
 # Project status and AI handoff
 
+## December 3 paired calibration
+
+The [1280×960 profile](../examples/profile-exports/zwo-asi120mm-mini-50mm-1280x960-paired.json) was reconstructed from two signed encoder probes and recalled on the Pi at 5:02:59 PM Pacific with motor output off. Azimuth uses the previously measured directional seed. Elevation uses the two settled reversals recorded on this setup. At recall, the Bridge management endpoint was responding and the telescope link was retrying without fresh encoder replies. Physical motion and repeatability of this combined profile remain open.
+
 ## December 2 precision centering checkpoint
 
 The Pi runs the persistent Bridge and the precision controller with finite slow GoTo on final approach. The same streetlight feature was reacquired by image matching after reloads. The measured centroid entered the configured 3 px ring at 1280 × 960. The [hardware test record](../artifacts/tracking-tuning/precision-20261202.md) includes the run statistics, per-sample errors, and the limits of this result.

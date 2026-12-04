@@ -1806,19 +1806,21 @@ class VisionDashboardEngine:
                for value in values):
             raise ValueError('Backlash training values must be 0.000 to 1.000 degrees')
         prior = self.orientation_calibration.get('backlash_seed') or {}
-        elevation_source = (prior.get('elevation') or {}).get(
-            'source', 'preliminary real-world estimate')
-        if elevation_source == 'estimated':
-            elevation_source = 'preliminary real-world estimate'
-        seed = {
-            'azimuth': {
-                'positive_degrees': values[0],
-                'negative_degrees': values[1],
-                'source': (prior.get('azimuth') or {}).get('source', 'user')},
-            'elevation': {
-                'positive_degrees': values[2],
-                'negative_degrees': values[3],
-                'source': elevation_source}}
+        seed = {}
+        for name, positive, negative in (('azimuth', *values[:2]),
+                                         ('elevation', *values[2:])):
+            previous = prior.get(name) or {}
+            # The GUI displays three decimals. Applying the other axis should
+            # retain the precision and provenance of an unchanged measured pair.
+            if all(previous.get(key) is not None and
+                   (value == previous[key] or value == round(previous[key], 3))
+                   for key, value in (('positive_degrees', positive),
+                                      ('negative_degrees', negative))):
+                seed[name] = dict(previous)
+            else:
+                seed[name] = {'positive_degrees': positive,
+                              'negative_degrees': negative,
+                              'source': 'operator-provided prior'}
         calibration = dict(self.orientation_calibration)
         calibration['backlash_seed'] = seed
         calibration['message'] = (
@@ -3647,6 +3649,8 @@ class VisionDashboardEngine:
 
     def _stable_feature_sample(self, after, timeout=6, minimum_samples=6):
         deadline = time.monotonic() + timeout
+        minimum_samples = max(3, int(minimum_samples))
+        reason = 'no new feature samples'
         while time.monotonic() < deadline and not self.stop_event.is_set():
             if self.orientation_cancel.is_set():
                 raise RuntimeError('Soft start canceled; motor output remains OFF')
@@ -3658,10 +3662,12 @@ class VisionDashboardEngine:
                 # Never interpret a brightness-driven centroid displacement as
                 # backlash or motor motion. Discard the pre-change window and
                 # wait for fresh frames at the locked camera settings.
+                reason = 'camera exposure or gain did not match the training lock'
                 after = time.monotonic()
                 time.sleep(.04)
                 continue
-            minimum_samples = max(3, int(minimum_samples))
+            reason = (f'{len(samples)}/{minimum_samples} fresh centroid samples'
+                      if selected else 'selected feature unavailable')
             if selected and len(samples) >= minimum_samples:
                 box = selected.get('bbox') or [0, 0, 20, 20]
                 frame_width = max(1, self.telemetry.get('width', self.width))
@@ -3724,6 +3730,8 @@ class VisionDashboardEngine:
                                          item[2] - median_y) <= allowed_spread]
                 minimum_inliers = max(
                     minimum_samples, math.ceil(len(recent) * .70))
+                reason = (f'{len(inliers)}/{minimum_inliers} required centroid samples '
+                          f'within {allowed_spread:.1f} px of the median')
                 if len(inliers) >= minimum_inliers:
                     center_x = float(np.mean([item[1] for item in inliers]))
                     center_y = float(np.mean([item[2] for item in inliers]))
@@ -3734,9 +3742,10 @@ class VisionDashboardEngine:
                     self.orientation_calibration['last_sample_count'] = len(inliers)
                     return center_x, center_y
             time.sleep(.04)
-        raise RuntimeError(
-            'Feature lock centroid was unstable or jumped during learning; '
-            'reacquire a distinctive feature and retry')
+        phase = self.orientation_calibration.get('phase') or 'sampling'
+        self._audit('learning_sample_timeout', origin='learning-worker',
+                    phase=phase, reason=reason, timeout_seconds=timeout)
+        raise RuntimeError(f'Optical sample timed out during {phase}: {reason}')
 
     def _return_to_probe_start(self, baseline, baseline_px):
         """Return to the starting encoders and sample the original feature."""
@@ -3947,7 +3956,7 @@ class VisionDashboardEngine:
                 'backlash': dict(backlash or {})}
 
     def _return_to_probe_start_rate(self, baseline, baseline_px, rate,
-                                    strategies=None):
+                                    strategies=None, *, sample_after_return=True):
         """Return both encoder references at the selected bounded calibration rate.
 
         Earlier builds forced every return to rate 2.  A sequence of rejected
@@ -3967,8 +3976,7 @@ class VisionDashboardEngine:
 
         def read_difference(axis, motor, target):
             status = self.hil_controller.status()
-            if status.get('connection') != 'live':
-                raise RuntimeError('Motor link stopped responding during return')
+            self._require_learning_feedback(status, motor)
             current = status.get('positions', {}).get(
                 motor, {}).get('reference_degrees')
             if current is None:
@@ -4031,9 +4039,21 @@ class VisionDashboardEngine:
                 raise RuntimeError(
                     f'{motor} backlash-compensated return did not settle; '
                     f'{abs(residual):.3f}° remains')
-        # The encoder return can leave an optical offset. Keep tracking the
-        # original patch instead of replacing it with whatever occupies baseline_px.
-        return self._stable_feature_sample(time.monotonic(), timeout=4)
+        # An intermediate probe may need the original patch as its next baseline.
+        # Final cleanup is verified by encoder feedback even if that patch is lost.
+        if sample_after_return:
+            return self._stable_feature_sample(time.monotonic(), timeout=4)
+        final_status = self.hil_controller.status()
+        for axis, motor in enumerate(('Azimuth', 'Elevation')):
+            self._require_learning_feedback(final_status, motor)
+            position = final_status.get('positions', {}).get(motor, {}).get('reference_degrees')
+            if position is None:
+                raise RuntimeError(f'{motor} encoder unavailable at final return check')
+            residual = abs(difference_for(axis, baseline[axis], position))
+            if residual > return_tolerance:
+                raise RuntimeError(f'{motor} final encoder residual {residual:.3f} degrees '
+                                   f'exceeds {return_tolerance:.3f} degrees')
+        return None
 
     @staticmethod
     def _backlash_refinement_rate(maximum_rate, swept_degrees,
@@ -5057,6 +5077,14 @@ class VisionDashboardEngine:
         if not persist:
             return measurement
         axes[name] = measurement
+        if backlash.get('measured') and all(
+                backlash.get(key) is not None
+                for key in ('positive_degrees', 'negative_degrees')):
+            seeds = dict(calibration.get('backlash_seed') or {})
+            seeds[name] = {'positive_degrees': backlash['positive_degrees'],
+                           'negative_degrees': backlash['negative_degrees'],
+                           'source': 'measured ' + name + ' reversals'}
+            calibration['backlash_seed'] = seeds
         measured_names = [key for key in ('azimuth', 'elevation')
                           if (axes.get(key) or {}).get('valid')]
         if len(measured_names) == 2:
@@ -5335,11 +5363,11 @@ class VisionDashboardEngine:
                 strategy = self._axis_return_strategy(az_backlash, az_attempts)
                 if strategy:
                     return_strategies[0] = strategy
-                self._return_to_probe_start_rate(
-                    baseline, baseline_px, slew_rate, return_strategies)
-
-            baseline_px = self._stable_feature_sample(
-                time.monotonic(), timeout=3, minimum_samples=4)
+                next_baseline = self._return_to_probe_start_rate(
+                    baseline, baseline_px, slew_rate, return_strategies,
+                    sample_after_return='elevation' in requested_axes)
+                if next_baseline is not None:
+                    baseline_px = next_baseline
             if ('elevation' not in requested_axes and
                     'elevation' not in axis_measurements):
                 el_measurement = None
@@ -5403,7 +5431,8 @@ class VisionDashboardEngine:
                 if strategy:
                     return_strategies[1] = strategy
                 self._return_to_probe_start_rate(
-                    baseline, baseline_px, slew_rate, return_strategies)
+                    baseline, baseline_px, slew_rate, return_strategies,
+                    sample_after_return=False)
 
             if not all(name in axis_measurements for name in
                        ('azimuth', 'elevation')):
@@ -5450,7 +5479,8 @@ class VisionDashboardEngine:
             el_backlash = el_measurement.get('backlash_characterization', {})
             learned = learn_pixel_mount_transform(az_vector, el_vector,
                                                   (az_step, el_step))
-            learned.update(encoder_delta_counts=[az_counts, el_counts],
+            learned.update(backlash_seed=dict(self.orientation_calibration.get('backlash_seed') or {}),
+                           encoder_delta_counts=[az_counts, el_counts],
                            axis_measurements=axis_measurements,
                            training_diagnostics=dict(
                                self.orientation_calibration.get(
@@ -5601,11 +5631,9 @@ class VisionDashboardEngine:
                     return_arguments = (
                         baseline, baseline_px if 'baseline_px' in locals() else
                         (self.width / 2, self.height / 2), slew_rate)
-                    if return_strategies:
-                        self._return_to_probe_start_rate(
-                            *return_arguments, return_strategies)
-                    else:
-                        self._return_to_probe_start_rate(*return_arguments)
+                    self._return_to_probe_start_rate(
+                        *return_arguments, strategies=return_strategies,
+                        sample_after_return=False)
                     return_succeeded = True
                 except (ConnectionError, KeyError, RuntimeError, ValueError) as error:
                     return_error = str(error)
@@ -5652,14 +5680,13 @@ class VisionDashboardEngine:
                         not exposure_restore_deferred),
                     exposure_restore_deferred=exposure_restore_deferred,
                     exposure_restore_error=exposure_restore_error,
-                    return_to_start_attempted=baseline is not None,
+                    return_to_start_attempted=bool(baseline and cleanup_feedback_live),
                     return_to_start_succeeded=return_succeeded,
                     return_to_start_error=return_error)
                 if return_error:
                     existing = self.orientation_calibration.get('message', '')
                     self.orientation_calibration['message'] = (
-                        f'{existing} Final return to the starting encoder position '
-                        f'was attempted but not confirmed: {return_error}').strip()
+                        f'{existing} Final encoder return: {return_error}').strip()
                 elif baseline is not None:
                     existing = self.orientation_calibration.get('message', '')
                     if 'returned to its starting position' not in existing:
@@ -7212,6 +7239,7 @@ class VisionDashboardEngine:
             ('azimuth', 'azimuth_degrees', True),
             ('elevation', 'elevation_degrees', False))
         bases = []
+        encoder_advanced = False
         for state_name, value_name, wraps in axis_specs:
             state = self.hil_backlash_state[state_name]
             marker_value = float(marker[value_name])
@@ -7225,6 +7253,7 @@ class VisionDashboardEngine:
                     marker_delta = (marker_delta + 180) % 360 - 180
                 marker_advanced = abs(marker_delta) >= .002
                 if marker_advanced:
+                    encoder_advanced = True
                     state['finite_target_marker_degrees'] = marker_value
             if value_name not in current or marker_advanced:
                 bases.append(marker_value)
@@ -7310,6 +7339,23 @@ class VisionDashboardEngine:
         else:
             phase = 'holding'
         step = min(magnitude, max(0.0, current_speed * elapsed))
+        # During stationary-field centering an encoder update can arrive before
+        # the mount reaches the last waypoint. Carry only its outstanding
+        # forward component into the new heading, then advance one normal step.
+        # Never extend an unobserved move, a reversal, or the final approach.
+        carried = 0.
+        if (self.motion_coordination == 'vector' and encoder_advanced and
+                not first_step and not following_step_px and direction_dot > .9 and
+                pixel_error is not None and pixel_error > self.hil_closeout_release_px and
+                marker.get('age_seconds', 0.) <= 2 * nominal_period and
+                all(key in current for _, key, _ in axis_specs) and
+                magnitude > 3 * step and not reversed_target):
+            outstanding_az = (current['azimuth_degrees'] - base_azimuth + 180) % 360 - 180
+            outstanding_el = current['elevation_degrees'] - base_elevation
+            forward = outstanding_az * direction[0] + outstanding_el * direction[1]
+            if forward > 0 and sum(a * b for a, b in zip(direction, requested_direction)) > .9:
+                carried = min(forward, step)
+                step += carried
         step_azimuth = direction[0] * step
         step_elevation = direction[1] * step
         predicted_pixels = self._pixel_magnitude_from_mount_step(
@@ -7327,7 +7373,8 @@ class VisionDashboardEngine:
                 step_azimuth *= field_scale
                 step_elevation *= field_scale
                 predicted_pixels = maximum_pixels
-                current_speed = step / max(elapsed, 1e-6)
+                carried *= field_scale
+                current_speed = (step - carried) / max(elapsed, 1e-6)
                 field_limited = True
         self.hil_field_guard_state = {
             'enabled': True, 'limited': field_limited,
@@ -7346,6 +7393,7 @@ class VisionDashboardEngine:
             'deceleration_deg_s2': deceleration,
             'remaining_distance_degrees': magnitude,
             'command_step_degrees': step,
+            'carried_waypoint_degrees': carried,
             'elapsed_seconds': elapsed,
             'phase': phase,
             'reversal_brake': reversed_target,
@@ -8740,7 +8788,7 @@ class VisionDashboardEngine:
                         objects = [item for item in objects if item['track_id'] != selected_id]
                     self.last_selected = selected
                     if selected:
-                        self.feature_samples.append((time.monotonic(),
+                        self.feature_samples.append((acquired_ns / 1e9,
                                                      float(selected['x']),
                                                      float(selected['y'])))
                     if self.optical_selection_expired:

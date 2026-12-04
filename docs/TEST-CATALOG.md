@@ -1,12 +1,14 @@
 # Test and reusable-tool catalog
 
-Status date: **December 2, 2026**
+Status date: **December 3, 2026**
 
 The [precision-centering retest](../artifacts/tracking-tuning/precision-20261202.md) indexes the physical samples and the finite-motor stopping-offset regression.
 
 This catalog identifies the test code that must remain reusable. Reviewed run excerpts and profiles are retained under `docs/evidence/` and `examples/`. Full runtime logs, local configuration and credentials stay outside Git.
 
 ## Automated suite
+
+The December 3 regressions in `test_vision_dashboard.py` cover retaining directional seeds after Learn, returning on fresh encoder feedback after loss of the optical feature, and bounding the outstanding waypoint during stationary centering. The [paired calibration export](../examples/profile-exports/zwo-asi120mm-mini-50mm-1280x960-paired.json) records both optical reversal passes and the original axis measurements for replay.
 
 ### Physical reference for comparison
 
