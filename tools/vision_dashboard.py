@@ -3265,8 +3265,8 @@ class VisionDashboardEngine:
             engaged = self.hil_backlash_state[axis].get('confirmed_direction') == direction
             improvement = state['initial_error'] - abs(err) if state else 0.
             closing = (improvement > 0 and state and abs(err) < state['initial_error'] * .85
-                       and self._pixel_magnitude_from_mount_step(
-                           improvement if i == 0 else 0., improvement if i == 1 else 0.) >= self.precision_jitter_px)
+                       and (self._pixel_magnitude_from_mount_step(
+                           improvement if i == 0 else 0., improvement if i == 1 else 0.) or 0.) >= self.precision_jitter_px)
             if (not state or direction != state['direction']
                     or reply < state['reply'] or reply - state['reply'] > 1.
                     or (moved and not engaged) or closing):
@@ -3292,8 +3292,8 @@ class VisionDashboardEngine:
                 reported_gap = (reported_gap + 180.) % 360. - 180.
             if (elapsed > 6. and abs(err) <= .05 and err * reported_gap > 0
                     and (abs(reported_gap) >= .9 * abs(err) or engaged and moved or state.get('offset_active'))
-                    and self._pixel_magnitude_from_mount_step(
-                        err if i == 0 else 0., err if i == 1 else 0.) > self.precision_jitter_px / math.sqrt(2.)):
+                    and (self._pixel_magnitude_from_mount_step(
+                        err if i == 0 else 0., err if i == 1 else 0.) or 0.) > self.precision_jitter_px / math.sqrt(2.)):
                 extra = min(.020, (elapsed - 6.) * .0025)
                 result[i] += math.copysign(extra, err)
                 state['offset_active'] = True
@@ -6937,6 +6937,8 @@ class VisionDashboardEngine:
                 or not .001 <= degrees_per_second <= 5):
             raise ValueError('Maximum tracking correction rate must be 0.001–5 degrees per second')
         previous = self.hil_max_tracking_slew_deg_s
+        if degrees_per_second == previous:
+            return
         self.hil_max_tracking_slew_deg_s = degrees_per_second
         # Cancel a finite target built with the previous authority. Tracking
         # remains requested and resumes through the new motion profile.
@@ -7577,8 +7579,14 @@ class VisionDashboardEngine:
                                 and not direction_changed and abs(marker_step) < .002 and target_value is not None
                                 and marker.get('axis_age_seconds', [marker.get('age_seconds', 0.)] * 2)[index]
                                     <= max(.5, 2 / max(1., self.hil_dispatch_rate_hz))):
+                            # A tiny previous endpoint update can occur while the gears
+                            # are stationary. Use the fresh encoder interval to budget
+                            # the next take-up increment independently of that update.
+                            interval = min(reply - previous, 1. / max(1., self.hil_dispatch_rate_hz))
+                            increment = min(.02, remaining * .25,
+                                            self.hil_max_tracking_slew_deg_s * interval)
                             state['takeup_reach_degrees'] = min(remaining,
-                                state.get('takeup_reach_degrees', 0.) + correction_step)
+                                max(takeup, state.get('takeup_reach_degrees', 0.)) + increment)
                     takeup = min(remaining, max(takeup, state.get('takeup_reach_degrees', 0.)))
                 adjusted[index] = raw + direction * takeup
                 state['commanded_takeup_degrees'] = max(
@@ -8178,11 +8186,14 @@ class VisionDashboardEngine:
                                 target_now)
                         if finite_target is not None:
                             azimuth, elevation = finite_target
-                            # Use the mount's finite slow GoTo for the final approach.
-                            # Base the changeover on calibrated optical distance, in degrees.
+                            # With a narrow field even a large pixel error can be
+                            # well inside the angular cutoff. Reserve slow GoTo for
+                            # the last few jitter radii, with hysteresis in both units.
                             previous_slow = (self.hil_current_target or {}).get('slow_goto', False)
                             fine_limit = .25 if previous_slow else .20
+                            fine_pixels = self.precision_jitter_px * (6 if previous_slow else 4)
                             slow_goto = (self.precision_track and
+                                         center_error <= fine_pixels and
                                          math.hypot(raw_azimuth_error, raw_elevation_error) <= fine_limit)
                         if finite_target is not None and self.motion_coordination == 'vector':
                             coast_az, coast_el = self.vector_observation['rate_deg_s']

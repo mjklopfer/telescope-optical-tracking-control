@@ -788,6 +788,18 @@ have separate implementation and acceptance steps below.
   skew and reversal count. Acceptance requires diagonal and strongly unequal
   axis moves without azimuth-then-elevation stair-stepping, target loss, or
   synchronous encoder waits.
+  - December 3 rate-9 baseline, 16:25:05 PST, ZWO at 1280×960 and 15 FPS,
+    Precision Track at 3 px. The first AZ/EL endpoint went out together 0.39 s
+    after selection. Encoder changes of at least 0.002° first appeared at
+    1.60 s on AZ and 2.48 s on EL. There were 11 optical recovery starts in
+    15 s and one Stop burst at selection. Encoder samples can lag physical
+    motion. Repeat a comparable diagonal after the image-distance slow-GoTo
+    gate and feedback-paced backlash increment change. Compare command-to-first
+    motion, axis onset separation, optical cross-track error and final overshoot.
+    Use a hand-controller slew between the same two field points as the physical
+    reference. Record frame timestamps and both encoder positions during each run.
+    Compare optical speed through the turn and intervals in which only one axis
+    advances. The hand controller's internal scheduling has not been established.
   Preserve **Axis-isolated / legacy test** as an explicit diagnostic alternative,
   not an automatic fallback. If coordinated vector operation cannot be supported,
   report that limitation and require an operator choice rather than silently

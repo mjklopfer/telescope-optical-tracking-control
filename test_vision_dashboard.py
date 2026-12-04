@@ -2236,6 +2236,18 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertGreater(near[0], 180.0)
         self.assertLess(near[0] - 180, far[0] - 180)
 
+    def test_reapplying_active_slew_ceiling_keeps_the_pending_target(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.set_hil_max_tracking_slew(2.908309)
+        engine.hil_enabled = True
+        engine.hil_controller = MagicMock()
+        target = engine.hil_current_target = {'azimuth_degrees': 180., 'elevation_degrees': .05}
+        engine.set_hil_max_tracking_slew(2.908309)
+        engine.hil_controller.freeze.assert_not_called()
+        self.assertIs(engine.hil_current_target, target)
+        engine.set_hil_max_tracking_slew(.0753)
+        engine.hil_controller.freeze.assert_called_once()
+
     def test_high_tracking_rate_is_ceiling_not_one_cycle_position_step(self):
         engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
         engine.hil_max_tracking_slew_deg_s = 1.010633
@@ -2666,12 +2678,15 @@ class VisionDashboardTests(unittest.TestCase):
         engine.orientation_calibration = {
             'valid': True, 'inverse_degrees_per_pixel': [[.001, 0.], [0., .001]]}
         engine.set_precision_track(True, 3., False)
-        for i, (offset, slow) in enumerate([(265, False), (185, True), (225, True), (260, False)]):
-            with patch('tools.vision_dashboard.time.monotonic', return_value=10. + i):
+        # Isolate the dispatch decision from the separate three-frame jitter filter.
+        for i, (offset, slow) in enumerate([(185, False), (43, False), (11, True),
+                                             (17, True), (19, False), (14, False), (10, True)]):
+            with patch.object(engine, '_precision_error', side_effect=lambda x, y, now: (x, y)), \
+                    patch('tools.vision_dashboard.time.monotonic', return_value=10. + i):
                 engine._hil_update({'x': 320 + offset, 'y': 240}, 640, 480)
             self.assertEqual(engine.hil_controller.submit.call_args[1]['slow'], slow)
         engine.set_precision_track(False, 3., False)
-        with patch('tools.vision_dashboard.time.monotonic', return_value=15.):
+        with patch('tools.vision_dashboard.time.monotonic', return_value=18.):
             engine._hil_update({'x': 505, 'y': 240}, 640, 480)
         self.assertFalse(engine.hil_controller.submit.call_args[1]['slow'])
 
@@ -2762,6 +2777,24 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertLessEqual(max(amounts), .210001)
         repeated = engine._apply_live_backlash_takeup(marker, 0., -.01)[1]
         self.assertAlmostEqual(abs(repeated), amounts[-1])
+
+    def test_precision_takeup_uses_selected_ceiling_only_after_stationary_replies(self):
+        def reach(ceiling):
+            engine = VisionDashboardEngine(source='synthetic', ui_mode='live')
+            engine.set_precision_track(True, 3., False)
+            engine.set_hil_max_tracking_slew(ceiling)
+            engine.hil_current_target = dict(azimuth_degrees=180., elevation_degrees=-.01)
+            marker = dict(azimuth_degrees=180., elevation_degrees=0., age_seconds=.1)
+            samples = []
+            for reply in (1., 1.25, 1.25):
+                marker['reply_times'] = [reply, reply]
+                samples.append(abs(engine._apply_live_backlash_takeup(marker, 0., -.01)[1]))
+            return samples
+        low, high = reach(.004234), reach(2.908309)
+        self.assertEqual(low[0], high[0])
+        self.assertGreater(high[1], low[1])
+        self.assertLessEqual(high[1] - high[0], .020001)
+        self.assertEqual(high[1], high[2])
 
     def test_precision_servo_follows_small_offset_and_ignores_post_move_shake(self):
         engine = VisionDashboardEngine(source='synthetic', width=640, height=480)
@@ -2866,7 +2899,7 @@ class VisionDashboardTests(unittest.TestCase):
             for now in (10., 10.08, 10.16):
                 frame(detection, now)
             original = engine.hil_controller.submit.call_args
-            self.assertTrue(original[1]['slow'])
+            self.assertFalse(original[1]['slow'])  # 105 px from center, still acquiring.
             self.assertIsNone(engine.hil_target_rate)
             samples = list(engine.precision_samples)
             engine.hil_controller.reset_mock()
@@ -2875,7 +2908,7 @@ class VisionDashboardTests(unittest.TestCase):
             frame(None, 10.33)
             coast = engine.hil_controller.submit.call_args
             self.assertEqual(coast[0][:2], original[0][:2])
-            self.assertTrue(coast[1]['slow'])
+            self.assertEqual(coast[1]['slow'], original[1]['slow'])
             frame(None, 10.84)
             frame(detection, 10.86)
             engine.hil_controller.freeze.assert_not_called()
