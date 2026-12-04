@@ -2,6 +2,8 @@
 
 ## December 3 paired calibration
 
+The operator subsequently reported substantially smoother motion. At the 5:38 PM Pacific follow-up the Pi still had the paired profile, vector coordination, center aim, 3 px precision tolerance and shake filtering selected. Motor feedback was fresh. Tracking had already stopped and the target was lost, so that snapshot supplies configuration context only. Time inside the 3 px ring and the cause of the improvement remain unverified.
+
 The [1280×960 profile](../examples/profile-exports/zwo-asi120mm-mini-50mm-1280x960-paired.json) was reconstructed from two signed encoder probes and recalled on the Pi at 5:02:59 PM Pacific with motor output off. Azimuth uses the previously measured directional seed. Elevation uses the two settled reversals recorded on this setup. At recall, the Bridge management endpoint was responding and the telescope link was retrying without fresh encoder replies. Physical motion and repeatability of this combined profile remain open.
 
 ## December 2 precision centering checkpoint

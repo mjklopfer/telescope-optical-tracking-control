@@ -23,6 +23,10 @@ have separate implementation and acceptance steps below.
 
 ## Backlash ownership and known-position initialization
 
+December 3 investigation. The companion's **Motor control → Controller Angle / Backlash Settings → Telescope controller** already reads positive and negative values for each axis and checks writes by acknowledgement and readback. Its settings tool requires exclusive access. On the installed mount the recorded SkySafari session shows both axes accepting writes, positive readback changing from 0 to 7, and later writes of 21 for azimuth and 28 for elevation. These are historical controller values. [Hardware trace](https://github.com/mjklopfer/celestron-telescope-network-control/blob/main/docs/engineering/2026-11-17-skysafari-aux-observations.md)
+
+Celestron describes extra motor travel on reversal. A manual slew against active tracking can trigger take-up both when the arrow is pressed and when it is released. Compare native jog and the dashboard's finite GoTo separately. Before adjusting anything, read and save all four installed values and the mount tracking state. Repeat the same bounded reversals on a stationary feature at the same slew setting. Record encoder displacement until coherent optical movement, reversal delay, optical jump and settled error. Compare one compensation owner at a time, restore the original settings, and verify all four readbacks. The measured degree values in the paired optical profile are a baseline for this comparison. [Celestron's explanation](https://www.celestron.com/blogs/knowledgebase/controlling-backlash-in-your-mount)
+
 - [ ] Physically validate the new fused live backlash-band estimator. The
   November 30 Rate-6/7 incident showed that the previous implementation could
   treat one large cumulative finite target as if it had consumed the band
