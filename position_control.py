@@ -48,7 +48,7 @@ class PositionController:
                  feedback_poll_rate_hz=4, motion_observation_timeout=3.0,
                  target_confirmation_tolerance_degrees=.02,
                  stop_on_divergence=True):
-        self.host, self.port = validate_endpoint(host, port)
+        self.host, self.port = validate_endpoint(host, port, allow_loopback=True)
         if (not 0 <= envelope_degrees <= 90 or not 3 <= feedback_timeout <= 60
                 or not math.isfinite(dispatch_rate_hz) or not 1 <= dispatch_rate_hz <= 20
                 or not math.isfinite(target_change_threshold_degrees)

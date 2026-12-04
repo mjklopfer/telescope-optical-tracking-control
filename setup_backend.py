@@ -11,10 +11,11 @@ from wifly_configure import Session, configure, make_plan, sanitize, SECURITY
 from endpoint_lock import exclusive_endpoint
 
 
-def validate_endpoint(host, port):
+def validate_endpoint(host, port, *, allow_loopback=False):
     """Validate a telescope IPv4 destination and its TCP port."""
-    address = ipaddress.ip_address(host.strip())
-    if address.is_multicast or address.is_unspecified or address.is_loopback:
+    host = host.strip()
+    address = ipaddress.ip_address('127.0.0.1' if allow_loopback and host.lower() == 'localhost' else host)
+    if address.is_multicast or address.is_unspecified or (address.is_loopback and not allow_loopback):
         raise ValueError('Enter the telescope IP address')
     return str(address), validate_port(port)
 
