@@ -9,16 +9,27 @@
       --muted:#9db0c0; --green:#4ee38a; --amber:#ffc857; --red:#ff5d73; --cyan:#4cc9f0; }
     * { box-sizing:border-box; }
     body { margin:0; font:14px system-ui, sans-serif; background:#0e141b; color:var(--text); }
-    header { padding:14px 18px; border-bottom:1px solid var(--line); display:flex;
-      gap:14px; align-items:center; flex-wrap:wrap; }
-    .header-status-strip { display:flex; align-items:center; gap:8px; max-width:100%; overflow-x:auto; }
+    header { padding:14px 18px; border-bottom:1px solid var(--line); display:grid;
+      grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:14px; align-items:center; }
+    .header-status-strip { display:flex; align-items:center; gap:8px; min-width:0;
+      overflow-x:auto; scrollbar-width:none; }
+    .header-status-strip::-webkit-scrollbar { display:none; }
+    #compactMotorLabel { display:none; }
+    @media (max-width:650px) {
+      #compactMotorLabel { display:inline; }
+      #fullMotorLabel { display:none; }
+      header { padding-inline:8px; }
+    }
     .header-status-strip > * { flex:none; white-space:nowrap; }
+    @media (max-width:1200px) {
+      header { grid-template-columns:minmax(0,1fr); }
+    }
     @media (max-width:850px) {
       .header-status-strip { gap:4px; }
       .header-status-strip .badge { padding:4px; font-size:11px; }
       .header-status-strip .mode-rocker button { min-width:0; padding:7px 5px; font-size:11px; }
     }
-    .app-title { margin:0 auto 0 0; min-width:250px; }
+    .app-title { min-width:0; }
     h1 { font-size:19px; margin:0; }
     .app-subtitle { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
     .badge { padding:5px 9px; border-radius:5px; font-weight:700; background:#394755; }
@@ -28,7 +39,7 @@
     #emergencyStop { background:#9f172c; border:2px solid #ff7488; color:#fff;
       font-weight:950; white-space:nowrap; box-shadow:0 0 10px rgba(255,93,115,.45); }
     #emergencyStop.link-unconfirmed { background:#4a1c29; border-color:#995467; box-shadow:none; }
-    .emergency-stop-row { flex:0 0 100%; display:flex; justify-content:center; }
+    .emergency-stop-row { grid-column:1 / -1; display:flex; justify-content:center; }
     .emergency-stop-row #emergencyStop { width:min(360px,100%); }
     .rocker { display:flex; gap:0; align-items:center; }
     .rocker button { border-radius:0; min-width:88px; white-space:nowrap;
@@ -49,12 +60,20 @@
     .correction-control .pilot { margin:0 4px 0 10px; align-self:center; }
     .correction-status { grid-column:1 / -1; display:block; min-width:0;
       padding:5px 8px; border-left:3px solid var(--amber); overflow-wrap:anywhere; }
-    .tracking-readiness { display:grid; grid-template-columns:minmax(125px,auto) 18px 1fr;
+    .tracking-readiness { display:grid; grid-template-columns:8.5em 18px minmax(0,1fr);
       gap:6px 8px; align-items:start; margin:8px 0 10px; padding:9px;
       border:1px solid #486173; border-radius:5px; background:#101a24; }
     .tracking-readiness h3 { grid-column:1 / -1; margin:0 0 3px; font-size:14px; }
     .tracking-readiness .pilot { margin:2px 0 0; width:12px; height:12px; }
     .tracking-readiness .status-text { min-width:0; overflow-wrap:anywhere; font-weight:700; }
+    .tracking-readiness .status-text, #topMotorState, #topClearTargetStatus {
+      line-height:1.4; block-size:2.8em; overflow-y:auto; overflow-wrap:anywhere; }
+    #topMotorState { box-sizing:content-box; }
+    #topClearTargetStatus { grid-column:1 / -1; }
+    @media (max-width:650px) {
+      .tracking-readiness { grid-template-columns:6.2em 12px minmax(0,1fr); }
+      .tracking-readiness .status-text, #topMotorState { block-size:4.2em; }
+    }
     .tracking-readiness .guidance { grid-column:1 / -1; color:var(--muted); font-size:12px; }
     .top-tracking-control .rocker { grid-column:1 / -1;
       grid-template-columns:1fr 1fr minmax(120px,1.25fr); width:100%; }
@@ -203,7 +222,7 @@
       </div>
       <span id="socketBadge" class="badge searching">CONNECTING</span>
       <span id="trackBadge" class="badge searching">STARTING</span>
-      <span id="motorBadge" class="badge error">MOTOR OUTPUT DISABLED</span>
+      <span id="motorBadge" class="badge error" title="Motor output disabled"><span id="fullMotorLabel">MOTOR OUTPUT DISABLED</span><span id="compactMotorLabel">MOTOR OFF</span></span>
     </div>
     <div class="emergency-stop-row"><button id="emergencyStop" class="link-unconfirmed" title="Motor link unconfirmed. Stop delivery cannot be confirmed.">EMERGENCY STOP · LINK UNCONFIRMED</button></div>
   </header>
@@ -1200,7 +1219,19 @@
       const trajectory=hil.initial_trajectory||{},trajectoryEnabled=document.getElementById('initialTrajectoryEnabled'),trajectoryWindow=document.getElementById('initialTrajectoryWindow');if(!trajectoryEnabled.dataset.pending)trajectoryEnabled.checked=Boolean(trajectory.enabled);if(!trajectoryWindow.dataset.pending&&trajectory.configured_window_seconds)trajectoryWindow.value=String(trajectory.configured_window_seconds);[trajectoryEnabled,trajectoryWindow,document.getElementById('initialTrajectoryApply')].forEach(e=>e.disabled=!hil.available||hil.enabled);const trajectoryRate=trajectory.mount_rate?` AZ ${Number(trajectory.mount_rate.azimuth_deg_s).toFixed(4)}°/s, EL ${Number(trajectory.mount_rate.elevation_deg_s).toFixed(4)}°/s; confidence ${(100*Number(trajectory.confidence||0)).toFixed(0)}%.`:'';document.getElementById('initialTrajectoryStatus').textContent=`${trajectory.message||'Initial trajectory status unavailable.'}${trajectoryRate}`;
       const blink=data.synthetic_blink||{},blinkEnabled=document.getElementById('blinkEnabled'); ['blinkEnabled','fadeOut','hiddenTime','fadeIn','blinkPeriod','blinkButton'].forEach(id=>document.getElementById(id).disabled=hil.enabled); if(!blinkEnabled.dataset.pending)blinkEnabled.checked=Boolean(blink.enabled); document.getElementById('blinkStatus').textContent=blink.enabled?`Blink test: ${blink.phase}; grayscale intensity ${blink.intensity}; detector threshold ${data.threshold}.`:'Synthetic blink test disabled.';
       const scene=data.synthetic_scene||{},sceneSelect=document.getElementById('syntheticScene');if(!sceneSelect.dataset.pending&&scene.scene)sceneSelect.value=scene.scene;sceneSelect.disabled=document.getElementById('syntheticSceneButton').disabled=hil.enabled;const sceneError=Array.isArray(scene.tracker_error)?` Tracker versus known point: X ${Number(scene.tracker_error[0]).toFixed(2)} px, Y ${Number(scene.tracker_error[1]).toFixed(2)} px.`:'';document.getElementById('syntheticSceneStatus').textContent=scene.scene==='moon'?`Textured Moon active. Select Feature ROI, then click a crater; the image motion and selected point ground truth are deterministic.${sceneError}`:'Moving threshold objects active. Select an object box or use the object list.';
-      const confirmation=hil.target_confirmation||{},motorBadge=document.getElementById('motorBadge'); motorBadge.textContent=softRunning?'SOFT START — TELESCOPE MOVING':(hil.enabled?(confirmation.state==='moving'?'TRACKING — ENCODER MOTION CONFIRMED':confirmation.state==='lagging'?'TRACKING COMMANDS — ENCODER MOTION LAGGING':'TRACKING ARMED'):(hil.available&&hil.connection==='live'?'MOTOR LINK READY':'MOTOR LINK UNAVAILABLE'));motorBadge.className=`badge ${softRunning?'searching':(hil.enabled?(confirmation.state==='moving'?'locked':confirmation.state==='lagging'?'searching':'locked'):(hil.available&&hil.connection==='live'?'':'error'))}`;
+      const confirmation = hil.target_confirmation || {};
+      const motorBadge = document.getElementById('motorBadge');
+      let motorLabels;
+      if (softRunning) motorLabels = ['SOFT START — TELESCOPE MOVING', 'CALIBRATING'];
+      else if (hil.enabled && confirmation.state === 'moving') motorLabels = ['TRACKING — ENCODER MOTION CONFIRMED', 'TRACKING'];
+      else if (hil.enabled && confirmation.state === 'lagging') motorLabels = ['TRACKING COMMANDS — ENCODER MOTION LAGGING', 'MOTION LAG'];
+      else if (hil.enabled) motorLabels = ['TRACKING ARMED', 'TRACKING ARMED'];
+      else if (hil.available && hil.connection === 'live') motorLabels = ['MOTOR LINK READY', 'LINK READY'];
+      else motorLabels = ['MOTOR LINK UNAVAILABLE', 'LINK DOWN'];
+      document.getElementById('fullMotorLabel').textContent = motorLabels[0];
+      document.getElementById('compactMotorLabel').textContent = motorLabels[1];
+      motorBadge.title = motorLabels[0];
+      motorBadge.className=`badge ${softRunning?'searching':(hil.enabled?(confirmation.state==='moving'?'locked':confirmation.state==='lagging'?'searching':'locked'):(hil.available&&hil.connection==='live'?'':'error'))}`;
       const targetRate=hil.target_rate?` target rate AZ ${hil.target_rate.azimuth_deg_s.toFixed(2)}°/s, EL ${hil.target_rate.elevation_deg_s.toFixed(2)}°/s;`:'';
       const motionProfile=hil.tracking_motion_profile||{};const profileRate=Number(motionProfile.effective_speed_deg_s||0);const profilePhase=motionProfile.phase||'idle';const fieldGuard=hil.field_of_view_guard||{};const fieldGuardText=fieldGuard.maximum_step_pixels==null?'field guard waiting for a mapped target':`field guard ${fieldGuard.limited?'LIMITING':'monitoring'} at ${Number(fieldGuard.predicted_step_pixels||0).toFixed(1)} / ${Number(fieldGuard.maximum_step_pixels||0).toFixed(1)} px`;
       document.getElementById('hilDetails').textContent=hil.available ? `Telescope motor test: ${hil.connection||'unknown'}; Encoder Reported Location follows asynchronous, non-blocking replies; ${hil.display_span_degrees}° display span; ±${hil.envelope_degrees}° travel limit; tracking ceiling ${Number(hil.max_tracking_slew_deg_s||0).toFixed(3)}°/s, currently selected ${profileRate.toFixed(3)}°/s (${profilePhase}); ${fieldGuardText};${targetRate} response ${hil.control_preset||'balanced'} (look-ahead ${Number(hil.prediction_horizon_seconds||0).toFixed(2)}s, position gain ${Number(hil.proportional_lead||0).toFixed(2)}, derivative braking ${Number(hil.derivative_damping_seconds||0).toFixed(2)}s, deadband ${Number(hil.correction_deadband_degrees||0).toFixed(2)}°); motor commands ${hil.dispatch_rate_hz} Hz requested / ${hil.last_achieved_cycle_rate_hz?hil.last_achieved_cycle_rate_hz.toFixed(2)+' Hz achieved':'waiting for timing'}; encoder readings ${hil.feedback_poll_rate_hz||4} Hz independently; latest target ${confirmation.state||'idle'} (does not block motion); ${hil.cycle_overruns||0} late cycles. ${hil.error||hil.rate_warning||'The simulated image is not camera feedback.'}` : hil.description;
