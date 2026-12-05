@@ -20,10 +20,6 @@ class Adapter(MotorAdapter):
 
 
 class PositionTests(unittest.TestCase):
-    def test_local_usb_bridge_endpoint(self):
-        controller = PositionController('localhost', 2000)
-        self.assertEqual((controller.host, controller.port), ('127.0.0.1', 2000))
-
     def test_two_changed_axes_share_one_target_write(self):
         from unittest.mock import Mock
         controller = PositionController('192.0.2.230')

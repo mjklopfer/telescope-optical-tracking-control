@@ -983,9 +983,6 @@ class VisionDashboardEngine:
         self.camera_manual_gain = 1.0
         self.target_lock_exposure_enabled = True
         self.target_lock_exposure_timeout_seconds = 30.0
-        self.target_lock_exposure_persistent = False
-        self.target_lock_exposure_grace_seconds = 0.75
-        self.target_lock_exposure_lost_at = None
         self.target_lock_exposure_state = None
         self.target_lock_exposure_started = None
         self.target_lock_exposure_was_active = False
@@ -1482,8 +1479,6 @@ class VisionDashboardEngine:
             'camera_manual_exposure_us': self.camera_manual_exposure_us,
             'camera_manual_gain': self.camera_manual_gain,
             'target_lock_exposure_enabled': self.target_lock_exposure_enabled,
-            'target_lock_exposure_persistent': self.target_lock_exposure_persistent,
-            'target_lock_exposure_grace_seconds': self.target_lock_exposure_grace_seconds,
             'target_lock_exposure_timeout_seconds': (
                 self.target_lock_exposure_timeout_seconds),
             'hil_feedback_timeout_seconds': self.hil_feedback_timeout_seconds,
@@ -4975,42 +4970,26 @@ class VisionDashboardEngine:
             previous['strategy'], force=True)
         self.camera_gain_locked = bool(previous['gain_locked'])
 
-    def configure_target_lock_exposure(self, enabled, timeout_seconds=30,
-                                       persistent=False, grace_seconds=.75):
-        """Keep the original camera restore state when editing an active hold."""
+    def configure_target_lock_exposure(self, enabled, timeout_seconds=30):
+        """Configure a bounded exposure freeze for a credible optical lock."""
         timeout_seconds = float(timeout_seconds)
         if not 1 <= timeout_seconds <= 3600:
             raise ValueError('Target-lock exposure expiration must be 1–3600 seconds')
         enabled = bool(enabled)
-        grace_seconds = float(grace_seconds)
-        if not 0 <= grace_seconds <= 3600:
-            raise ValueError('Reacquisition grace must be 0–3600 seconds')
         if not enabled and self.target_lock_exposure_state is not None:
-            self._release_target_lock_exposure('disabled')
+            self._restore_orientation_exposure(self.target_lock_exposure_state)
         self.target_lock_exposure_enabled = enabled
         self.target_lock_exposure_timeout_seconds = timeout_seconds
-        if self.target_lock_exposure_persistent != bool(persistent):
-            self.target_lock_exposure_lost_at = None
-        self.target_lock_exposure_persistent = bool(persistent)
-        self.target_lock_exposure_grace_seconds = grace_seconds
-        if self.target_lock_exposure_state is not None:
-            return
-        self.target_lock_exposure_lost_at = None
+        self.target_lock_exposure_state = None
+        self.target_lock_exposure_started = None
         self.target_lock_exposure_was_active = False
         self.target_lock_exposure_expired = False
         self.target_lock_exposure_status = (
             'Ready — exposure will freeze when a credible target lock begins.'
             if enabled else 'Disabled — camera exposure remains under its normal controls.')
 
-    def _release_target_lock_exposure(self, reason):
-        self._restore_orientation_exposure(self.target_lock_exposure_state)
-        self.target_lock_exposure_state = None
-        self.target_lock_exposure_started = None
-        self.target_lock_exposure_lost_at = None
-        self._audit('target_lock_exposure_restored', reason=reason)
-
-    def _update_target_lock_exposure(self, lock_active, now=None, clear=False):
-        """Only persistent holds bridge an observed loss using the exposure grace timer."""
+    def _update_target_lock_exposure(self, lock_active, now=None):
+        """Freeze exposure for one bounded target-lock interval."""
         now = time.monotonic() if now is None else float(now)
         lock_active = bool(lock_active)
         if self.orientation_calibration.get('status') == 'running':
@@ -5019,39 +4998,23 @@ class VisionDashboardEngine:
             self.target_lock_exposure_was_active = lock_active
             return
         try:
-            active = self.target_lock_exposure_state is not None
-            if active and self.target_lock_exposure_persistent and not clear:
-                lost_at = self.target_lock_exposure_lost_at
-                if not lock_active and lost_at is None:
-                    lost_at = self.target_lock_exposure_lost_at = now
-                if lost_at is not None:
-                    if now - lost_at >= self.target_lock_exposure_grace_seconds:
-                        self._release_target_lock_exposure('grace_expired')
-                        self.target_lock_exposure_was_active = False
-                        self.target_lock_exposure_status = 'Reacquisition grace expired; previous exposure restored.'
-                    elif lock_active:
-                        self.target_lock_exposure_lost_at = None
-                        self.target_lock_exposure_status = 'Target reacquired; exposure remains frozen.'
-                        return
-                    else:
-                        self.target_lock_exposure_status = 'Waiting for reacquisition; exposure remains frozen.'
-                        return
             if lock_active and not self.target_lock_exposure_was_active:
                 self.target_lock_exposure_state = self._lock_orientation_exposure()
                 self.target_lock_exposure_started = now
                 self.target_lock_exposure_expired = False
                 self.target_lock_exposure_status = (
                     'Exposure frozen at the camera-reported exposure time and gain.')
-            if (lock_active and not self.target_lock_exposure_persistent
-                    and self.target_lock_exposure_state is not None
+            if (lock_active and self.target_lock_exposure_state is not None
                     and now - self.target_lock_exposure_started >=
                     self.target_lock_exposure_timeout_seconds):
-                self._release_target_lock_exposure('timed_expiry')
+                self._restore_orientation_exposure(self.target_lock_exposure_state)
+                self.target_lock_exposure_state = None
                 self.target_lock_exposure_expired = True
                 self.target_lock_exposure_status = (
                     'Exposure freeze expired; the previous exposure mode was restored.')
             elif not lock_active and self.target_lock_exposure_state is not None:
-                self._release_target_lock_exposure('target_cleared' if clear else 'lock_ended')
+                self._restore_orientation_exposure(self.target_lock_exposure_state)
+                self.target_lock_exposure_state = None
                 self.target_lock_exposure_started = None
                 self.target_lock_exposure_expired = False
                 self.target_lock_exposure_status = (
@@ -5060,25 +5023,20 @@ class VisionDashboardEngine:
                 self.target_lock_exposure_started = None
                 self.target_lock_exposure_expired = False
         except (RuntimeError, ValueError) as error:
+            self.target_lock_exposure_state = None
             self.target_lock_exposure_status = f'Exposure freeze error: {error}'
-            return
         self.target_lock_exposure_was_active = lock_active
 
     def _target_lock_exposure_snapshot(self, now=None):
         now = time.monotonic() if now is None else float(now)
         active = self.target_lock_exposure_state is not None
         remaining = None
-        if active and not self.target_lock_exposure_persistent and self.target_lock_exposure_started is not None:
+        if active and self.target_lock_exposure_started is not None:
             remaining = max(0.0, self.target_lock_exposure_timeout_seconds -
                             (now - self.target_lock_exposure_started))
         return {
             'enabled': self.target_lock_exposure_enabled,
             'timeout_seconds': self.target_lock_exposure_timeout_seconds,
-            'persistent': self.target_lock_exposure_persistent,
-            'grace_seconds': self.target_lock_exposure_grace_seconds,
-            'grace_remaining_seconds': (
-                max(0.0, self.target_lock_exposure_grace_seconds - (now - self.target_lock_exposure_lost_at))
-                if self.target_lock_exposure_persistent and self.target_lock_exposure_lost_at is not None else None),
             'active': active,
             'expired': self.target_lock_exposure_expired,
             'remaining_seconds': remaining,
@@ -5700,7 +5658,6 @@ class VisionDashboardEngine:
                     if self.target_lock_exposure_state is None:
                         self.target_lock_exposure_state = exposure_state
                     self.target_lock_exposure_started = time.monotonic()
-                    self.target_lock_exposure_lost_at = None
                     self.target_lock_exposure_was_active = True
                     self.target_lock_exposure_expired = False
                     self.target_lock_exposure_status = (
@@ -5986,7 +5943,7 @@ class VisionDashboardEngine:
         self.manual_lock_hold_generation += 1
         self.manual_lock_hold = None
         self._manual_target_changed('Target lock cleared')
-        self._update_target_lock_exposure(False, clear=True)
+        self._update_target_lock_exposure(False)
         self.tracker.clear_selection()
         self.feature_tracker = None
         self.feature_roi_pending = None
@@ -8863,8 +8820,7 @@ class VisionDashboardEngine:
                 # outside the main state lock while using the credible selected
                 # target—not merely a requested or reacquiring target—as the gate.
                 self._update_target_lock_exposure(
-                    state == 'LOCKED' or (not self.target_lock_exposure_persistent and
-                                          self.optical_loss_deadline is not None), cycle)
+                    state == 'LOCKED' or self.optical_loss_deadline is not None, cycle)
                 mount_done = time.monotonic()
                 # The 4-neighbor Laplacian of a uint8 frame fits in int16.
                 if focus_sample_time is None or mount_done - focus_sample_time >= .5:
@@ -9501,8 +9457,7 @@ class VisionDashboardEngine:
             elif action == 'configure_target_lock_exposure':
                 self.configure_target_lock_exposure(
                     message.get('enabled', True),
-                    message.get('timeout_seconds', 30),
-                    message.get('persistent', False), message.get('grace_seconds', .75))
+                    message.get('timeout_seconds', 30))
             elif action == 'set_camera_agc_lock':
                 self.set_camera_agc_lock(message.get('locked', True))
             elif action == 'set_camera_gain_lock':
