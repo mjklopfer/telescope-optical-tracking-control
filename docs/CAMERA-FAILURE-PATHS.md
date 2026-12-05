@@ -1,11 +1,21 @@
 # Camera failure paths and recovery evidence
 
-Updated December 3, 2026 (Pacific).
+Updated December 4, 2026 (Pacific).
 
 This file records observed camera failures, how to distinguish them, and the
 least disruptive recovery. A running dashboard process is not proof of live
 video. A cached recovery message is not proof either: the frame sequence must
 advance across several reads.
+
+## Pi 5 detects the ASI120MM Mini and then stops delivering frames
+
+On December 4 the Pi 5 Model B Rev 1.1 booted Raspberry Pi OS Trixie with a 32-bit userspace. The migration carried over the pi-top's ARMv7 ZWO SDK (1.20.3), camera settings, orientation history and dynamic tracking profiles. On the Pi 5, 234 dashboard and camera software checks and 55 Bridge checks passed. These counts cover software checks run before connecting the camera.
+
+With the camera attached, USB reported device `03c3:120c` on port `3-2` at 480 Mbit/s. The dashboard listed the camera and requested 640 × 480 at 30 FPS. Its raw frame sequence then stayed at 9 and the processed frame at 8 while automatic recovery retried. The SDK reported `ZWO_IOError: Timeout`. The kernel repeatedly logged high-speed USB resets, including before the operator refreshed the camera list. The Pi reported `get_throttled=0x0` at inspection. This identifies a failure in sustained acquisition. The cause of the resets is still open.
+
+For a repeatable comparison, give one process exclusive camera access, record the kernel reset count, and use a fixed short exposure and identical ROI for each SDK trial. Compare successful reads, timeouts, and new resets with the dashboard stopped, then repeat the working configuration through the dashboard. A passing live test requires the raw and processed sequences to keep advancing.
+
+The deployment branch records the Pi 5 application sources from before camera troubleshooting. Calibration data and machine backups are kept separately. [Dashboard checkpoint](https://github.com/mjklopfer/telescope-optical-tracking-control/commit/1c5f6f18ec98f04cd4e23090f5e6581569cbd101) · [Bridge checkpoint](https://github.com/mjklopfer/celestron-telescope-network-control/commit/3b273efe22ff98e549218e0cc95b4e4771970faf)
 
 ## White frame after restoring automatic exposure
 
