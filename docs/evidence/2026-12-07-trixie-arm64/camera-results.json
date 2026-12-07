@@ -5,6 +5,26 @@
   "kernel": "6.18.65+rpt-rpi-2712",
   "asi_sdk": "1.41.0.0",
   "asi_sdk_sha256": "3ecf511979ed571131e7d7f4a467112aba21940b4dc91d63bd109b9683bf67c4",
+  "csi_timed_stills": {
+    "camera": "OV5647",
+    "device": "picamera2:0",
+    "exposure_unit": "microseconds",
+    "modes": [
+      {
+        "resolution": [640, 480],
+        "driver_maximum": 4600499,
+        "requested": 4600499,
+        "captured_frame_exposure": 4600232,
+        "result": "Color PNG delivered through the active camera endpoint"
+      },
+      {
+        "resolution": [2592, 1944],
+        "driver_maximum": 3066985,
+        "captured_frame_exposure": null,
+        "result": "Driver limit queried; maximum-duration capture pending"
+      }
+    ]
+  },
   "zwo_native": [
     {
       "camera": "ZWO ASI120MM Mini",

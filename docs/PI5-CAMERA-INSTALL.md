@@ -13,6 +13,15 @@ The native trials used 10 ms exposure, gain 0, bandwidth 40 and bin 1. Each reco
 
 The Bridge, dashboard, camera viewer and INDI server were running and enabled at login, with user lingering enabled for unattended startup. The INDI AUX driver answered a property query. The Bridge management endpoint responded while the upstream Wi-Fi connection retried after a reset. Physical telescope motion and tracking accuracy require a separate run with fresh encoder feedback.
 
+### OV5647 timed stills on the Pi 5
+
+| Capture resolution | Driver maximum | Confirmed exposure in the saved frame |
+| --- | ---: | --- |
+| 640×480 | 4.600499 s | 4.600232 s, color PNG from the dashboard |
+| 2592×1944 (full sensor) | 3.066985 s | Maximum-duration capture pending |
+
+These limits apply to the configured sensor mode. The camera verification log records the original microsecond values. [Camera test results](evidence/2026-12-07-trixie-arm64/camera-results.json)
+
 ## Verified on Bookworm arm64, December 7, 2026
 
 Pi 5 Model B Rev 1.1, Ethernet, kernel `6.12.119+rpt-rpi-2712`, Python 3.11.2, OpenCV 4.6.0, NumPy 1.24.2, Picamera2 0.3.31, libusb 1.0.26, zwoasi 0.2.0 and native AArch64 ASI SDK 1.41.0.0. The Mini was on USB and the OV5647 on CSI. [Measured samples](evidence/2026-12-07-bookworm-arm64/camera-results.json)
