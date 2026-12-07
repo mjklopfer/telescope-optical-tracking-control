@@ -30,6 +30,7 @@ Issues = "https://github.com/mjklopfer/telescope-optical-tracking-control/issues
 py-modules = [
   "celestron_probe",
   "camera_sources",
+  "camera_imaging",
   "endpoint_lock",
   "motor_control",
   "network_info",

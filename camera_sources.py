@@ -25,7 +25,10 @@ import numpy as np
 class CameraFrameBuffer:
     """Continuously drain one device. Each consumer can skip to its newest frame."""
 
-    def __init__(self, device, source, capacity=16):
+    def __init__(self, device, source, capacity=16, imaging=None):
+        self.imaging = imaging
+        self.read_timeout = 2.0
+        self.read_timeout_until = None
         self.device = device
         self.source = source
         self.frames = deque(maxlen=self.validate_capacity(capacity))
@@ -62,12 +65,17 @@ class CameraFrameBuffer:
                 info.update(sequence=seq, fps=fps if fresh else None, age_ms=age,
                             shape=list(image.shape), dtype=str(image.dtype),
                             bytes=sum(sample[2].nbytes for sample in self.frames))
+                if self.imaging and (fresh or self.imaging.shot.locked()):
+                    info['imaging'] = self.imaging.describe(image, self.frames[-1][3])
             return info
 
     def _read(self):
         with self.io_lock:
             if self.source == 'picamera2':
-                request = self.device.capture_request(wait=2.0)
+                if self.read_timeout_until is not None and time.monotonic() > self.read_timeout_until:
+                    self.read_timeout = 2.0
+                    self.read_timeout_until = None
+                request = self.device.capture_request(wait=self.read_timeout)
                 try:
                     return request.make_array('main').copy(), dict(request.get_metadata())
                 finally:
@@ -140,10 +148,15 @@ class CameraFrameBuffer:
             return None
 
     def control(self, method, *args):
+        if self.imaging and self.imaging.shot.locked():
+            raise ValueError('Wait for the timed still before changing this camera.')
         with self.io_lock:
             if self.stopping.is_set():
                 raise RuntimeError('Camera is closing')
-            return getattr(self.device, method)(*args)
+            result = getattr(self.device, method)(*args)
+            if self.imaging and method == 'set_controls':
+                self.imaging.remember(args[0])
+            return result
 
     def close(self):
         self.stopping.set()

@@ -10,42 +10,27 @@
     * { box-sizing:border-box; }
     body { margin:0; font:14px system-ui, sans-serif; background:#0e141b; color:var(--text); }
     header { padding:14px 18px; border-bottom:1px solid var(--line); display:grid;
-      grid-template-columns:minmax(0,1fr) minmax(0,max-content); gap:14px; align-items:center; }
-    .header-status-strip { display:flex; align-items:center; gap:8px; min-width:0;
-      overflow-x:auto; scrollbar-width:none; }
-    .header-status-strip { --mode-width:6.25rem; --badge-height:2.5rem; --motor-width:29em; }
-    .header-status-strip .mode-rocker button { width:var(--mode-width); height:var(--badge-height); min-width:0; padding:0; }
-    .header-status-strip .badge { display:grid; place-items:center; height:var(--badge-height); text-align:center; }
-    #socketBadge { width:9.1em; }
-    #trackBadge { width:8.5em; }
-    #motorBadge { width:var(--motor-width); }
-    .header-status-strip::-webkit-scrollbar { display:none; }
+      grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; }
+    .header-status-strip { display:grid; grid-template-columns:11rem 8.5rem 11rem 18rem;
+      gap:6px; align-items:stretch; min-width:0; }
+    .header-status-strip .mode-rocker { display:grid; grid-template-columns:1fr 1fr; min-width:0; }
+    .header-status-strip .mode-rocker button { min-width:0; padding:4px; font-size:13px; }
+    .header-status-strip .badge { min-width:0; min-height:2.7rem; display:flex; align-items:center;
+      justify-content:center; text-align:center; line-height:1.12; white-space:normal; overflow-wrap:anywhere; }
     #compactMotorLabel { display:none; }
-    @media (max-width:1000px) {
-      .header-status-strip { --motor-width:10em; }
-      #compactMotorLabel { display:inline; }
-      #fullMotorLabel { display:none; }
-      header { padding-inline:8px; }
-    }
-    .header-status-strip > * { flex:none; white-space:nowrap; }
-    @media (max-width:1200px) {
+    @media(max-width:1220px) {
       header { grid-template-columns:minmax(0,1fr); }
+      .header-status-strip { grid-template-columns:11rem 8.5rem 11rem minmax(12rem,1fr); }
     }
-    @media (max-width:850px) {
-      .header-status-strip { gap:3px; --mode-width:4.85rem; --badge-height:2rem; --motor-width:9.5em; }
-      .header-status-strip .badge { padding:4px; font-size:11px; }
-      .header-status-strip .mode-rocker button { font-size:11px; }
+    @media(max-width:760px) {
+      .header-status-strip { grid-template-columns:minmax(7rem,1.1fr) repeat(3,minmax(0,1fr)); }
+      .header-status-strip .badge { font-size:12px; padding:4px; }
+      #compactMotorLabel { display:inline; }
+      #fullMotorLabel, .mode-suffix { display:none; }
     }
-    @media (max-width:480px) {
-      .header-status-strip { gap:2px; --mode-width:2rem; --motor-width:9em; }
-      .mode-suffix { display:none; }
-      .header-status-strip .badge { font-size:10px; padding:2px; }
-      .header-status-strip .mode-rocker button { font-size:10px; }
-    }
-    @media (max-width:370px) {
-      header { padding-inline:4px; }
-      .header-status-strip { --mode-width:1.9rem; --motor-width:7.3em; }
-      .header-status-strip .badge, .header-status-strip .mode-rocker button { font-size:9px; }
+    @media(max-width:520px) {
+      header { padding:8px; }
+      .header-status-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
     .app-title { min-width:0; }
     h1 { font-size:19px; margin:0; }
@@ -430,6 +415,36 @@
         </fieldset>
 </div>
 <div data-settings-page="exposure" hidden>
+        <fieldset id="imagingPanel" hidden>
+          <legend>Still image and color</legend>
+          <label>Camera feed <select id="imagingRole"></select></label>
+          <div id="imagingColor" hidden>
+            <div class="row" id="imagingAwb">
+              <button id="colorAuto">Auto white balance</button>
+              <button id="colorLock">Lock current white balance</button>
+            </div>
+            <p id="imagingGains" class="small"></p>
+            <div id="manualColorGains" class="row">
+              <label>Red gain <input id="colorRed" type="number" step="any"></label>
+              <label>Blue gain <input id="colorBlue" type="number" step="any"></label>
+              <button id="colorSetGains">Apply manual color gains</button>
+            </div>
+            <div class="row" id="imagingSaturation">
+              <label>Color saturation <input id="colorIntensity" type="number" step="any"></label>
+              <button id="colorApply">Apply saturation</button>
+              <button id="colorReset">Restore default saturation</button>
+            </div>
+          </div>
+          <button id="saveCameraFrame">Save current frame (PNG)</button>
+          <div id="imagingTimed" hidden>
+            <label>Still exposure (seconds) <input id="stillSeconds" type="number" step="any"></label>
+            <div class="row"><button id="stillMax">Use maximum</button>
+              <button id="saveTimedStill">Take timed still (PNG)</button>
+              <button id="cancelTimedStill" hidden>Cancel exposure</button></div>
+            <p id="stillRange" class="small"></p>
+          </div>
+          <p id="imagingResult" role="status"></p>
+        </fieldset>
         <fieldset id="cameraExposureControls">
           <legend id="cameraExposureLegend">Active camera exposure and gain</legend>
           <p id="cameraControlProfile" class="small">Waiting for the active camera's driver-reported controls.</p>
@@ -1066,8 +1081,112 @@
       encoderSpeedSamples.set(name,{time,encoder:position.encoder,degrees:position.raw_degrees,text});
       return text;
     }
+    const imagingEl = id => document.getElementById(id);
+    let imagingFeeds = {}, imagingSignature = '', imagingDevice = '', stillPending = false;
+    function updateImaging(data) {
+      imagingFeeds = {};
+      if (data.camera_buffer?.imaging) imagingFeeds.active = data.camera_buffer.imaging;
+      for (const [role, camera] of Object.entries(data.secondary_cameras || {})) {
+        if (camera.buffer?.imaging) imagingFeeds[role] = camera.buffer.imaging;
+      }
+      const entries = Object.entries(imagingFeeds), selector = imagingEl('imagingRole');
+      imagingEl('imagingPanel').hidden = !entries.length;
+      const signature = JSON.stringify(entries.map(([role, info]) => [role, info.device]));
+      if (signature !== imagingSignature) {
+        const previous = selector.value;
+        selector.replaceChildren(...entries.map(([role, info]) => new Option(role + ' · ' + info.device, role)));
+        if (imagingFeeds[previous]) selector.value = previous;
+        imagingSignature = signature;
+      }
+      const info = imagingFeeds[selector.value];
+      if (!info) return;
+      const switched = imagingDevice !== info.device;
+      imagingDevice = info.device;
+      const limit = info.exposure, sat = info.saturation;
+      imagingEl('imagingColor').hidden = !info.color || (info.awb == null && !sat);
+      imagingEl('imagingAwb').hidden = info.awb == null;
+      imagingEl('colorLock').disabled = !info.gains || info.awb === false || info.busy;
+      imagingEl('colorAuto').disabled = info.awb === true || info.busy;
+      imagingEl('imagingGains').textContent = info.awb == null ? '' :
+        (info.awb ? 'Automatic' : 'Locked') + (info.gains ? ' · red ' + info.gains[0].toFixed(2) + ' / blue ' + info.gains[1].toFixed(2) : '');
+      imagingEl('imagingSaturation').hidden = !sat;
+      imagingEl('manualColorGains').hidden = !info.gain_range;
+      if (info.gain_range) {
+        ['colorRed','colorBlue'].forEach((id,i) => {
+          const n = imagingEl(id);
+          n.min = info.gain_range.minimum; n.max = info.gain_range.maximum;
+          if ((switched || !n.value) && info.gains) n.value = info.gains[i].toFixed(3);
+        });
+      }
+      if (sat) {
+        const input = imagingEl('colorIntensity');
+        input.min = sat.minimum; input.max = sat.maximum;
+        if (switched || !input.value) input.value = info.saturation_value;
+      }
+      imagingEl('imagingTimed').hidden = !limit;
+      if (limit) {
+        const sec = imagingEl('stillSeconds');
+        sec.min = limit.minimum / 1e6; sec.max = limit.maximum / 1e6;
+        if (switched || !sec.value) sec.value = Math.min(1, Number(sec.max));
+        const tracking = selector.value === 'active' && (data.hardware_loop?.enabled || data.orientation_calibration?.status === 'running');
+        imagingEl('saveTimedStill').disabled = tracking || stillPending || info.busy;
+        imagingEl('cancelTimedStill').hidden = !info.busy;
+        imagingEl('stillRange').textContent = 'Driver maximum ' + sec.max + ' s at this mode.' +
+          (tracking ? ' Stop tracking or learning to expose on this camera.' : '');
+      }
+    }
+    imagingEl('imagingRole').onchange = () => updateImaging(state);
+    function colorCommand(operation, value) {
+      const role = imagingEl('imagingRole').value, info = imagingFeeds[role];
+      if (info) send({action:'camera_color', role, device:info.device, operation, value});
+    }
+    imagingEl('colorAuto').onclick = () => colorCommand('auto');
+    imagingEl('colorLock').onclick = () => colorCommand('lock');
+    imagingEl('colorSetGains').onclick = () => {
+      const inputs = ['colorRed','colorBlue'].map(imagingEl);
+      if (inputs.every(n => n.valueAsNumber > 0 && n.reportValidity())) colorCommand('gains',inputs.map(n => n.valueAsNumber));
+    };
+    imagingEl('cancelTimedStill').onclick = () => {
+      const role = imagingEl('imagingRole').value;
+      send({action:'cancel_camera_still', role, device:imagingFeeds[role].device});
+    };
+    imagingEl('colorApply').onclick = () => {
+      const input = imagingEl('colorIntensity');
+      if (input.value && input.reportValidity()) colorCommand('saturation', input.valueAsNumber);
+    };
+    imagingEl('colorReset').onclick = () => {
+      const info = imagingFeeds[imagingEl('imagingRole').value];
+      imagingEl('colorIntensity').value = info.saturation.default;
+      colorCommand('saturation', info.saturation.default);
+    };
+    imagingEl('stillMax').onclick = () => { const n = imagingEl('stillSeconds'); n.value = n.max; };
+    async function saveStill(timed) {
+      const role = imagingEl('imagingRole').value, info = imagingFeeds[role], result = imagingEl('imagingResult');
+      if (!info || stillPending) return;
+      const query = new URLSearchParams({device:info.device});
+      if (timed) {
+        const n = imagingEl('stillSeconds');
+        if (!n.value || !n.reportValidity()) return;
+        query.set('exposure_us', Math.round(n.valueAsNumber * 1e6));
+      }
+      stillPending = true;
+      result.textContent = timed ? 'Exposing on ' + info.device + '…' : 'Reading camera frame…';
+      try {
+        const response = await fetch('/api/camera/' + role + '/still.png?' + query, {method:'POST'});
+        if (!response.ok) throw Error((await response.json()).detail || 'Capture failed');
+        const url = URL.createObjectURL(await response.blob()), link = document.createElement('a');
+        link.href = url; link.download = info.device.replace(/[^a-z0-9-]/gi,'-') + '-' + Date.now() + '.png';
+        link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+        const actual = response.headers.get('X-Exposure-Us');
+        result.textContent = 'PNG ready' + (actual ? ' · camera exposure ' + Number(actual)/1e6 + ' s' : '');
+      } catch (e) { result.textContent = e.message; }
+      finally { stillPending = false; updateImaging(state); }
+    }
+    imagingEl('saveCameraFrame').onclick = () => saveStill(false);
+    imagingEl('saveTimedStill').onclick = () => saveStill(true);
     function update(data) {
       state = data;
+      updateImaging(data);
       clearTimeout(recoveryOverlayTimer);
       if (data.target_recovery) {
         recoveryOverlayTimer = setTimeout(() => {

@@ -314,6 +314,13 @@ Each axis lists its capture resolution and recorded slew ceiling. Older records 
 
 ## Recording and secondary cameras
 
+Open **Settings → Exposure and gain → Still image and color**. **Camera feed** selects the running device to adjust or photograph. The role can be active, acquisition or recording. Assign roles under **Camera selection**. Either telescope can carry either camera.
+
+- **Save current frame (PNG)** downloads a fresh frame at the capture resolution. **Take timed still** requests a single exposure when the backend supports it, then restores live capture. Enter seconds or select **Use maximum** for the current mode. The download reports the exposure returned by the camera. A timed exposure on the active tracking camera requires tracking and learning to be stopped. A secondary camera can expose independently.
+- A color stream with driver white-balance controls offers **Auto white balance** and **Lock current white balance**. Lock holds the current red and blue gains. Manual color gains and saturation appear when the driver exposes them. Select **Auto white balance** to resume automatic gain balancing. The monochrome ASI120MM Mini offers still capture without color controls.
+- On the installed OV5647, the driver advertised 4.600499 s at 640×480 and 3.066985 s at 2592×1944. A 640×480 PNG captured through the dashboard reported 4.600232 s. The full-resolution figure is the queried limit. The ZWO driver reported a 2000 s upper limit and delivered a 0.100 s still as the acquisition camera.
+- The Pi 5 also ran the cameras with their roles reversed. The OV5647 delivered a 0.199985 s color exposure as the acquisition camera, the ZWO delivered a 0.050 s monochrome exposure as the active camera, and both live frame counters advanced afterward.
+
 For a display-only live view, open port 8010 at the same host as the dashboard. The viewer uses the active camera and requests frames from `/ws/preview` on port 8000. The dashboard and viewer show the Pi OV5647 in color and the monochrome ZWO ASI120MM Mini in grayscale. Tracking and focus scoring use grayscale in both cases. Preview orientation and the image curve apply to the display. Camera settings and telescope controls are available in the dashboard.
 
 Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring.

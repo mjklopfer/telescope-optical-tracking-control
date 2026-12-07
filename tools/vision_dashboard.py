@@ -33,6 +33,7 @@ import time
 import cv2
 import numpy as np
 
+from camera_imaging import CameraImaging
 from camera_sources import (CameraFrameBuffer, CAMERA_ROLES, LegacyPiCapture, ZwoCapture,
                             enumerate_legacy_picamera, enumerate_zwo_cameras)
 from network_info import route_source_address
@@ -710,6 +711,7 @@ class CameraSession:
         self.camera_control_ranges = {}
         self.camera_capabilities = {}
         self.detected_settings = []
+        self.imaging = CameraImaging(device, self.source, {})
 
     def open(self):
         if self.source == 'synthetic':
@@ -741,8 +743,9 @@ class CameraSession:
                 controls={'FrameRate': self.requested_fps})
             capture.configure(configuration)
             controls = {'AeEnable': self.camera_auto_exposure,
-                        'AwbEnable': True,
                         'ExposureValue': self.camera_exposure_value}
+            if 'AwbEnable' in capture.camera_controls:
+                controls['AwbEnable'] = True
             if self.camera_auto_exposure and self.camera_capabilities.get(
                     'automatic_exposure_frame_limit'):
                 frame_us = max(1, int(round(1000000 / self.requested_fps)))
@@ -756,6 +759,8 @@ class CameraSession:
             if not self.camera_auto_exposure:
                 controls.update(ExposureTime=self.camera_manual_exposure_us,
                                 AnalogueGain=self.camera_manual_gain)
+            self.imaging = CameraImaging(self.device, self.source,
+                                         normalize_camera_controls(capture.camera_controls), controls)
             capture.set_controls(controls)
             capture.start()
             return capture
@@ -781,6 +786,8 @@ class CameraSession:
                           self.camera_manual_gain,
                           self.camera_exposure_strategy)
             self.camera_exposure_limit_us = capture.auto_exposure_limit_us
+            if capture.camera is not None and 'Exposure' in capture.controls:
+                self.imaging = CameraImaging(self.device, self.source, capture.control_ranges())
             return capture
         self.camera_control_ranges = {}
         self.camera_capabilities = {
@@ -812,7 +819,8 @@ class SecondaryCamera:
     def run(self):
         while not self.stopping.is_set():
             try:
-                self.ring = CameraFrameBuffer(self.session.open(), self.session.source, self.capacity)
+                device = self.session.open()
+                self.ring = CameraFrameBuffer(device, self.session.source, self.capacity, self.session.imaging)
                 self.error = None
                 while self.ring.error is None and not self.stopping.wait(.25):
                     pass
@@ -2507,6 +2515,7 @@ class VisionDashboardEngine:
                     'camera_exposure_strategy', 'camera_exposure_value'):
             setattr(session, key, getattr(self, key))
         capture = session.open()
+        self.capture_imaging = session.imaging
         if capture is not None:
             self.camera_control_ranges = session.camera_control_ranges
             self.camera_capabilities = session.camera_capabilities
@@ -2520,6 +2529,37 @@ class VisionDashboardEngine:
                             break
         return capture
 
+    def _active_still_busy(self):
+        imaging = getattr(self.capture, 'imaging', None)
+        return imaging is not None and imaging.shot.locked()
+
+    def imaging_ring(self, role, device):
+        ring = self.recording_ring(role)
+        imaging = getattr(ring, 'imaging', None)
+        if imaging is None or imaging.device_id != device or ring.stopping.is_set():
+            raise ValueError('The selected camera role changed or is offline.')
+        return ring
+
+    def imaging_still(self, role, device, exposure_us):
+        with self.lock:
+            ring = self.imaging_ring(role, device)
+            if exposure_us is None:
+                samples = ring.recent(1)
+                if not samples or not ring.status().get('imaging'):
+                    raise ValueError('Waiting for a fresh camera frame.')
+                sample = samples[0]
+                return sample[2], sample[3].get('ExposureTime')
+            if ring is self.capture and (self.hil_enabled or
+                    self.orientation_calibration.get('status') == 'running'):
+                raise ValueError('Stop tracking or learning before a timed still on the active camera.')
+            if not ring.imaging.shot.acquire(blocking=False):
+                raise ValueError('This camera is already taking a still.')
+            ring.imaging.cancel.clear()
+        try:
+            return ring.imaging.timed_frame(ring, exposure_us)
+        finally:
+            ring.imaging.shot.release()
+
     def recording_ring(self, role):
         if role in ('active', self.camera_role):
             return self.capture
@@ -2529,7 +2569,7 @@ class VisionDashboardEngine:
     def _start_capture(self):
         device = self._open_capture()
         if not self.stop_event.is_set() and self.source in ('v4l2', 'picamera2', 'picamera', 'zwoasi'):
-            ring = CameraFrameBuffer(device, self.source, self.buffer_depth)
+            ring = CameraFrameBuffer(device, self.source, self.buffer_depth, self.capture_imaging)
             ring.device_id = self.device
             return ring
         return device
@@ -2857,6 +2897,8 @@ class VisionDashboardEngine:
         return determinant if math.isfinite(determinant) else None
 
     def set_hil_enabled(self, enabled):
+        if enabled and self._active_still_busy():
+            raise ValueError('Wait for the active camera still to finish before tracking.')
         if enabled and self.optical_selection_expired:
             raise ValueError('Target lost. Select the target again before starting tracking.')
         if not self.hil_controller:
@@ -5747,6 +5789,8 @@ class VisionDashboardEngine:
                                    freeze_exposure=True, force_full=False,
                                    axes=None, verify=False, fine_tune=False,
                                    advanced_fine_tune=False, measure_backlash=False):
+        if self._active_still_busy():
+            raise ValueError('Wait for the active camera still to finish before learning.')
         if not self.hil_controller or self.ui_mode not in ('live', 'transfer'):
             raise ValueError('Learning requires Live or Transfer-Function Test mode and a motor link')
         if self.hil_enabled:
@@ -9359,7 +9403,12 @@ class VisionDashboardEngine:
     def _command_impl(self, message):
         action = message.get('action')
         with self.lock:
-            if action == 'start_secondary_camera':
+            if action == 'camera_color':
+                ring = self.imaging_ring(message['role'], message['device'])
+                ring.imaging.apply_color(ring, message['operation'], message.get('value'))
+            elif action == 'cancel_camera_still':
+                self.imaging_ring(message['role'], message['device']).imaging.cancel.set()
+            elif action == 'start_secondary_camera':
                 self.start_secondary_camera(message['device'], message['width'], message['height'],
                                             message['fps'], message['role'])
             elif action == 'stop_secondary_camera':
@@ -9824,6 +9873,20 @@ def create_app(engine, static_directory=None):
     async def learning_status():
         """Compact live learner evidence for humans, automation and MCP."""
         return engine.learning_status()
+
+    @app.post('/api/camera/{role}/still.png')
+    def camera_still(role: str, device: str, exposure_us: int | None = None):
+        try:
+            image, actual = engine.imaging_still(role, device, exposure_us)
+            ok, data = cv2.imencode('.png', image)
+            if not ok:
+                raise RuntimeError('PNG encoding failed.')
+        except (ValueError, RuntimeError, OSError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        headers = {'Cache-Control': 'no-store'}
+        if actual is not None:
+            headers['X-Exposure-Us'] = str(actual)
+        return Response(data.tobytes(), media_type='image/png', headers=headers)
 
     @app.get('/api/camera-controls')
     async def camera_controls():
