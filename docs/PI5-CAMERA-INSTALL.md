@@ -22,6 +22,12 @@ The Bridge, dashboard, camera viewer and INDI server were running and enabled at
 
 These limits apply to the configured sensor mode. The camera verification log records the original microsecond values. [Camera test results](evidence/2026-12-07-trixie-arm64/camera-results.json)
 
+### OV5647 telescope color shading
+
+The operator observed a green center and pink edges through the telescope. The Pi 5 loaded `/usr/share/libcamera/ipa/rpi/pisp/ov5647.json`. Its red and blue shading tables each contain 1024 entries per reference illuminant. In the 5000 K table, the central 4×4 samples averaged 1.557 for red and 1.253 for blue. The four 3×3 corner patches averaged 1.853 and 1.166 respectively. These are calibration coefficients. The sensor's actual color response through this telescope still needs a flat-field measurement.
+
+For a comparison, illuminate the aperture uniformly, keep the telescope optics, focus and sensor mode fixed, and hold exposure, gain and white balance constant. Capture a Bayer DNG and a processed image using stock tuning, then repeat with a private copy of the tuning file with the `rpi.alsc` block removed. Compare center and edge red/green and blue/green ratios in both processed images. For the raw comparison use bias- or dark-corrected, unclipped Bayer samples. Keep the stock tuning available and verify any calibrated replacement on a second flat. The dashboard saves processed PNGs. Standalone `rpicam-still --raw` saves a DNG alongside its processed image and needs exclusive access to the camera. [Raspberry Pi camera software](https://www.raspberrypi.com/documentation/accessories/camera-software.html) · [Camera Algorithm and Tuning Guide](https://datasheets.raspberrypi.com/camera/raspberry-pi-camera-guide.pdf)
+
 ## Verified on Bookworm arm64, December 7, 2026
 
 Pi 5 Model B Rev 1.1, Ethernet, kernel `6.12.119+rpt-rpi-2712`, Python 3.11.2, OpenCV 4.6.0, NumPy 1.24.2, Picamera2 0.3.31, libusb 1.0.26, zwoasi 0.2.0 and native AArch64 ASI SDK 1.41.0.0. The Mini was on USB and the OV5647 on CSI. [Measured samples](evidence/2026-12-07-bookworm-arm64/camera-results.json)
