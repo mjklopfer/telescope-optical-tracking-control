@@ -15,12 +15,14 @@ class CameraImaging:
         self.settings = dict(initial or {})
         self.shot = threading.Lock()
         self.cancel = threading.Event()
+        self.lens_shading = None
 
     def describe(self, image, metadata):
         color = image.ndim == 3 and image.shape[2] == 3
         awb = color and 'AwbEnable' in self.limits
         return {
             'device': self.device_id, 'color': color, 'busy': self.shot.locked(),
+            'lens_shading': self.lens_shading,
             'awb': self.settings.get('AwbEnable', True) if awb else None,
             'gains': metadata.get('ColourGains') if awb and 'ColourGains' in self.limits else None,
             'gain_range': self.limits.get('ColourGains') if awb else None,

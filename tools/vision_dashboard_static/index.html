@@ -418,6 +418,10 @@
         <fieldset id="imagingPanel" hidden>
           <legend>Still image and color</legend>
           <label>Camera feed <select id="imagingRole"></select></label>
+          <div id="lensShadingControls" hidden>
+            <span id="lensShadingStatus"></span>
+            <button id="toggleLensShading" title="Reopens this camera using the selected tuning.">Disable lens shading</button>
+          </div>
           <div id="imagingColor" hidden>
             <div class="row" id="imagingAwb">
               <button id="colorAuto">Auto white balance</button>
@@ -1082,7 +1086,7 @@
       return text;
     }
     const imagingEl = id => document.getElementById(id);
-    let imagingFeeds = {}, imagingSignature = '', imagingDevice = '', stillPending = false;
+    let imagingFeeds = {}, imagingSignature = '', imagingDevice = '', preferredImagingRole = 'active', stillPending = false;
     function updateImaging(data) {
       imagingFeeds = {};
       if (data.camera_buffer?.imaging) imagingFeeds.active = data.camera_buffer.imaging;
@@ -1095,7 +1099,8 @@
       if (signature !== imagingSignature) {
         const previous = selector.value;
         selector.replaceChildren(...entries.map(([role, info]) => new Option(role + ' · ' + info.device, role)));
-        if (imagingFeeds[previous]) selector.value = previous;
+        if (imagingFeeds[preferredImagingRole]) selector.value = preferredImagingRole;
+        else if (imagingFeeds[previous]) selector.value = previous;
         imagingSignature = signature;
       }
       const info = imagingFeeds[selector.value];
@@ -1103,6 +1108,12 @@
       const switched = imagingDevice !== info.device;
       imagingDevice = info.device;
       const limit = info.exposure, sat = info.saturation;
+      const shadeBlocked = selector.value === 'active' && (data.hardware_loop?.enabled || data.orientation_calibration?.status === 'running');
+      imagingEl('lensShadingControls').hidden = typeof info.lens_shading !== 'boolean';
+      imagingEl('lensShadingStatus').textContent = 'Lens shading: ' + (info.lens_shading ? 'stock correction' : 'off');
+      imagingEl('toggleLensShading').textContent = info.lens_shading ? 'Disable lens shading' : 'Restore stock correction';
+      imagingEl('toggleLensShading').disabled = shadeBlocked || info.busy || stillPending;
+      if (shadeBlocked) imagingEl('lensShadingStatus').textContent += ' · stop tracking or learning to change';
       imagingEl('imagingColor').hidden = !info.color || (info.awb == null && !sat);
       imagingEl('imagingAwb').hidden = info.awb == null;
       imagingEl('colorLock').disabled = !info.gains || info.awb === false || info.busy;
@@ -1135,7 +1146,15 @@
           (tracking ? ' Stop tracking or learning to expose on this camera.' : '');
       }
     }
-    imagingEl('imagingRole').onchange = () => updateImaging(state);
+    imagingEl('imagingRole').onchange = () => {
+      preferredImagingRole = imagingEl('imagingRole').value;
+      updateImaging(state);
+    };
+    imagingEl('toggleLensShading').onclick = () => {
+      const role = imagingEl('imagingRole').value, info = imagingFeeds[role];
+      if (typeof info?.lens_shading !== 'boolean') return;
+      send({action:'set_lens_shading', role, device:info.device, enabled:!info.lens_shading});
+    };
     function colorCommand(operation, value) {
       const role = imagingEl('imagingRole').value, info = imagingFeeds[role];
       if (info) send({action:'camera_color', role, device:info.device, operation, value});

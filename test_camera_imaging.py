@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import threading
 import unittest
 from unittest.mock import Mock
@@ -8,6 +10,26 @@ from camera_imaging import CameraImaging
 
 
 class CameraImagingTests(unittest.TestCase):
+    def test_pi_shading_override_is_per_sensor_and_preserves_other_tuning(self):
+        from tools.vision_dashboard import open_pi_camera
+        driver = Mock()
+        driver.global_camera_info.return_value = [{'Id': 'sensor-a', 'Model': 'ov5647'}]
+        stock = {'algorithms': [{'rpi.awb': {}}, {'rpi.alsc': {'omega': 1}}]}
+        driver.load_tuning_file.return_value = stock
+        _, key, enabled = open_pi_camera(driver, 0, {'sensor-b'})
+        self.assertTrue(enabled)
+        driver.assert_called_with(0)
+        _, _, enabled = open_pi_camera(driver, 0, {key})
+        self.assertFalse(enabled)
+        filename = driver.call_args.kwargs['tuning']
+        self.assertEqual(json.loads(Path(filename).read_text()), {'algorithms': [{'rpi.awb': {}}]})
+        driver._cm.reset.assert_called_once()
+        self.assertIn('rpi.alsc', stock['algorithms'][1])
+        driver.load_tuning_file.side_effect = RuntimeError('unknown sensor')
+        self.assertIsNone(open_pi_camera(driver, 0, {key})[2])
+        self.assertEqual(driver._cm.reset.call_count, 2)
+        driver.assert_called_with(0)
+
     def test_mono_and_color_controls_follow_delivered_frame(self):
         limits = {'AwbEnable': {}, 'ColourGains': {'minimum': 0, 'maximum': 32}}
         imaging = CameraImaging('camera:1', 'picamera2', limits)

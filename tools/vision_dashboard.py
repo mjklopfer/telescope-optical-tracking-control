@@ -27,6 +27,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -82,7 +83,9 @@ def enumerate_cameras():
     cameras = []
     try:
         from picamera2 import Picamera2
-        for index, info in enumerate(Picamera2.global_camera_info()):
+        with _picamera_open_lock:
+            pi_cameras = Picamera2.global_camera_info()
+        for index, info in enumerate(pi_cameras):
             cameras.append({
                 'device': f'picamera2:{index}',
                 'name': f"{info.get('Model', 'Raspberry Pi CSI camera')} (Picamera2)",
@@ -695,6 +698,46 @@ class BrightObjectTracker:
         return restored
 
 
+_picamera_open_lock = threading.Lock()
+_pi_tuning_dir = None
+
+
+def open_pi_camera(driver, index, disabled_shading):
+    # Picamera2 selects the tuning file with a process-wide environment variable.
+    global _pi_tuning_dir
+    with _picamera_open_lock:
+        inventory = driver.global_camera_info()
+        info = inventory[index]
+        model = info.get('Model', '')
+        key = info.get('Id') or f'{model}:{index}'
+        tuning = None
+        if re.fullmatch(r'[a-zA-Z0-9_-]+', model):
+            try:
+                tuning = driver.load_tuning_file(model + '.json')
+            except (RuntimeError, OSError, ValueError):
+                pass
+        algorithms = (tuning or {}).get('algorithms', [])
+        manager = getattr(driver, '_cm', None)
+        # The IPA reads tuning when the camera manager enumerates its sensors.
+        # Only override a single CSI sensor; USB cameras use a different pipeline.
+        single_csi = sum('/usb' not in cam.get('Id', '') for cam in inventory) == 1
+        supported = (single_csi and callable(getattr(manager, 'reset', None)) and
+                     any('rpi.alsc' in entry for entry in algorithms))
+        if supported and key in disabled_shading:
+            modified = dict(tuning, algorithms=[entry for entry in algorithms if 'rpi.alsc' not in entry])
+            if _pi_tuning_dir is None:
+                _pi_tuning_dir = tempfile.TemporaryDirectory(prefix='telescope-camera-tuning-')
+            filename = str(Path(_pi_tuning_dir.name) / (model + '.json'))
+            Path(filename).write_text(json.dumps(modified), encoding='utf-8')
+            os.environ['LIBCAMERA_RPI_TUNING_FILE'] = filename
+            manager.reset()
+            return driver(index, tuning=filename), key, False
+        if _pi_tuning_dir and Path(os.getenv('LIBCAMERA_RPI_TUNING_FILE', '')).parent == Path(_pi_tuning_dir.name):
+            os.environ.pop('LIBCAMERA_RPI_TUNING_FILE', None)
+            manager.reset()
+        return driver(index), key, True if supported else None
+
+
 class CameraSession:
     """Settings for one hardware open, shared by primary and secondary roles."""
 
@@ -712,6 +755,8 @@ class CameraSession:
         self.camera_capabilities = {}
         self.detected_settings = []
         self.imaging = CameraImaging(device, self.source, {})
+        self.disabled_shading = set()
+        self.color_controls = {}
 
     def open(self):
         if self.source == 'synthetic':
@@ -719,7 +764,7 @@ class CameraSession:
         if self.source == 'picamera2':
             from picamera2 import Picamera2
             index = int(str(self.device).split(':', 1)[1])
-            capture = Picamera2(index)
+            capture, shading_key, shading = open_pi_camera(Picamera2, index, self.disabled_shading)
             self.camera_control_ranges = normalize_camera_controls(
                 capture.camera_controls)
             self.camera_capabilities = {
@@ -759,8 +804,11 @@ class CameraSession:
             if not self.camera_auto_exposure:
                 controls.update(ExposureTime=self.camera_manual_exposure_us,
                                 AnalogueGain=self.camera_manual_gain)
+            controls.update(self.color_controls)
             self.imaging = CameraImaging(self.device, self.source,
                                          normalize_camera_controls(capture.camera_controls), controls)
+            self.imaging.lens_shading = shading
+            self.imaging.shading_key = shading_key
             capture.set_controls(controls)
             capture.start()
             return capture
@@ -813,16 +861,18 @@ class SecondaryCamera:
         self.capacity = capacity
         self.ring = None
         self.stopping = threading.Event()
+        self.reopen = threading.Event()
         self.error = None
         self.thread = threading.Thread(target=self.run, name='secondary-camera', daemon=True)
 
     def run(self):
         while not self.stopping.is_set():
             try:
+                self.reopen.clear()
                 device = self.session.open()
                 self.ring = CameraFrameBuffer(device, self.session.source, self.capacity, self.session.imaging)
                 self.error = None
-                while self.ring.error is None and not self.stopping.wait(.25):
+                while self.ring.error is None and not self.reopen.is_set() and not self.stopping.wait(.25):
                     pass
                 if self.ring.error:
                     self.error = str(self.ring.error)
@@ -832,7 +882,8 @@ class SecondaryCamera:
                 if self.ring is not None:
                     self.ring.close()
                     self.ring = None
-            self.stopping.wait(2)
+            if not self.reopen.is_set():
+                self.stopping.wait(2)
 
     def status(self):
         ring = self.ring
@@ -926,6 +977,12 @@ class VisionDashboardEngine:
             'vision-orientation-profiles.json')
         self.orientation_profile_history_path = (Path(data_root) /
             'vision-orientation-profile-history.json')
+        self.shading_path = Path(data_root) / 'camera-shading-disabled.json'
+        try:
+            self.disabled_shading = set(json.loads(self.shading_path.read_text(encoding='utf-8')))
+        except (OSError, TypeError, ValueError):
+            self.disabled_shading = set()
+        self.reopen_color_controls = {}
         self.dynamic_tracking_profile_path = (Path(data_root) /
             'dynamic-tracking-profiles.json')
         self.dynamic_tracking_profiles = {}
@@ -2511,6 +2568,8 @@ class VisionDashboardEngine:
 
     def _open_capture(self):
         session = CameraSession(self.device, self.width, self.height, self.requested_fps, self.source)
+        session.disabled_shading = self.disabled_shading
+        session.color_controls = self.reopen_color_controls.pop(self.device, {})
         for key in ('camera_auto_exposure', 'camera_manual_exposure_us', 'camera_manual_gain',
                     'camera_exposure_strategy', 'camera_exposure_value'):
             setattr(session, key, getattr(self, key))
@@ -2532,6 +2591,36 @@ class VisionDashboardEngine:
     def _active_still_busy(self):
         imaging = getattr(self.capture, 'imaging', None)
         return imaging is not None and imaging.shot.locked()
+
+    def set_lens_shading(self, role, device, enabled):
+        ring = self.imaging_ring(role, device)
+        imaging = ring.imaging
+        if type(enabled) is not bool or imaging.lens_shading is None:
+            raise ValueError('This camera does not advertise switchable lens shading.')
+        if imaging.shot.locked() or (ring is self.capture and (
+                self.hil_enabled or self.orientation_calibration.get('status') == 'running')):
+            raise ValueError('Finish the exposure, tracking or calibration before reopening this camera.')
+        if imaging.lens_shading == enabled:
+            return
+        updated = self.disabled_shading.copy()
+        if enabled:
+            updated.discard(imaging.shading_key)
+        else:
+            updated.add(imaging.shading_key)
+        self.shading_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.shading_path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(sorted(updated)), encoding='utf-8')
+        temporary.replace(self.shading_path)
+        self.disabled_shading = updated
+        color = {k: v for k, v in imaging.settings.items() if k in ('AwbEnable', 'ColourGains', 'Saturation')}
+        if ring is self.capture:
+            self.reopen_color_controls[device] = color
+            self.camera_reopen_requested = True
+        else:
+            worker = self.secondary_cameras[role]
+            worker.session.disabled_shading = updated
+            worker.session.color_controls = color
+            worker.reopen.set()
 
     def imaging_ring(self, role, device):
         ring = self.recording_ring(role)
@@ -6189,6 +6278,7 @@ class VisionDashboardEngine:
             if worker.thread.is_alive() and (name == role or camera_owner_key(worker.session.device) == owner):
                 raise ValueError(f'Stop the {name} camera first')
         worker = SecondaryCamera(CameraSession(device, width, height, fps), self.buffer_depth)
+        worker.session.disabled_shading = self.disabled_shading
         self.secondary_cameras[role] = worker
         worker.thread.start()
 
@@ -9403,7 +9493,9 @@ class VisionDashboardEngine:
     def _command_impl(self, message):
         action = message.get('action')
         with self.lock:
-            if action == 'camera_color':
+            if action == 'set_lens_shading':
+                self.set_lens_shading(message['role'], message['device'], message['enabled'])
+            elif action == 'camera_color':
                 ring = self.imaging_ring(message['role'], message['device'])
                 ring.imaging.apply_color(ring, message['operation'], message.get('value'))
             elif action == 'cancel_camera_still':
