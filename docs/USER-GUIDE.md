@@ -314,7 +314,7 @@ Each axis lists its capture resolution and recorded slew ceiling. Older records 
 
 ## Recording and secondary cameras
 
-For a display-only live view, open [Camera Capture Lab on the installed Pi](http://192.168.1.209:8010/). On another installation, use that Pi’s address with port 8010. The page requests the dashboard’s preview frames at `/ws/preview` on port 8000. It shares the active camera and leaves camera settings and telescope control in the dashboard. For recording from another computer, use the acquisition stream below.
+For a display-only live view, open port 8010 at the same host as the dashboard. The viewer uses the active camera and requests frames from `/ws/preview` on port 8000. The dashboard and viewer show the Pi OV5647 in color and the monochrome ZWO ASI120MM Mini in grayscale. Tracking and focus scoring use grayscale in both cases. Preview orientation and the image curve apply to the display. Camera settings and telescope controls are available in the dashboard.
 
 Primary tracking, acquisition and recording can run on different cameras. Each active device has its own acquisition ring. Select the device and mode, choose an acquisition or recording role, then use **Secondary camera → Start selected role**. External recorders can also consume the tracking camera’s existing ring.
 

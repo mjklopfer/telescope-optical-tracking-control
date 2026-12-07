@@ -3314,13 +3314,22 @@ class VisionDashboardTests(unittest.TestCase):
         pattern = np.random.RandomState(42).randint(0, 256, (960, 1280), dtype=np.uint8)
         self.assertGreater(engine._focus_score(pattern),
                            engine._focus_score(cv2.GaussianBlur(pattern, (7, 7), 2)))
-        engine.preview_gray = pattern
+        engine.preview_frame = pattern
         engine.telemetry['frame'] = 3
         for compact, expected in ((True, (480, 640)), (False, (960, 1280))):
             jpeg, seq = engine.frame_snapshot(compact=compact)
             self.assertEqual(seq, 3)
             self.assertEqual(cv2.imdecode(np.frombuffer(jpeg, np.uint8), 0).shape, expected)
         self.assertEqual(len(engine.preview_times), 1)
+
+    def test_preview_jpegs_preserve_color_channels(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.preview_frame = np.full((480, 800, 3), (30, 90, 200), np.uint8)
+        for annotated, compact in ((False, False), (False, True), (True, False)):
+            jpeg, _ = engine.frame_snapshot(annotated=annotated, compact=compact)
+            decoded = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_UNCHANGED)
+            self.assertEqual(decoded.shape, (384, 640, 3) if compact else (480, 800, 3))
+            np.testing.assert_allclose(decoded[10, 10], [30, 90, 200], atol=3)
 
     def test_one_shot_raw_and_annotated_frames_are_jpegs(self):
         engine = VisionDashboardEngine(source='synthetic')

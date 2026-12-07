@@ -1039,11 +1039,11 @@ class VisionDashboardEngine:
         self.thread = None
         self.capture = None
         self.jpeg = None
-        self.preview_gray = None
+        self.preview_frame = None
         self.compact_preview = (None, None)
         self.secondary_cameras = {}
         self.buffer_depth = 16
-        self.preview_encoded_gray = None
+        self.preview_encoded_frame = None
         self.preview_lock = threading.Lock()
         self.last_preview_stamp = None
         self.preview_times = deque(maxlen=120)
@@ -8650,6 +8650,7 @@ class VisionDashboardEngine:
                     published_at.clear()
                     focus_sample_time = None
                     self.frame_motion_reference = None
+                frame = None
                 raw_fps = None
                 if isinstance(self.capture, CameraFrameBuffer):
                     if last_processed_monotonic is not None and self.requested_fps > 0:
@@ -8701,6 +8702,9 @@ class VisionDashboardEngine:
                 gray = self._apply_image_orientation(gray)
                 controls_done = time.monotonic()
                 gray, camera_transient_filtered = self._filter_camera_transient(gray)
+                preview = gray
+                if not camera_transient_filtered and frame is not None and frame.ndim == 3:
+                    preview = self._apply_image_orientation(self._apply_image_curve(frame))
                 statistics_done = time.monotonic()
                 # Use the tracker's frame timestamp so correlation can identify
                 # the exact pair of images even on slow full-resolution cycles.
@@ -8954,7 +8958,8 @@ class VisionDashboardEngine:
                             else None)),
                 }
                 with self.frame_ready:
-                    self.preview_gray = gray
+                    if not camera_transient_filtered:
+                        self.preview_frame = preview
                     published = time.monotonic()
                     published_at.append(published)
                     while len(published_at) > 2 and published - published_at[1] >= 3.:
@@ -9227,36 +9232,36 @@ class VisionDashboardEngine:
     def frame_snapshot(self, annotated=False, compact=False):
         """Return one current JPEG, optionally with server-side diagnostics.
 
-        The raw variant is the processed tracking image (curve/orientation
-        applied) before browser overlays. The annotated variant recreates the
+        The raw variant is the camera image in its delivered color format
+        with preview curve and orientation applied before browser overlays. The annotated variant recreates the
         persistent diagnostic overlay from the same captured frame; it is not
         the untouched sensor byte stream.
         """
         with self.preview_lock:
             with self.lock:
-                gray = self.preview_gray
+                preview = self.preview_frame
                 state = self.snapshot() if annotated else self.telemetry
-            if compact and gray is not None and gray.shape[1] > 640 and not annotated:
+            if compact and preview is not None and preview.shape[1] > 640 and not annotated:
                 original, jpeg = self.compact_preview
-                if original is not gray:
-                    height = max(1, round(gray.shape[0] * 640 / gray.shape[1]))
-                    small = cv2.resize(gray, (640, height), interpolation=cv2.INTER_AREA)
+                if original is not preview:
+                    height = max(1, round(preview.shape[0] * 640 / preview.shape[1]))
+                    small = cv2.resize(preview, (640, height), interpolation=cv2.INTER_AREA)
                     ok, encoded = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
                     if not ok:
                         raise RuntimeError('Compact preview encoding failed')
                     jpeg = encoded.tobytes()
-                    self.compact_preview = gray, jpeg
+                    self.compact_preview = preview, jpeg
             else:
-                if gray is not None and gray is not self.preview_encoded_gray:
-                    ok, encoded = cv2.imencode('.jpg', gray, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+                if preview is not None and preview is not self.preview_encoded_frame:
+                    ok, encoded = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
                     if not ok:
                         raise RuntimeError('Preview JPEG encoding failed')
                     self.jpeg = encoded.tobytes()
-                    self.preview_encoded_gray = gray
+                    self.preview_encoded_frame = preview
                 jpeg = self.jpeg
             # Count each source frame once, even if clients requested both sizes.
             stamp = state.get('monotonic_ns', state.get('frame'))
-            if gray is not None and jpeg and stamp != self.last_preview_stamp:
+            if preview is not None and jpeg and stamp != self.last_preview_stamp:
                 self.last_preview_stamp = stamp
                 now = time.monotonic()
                 with self.lock:
@@ -9267,11 +9272,9 @@ class VisionDashboardEngine:
             raise RuntimeError('No current camera frame is available')
         if not annotated:
             return jpeg, state.get('frame', -1)
-        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8),
-                             cv2.IMREAD_GRAYSCALE)
+        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
         if image is None:
             raise RuntimeError('Current JPEG could not be decoded')
-        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
         height, width = image.shape[:2]
         aim = state.get('aim_point') or {'x': .5, 'y': .5}
         center = (round(float(aim.get('x', .5)) * width),
@@ -9641,7 +9644,7 @@ def create_app(engine, static_directory=None):
         def newest():
             with engine.frame_ready:
                 advanced = engine.frame_ready.wait_for(
-                    lambda: engine.stop_event.is_set() or (engine.preview_gray is not None and
+                    lambda: engine.stop_event.is_set() or (engine.preview_frame is not None and
                     engine.telemetry.get('frame', -1) != last_frame), timeout=1.)
             if not advanced or engine.stop_event.is_set():
                 return b'', last_frame
