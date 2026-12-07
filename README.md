@@ -25,7 +25,7 @@ Calibration can measure both backlash directions during an azimuth, elevation or
 
 ## Project status
 
-**Pi 5 camera acquisition is verified on 64-bit Raspberry Pi OS Bookworm.** With both cameras connected at 640×480, the ZWO ASI120MM Mini supplied 56.0 FPS at 10 ms exposure, the dashboard processed 29.9 FPS with 30 requested, and the OV5647 CSI camera supplied 34.4 FPS. All three counters advanced throughout the one-minute test. Sustained ZWO dashboard capture on Trixie remains unconfirmed. [Install, reproduce the test, and compare SDK versions](docs/PI5-CAMERA-INSTALL.md)
+**Pi 5 camera acquisition is verified on fresh 64-bit Raspberry Pi OS Trixie and Bookworm installations.** On Trixie, with both cameras at 640×480, the ZWO ASI120MM Mini supplied 56.0 FPS at 10 ms exposure, the dashboard processed 29.9 FPS with 30 requested, and the OV5647 CSI camera supplied 32.4 FPS. All three frame counters advanced throughout the one-minute test. [Installation and measured results for both releases](docs/PI5-CAMERA-INSTALL.md)
 
 The system is functioning end to end on a Raspberry Pi 3B+/pi-top development
 host:

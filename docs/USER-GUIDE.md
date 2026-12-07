@@ -3,7 +3,7 @@
 This guide covers normal use of the optical dashboard. It assumes the companion
 Celestron Control Bridge is installed and configured for the mount.
 
-For a fresh Pi 5 or a replacement SD card, follow the [Bookworm 64-bit installation and camera checks](PI5-CAMERA-INSTALL.md). Open port 8000 on the Pi for the dashboard and port 8010 for the camera viewer. The Bridge reports telescope readiness separately from camera acquisition.
+For a fresh Pi 5 or a replacement SD card, follow the [64-bit Raspberry Pi OS installation and camera checks for Trixie and Bookworm](PI5-CAMERA-INSTALL.md). Open port 8000 on the Pi for the dashboard and port 8010 for the camera viewer. The Bridge reports telescope readiness separately from camera acquisition.
 
 ## Finding live controls
 

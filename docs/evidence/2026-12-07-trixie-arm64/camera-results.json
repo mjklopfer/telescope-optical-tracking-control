@@ -1,0 +1,564 @@
+{
+  "date": "2026-12-07",
+  "board": "Raspberry Pi 5 Model B Rev 1.1",
+  "os": "Raspberry Pi OS Trixie arm64",
+  "kernel": "6.18.65+rpt-rpi-2712",
+  "asi_sdk": "1.41.0.0",
+  "asi_sdk_sha256": "3ecf511979ed571131e7d7f4a467112aba21940b4dc91d63bd109b9683bf67c4",
+  "zwo_native": [
+    {
+      "camera": "ZWO ASI120MM Mini",
+      "roi": [
+        640,
+        480
+      ],
+      "binning": 1,
+      "exposure_us": 10000,
+      "bandwidth": 40,
+      "elapsed_seconds": 12.0142,
+      "frames": 655,
+      "fps": 54.5187,
+      "first_frame_seconds": 0.343175,
+      "timeouts": 1,
+      "other_errors": 0,
+      "sdk_dropped_frames": 0,
+      "minimum_fps": 8.0,
+      "passed": true
+    },
+    {
+      "camera": "ZWO ASI120MM Mini",
+      "roi": [
+        1280,
+        960
+      ],
+      "binning": 1,
+      "exposure_us": 10000,
+      "bandwidth": 40,
+      "elapsed_seconds": 12.0395,
+      "frames": 164,
+      "fps": 13.6218,
+      "first_frame_seconds": 0.397618,
+      "timeouts": 1,
+      "other_errors": 0,
+      "sdk_dropped_frames": 0,
+      "minimum_fps": 8.0,
+      "passed": true
+    }
+  ],
+  "dual_camera": [
+    {
+      "width": 640,
+      "height": 480,
+      "requested_fps": 30,
+      "elapsed_s": 60.2,
+      "rates": {
+        "zwo": 56.03,
+        "processed": 29.9,
+        "csi": 32.43
+      },
+      "every_sample_advanced": true,
+      "snapshots": {
+        "active": [
+          {
+            "sequence": 3592,
+            "width": 640,
+            "height": 480
+          },
+          {
+            "sequence": 3602,
+            "width": 640,
+            "height": 480
+          }
+        ],
+        "acquisition": [
+          {
+            "sequence": 2050,
+            "width": 640,
+            "height": 480
+          },
+          {
+            "sequence": 2051,
+            "width": 640,
+            "height": 480
+          }
+        ]
+      },
+      "samples": [
+        {
+          "t": 0.0047,
+          "zwo": 214,
+          "processed": 129,
+          "csi": 90,
+          "exposure_us": 10000
+        },
+        {
+          "t": 2.0117,
+          "zwo": 326,
+          "processed": 189,
+          "csi": 155,
+          "exposure_us": 10000
+        },
+        {
+          "t": 4.0184,
+          "zwo": 439,
+          "processed": 249,
+          "csi": 220,
+          "exposure_us": 10000
+        },
+        {
+          "t": 6.0255,
+          "zwo": 551,
+          "processed": 309,
+          "csi": 285,
+          "exposure_us": 10000
+        },
+        {
+          "t": 8.0322,
+          "zwo": 663,
+          "processed": 369,
+          "csi": 350,
+          "exposure_us": 10000
+        },
+        {
+          "t": 10.0378,
+          "zwo": 776,
+          "processed": 429,
+          "csi": 415,
+          "exposure_us": 10000
+        },
+        {
+          "t": 12.0426,
+          "zwo": 888,
+          "processed": 489,
+          "csi": 480,
+          "exposure_us": 10000
+        },
+        {
+          "t": 14.0475,
+          "zwo": 1000,
+          "processed": 549,
+          "csi": 545,
+          "exposure_us": 10000
+        },
+        {
+          "t": 16.0526,
+          "zwo": 1113,
+          "processed": 609,
+          "csi": 610,
+          "exposure_us": 10000
+        },
+        {
+          "t": 18.0574,
+          "zwo": 1225,
+          "processed": 669,
+          "csi": 675,
+          "exposure_us": 10000
+        },
+        {
+          "t": 20.0637,
+          "zwo": 1337,
+          "processed": 729,
+          "csi": 740,
+          "exposure_us": 10000
+        },
+        {
+          "t": 22.0708,
+          "zwo": 1450,
+          "processed": 789,
+          "csi": 805,
+          "exposure_us": 10000
+        },
+        {
+          "t": 24.0776,
+          "zwo": 1562,
+          "processed": 849,
+          "csi": 870,
+          "exposure_us": 10000
+        },
+        {
+          "t": 26.0849,
+          "zwo": 1675,
+          "processed": 909,
+          "csi": 935,
+          "exposure_us": 10000
+        },
+        {
+          "t": 28.092,
+          "zwo": 1787,
+          "processed": 969,
+          "csi": 1000,
+          "exposure_us": 10000
+        },
+        {
+          "t": 30.0996,
+          "zwo": 1900,
+          "processed": 1029,
+          "csi": 1065,
+          "exposure_us": 10000
+        },
+        {
+          "t": 32.1064,
+          "zwo": 2012,
+          "processed": 1089,
+          "csi": 1131,
+          "exposure_us": 10000
+        },
+        {
+          "t": 34.1133,
+          "zwo": 2125,
+          "processed": 1149,
+          "csi": 1196,
+          "exposure_us": 10000
+        },
+        {
+          "t": 36.1202,
+          "zwo": 2237,
+          "processed": 1209,
+          "csi": 1261,
+          "exposure_us": 10000
+        },
+        {
+          "t": 38.1272,
+          "zwo": 2350,
+          "processed": 1269,
+          "csi": 1326,
+          "exposure_us": 10000
+        },
+        {
+          "t": 40.134,
+          "zwo": 2462,
+          "processed": 1329,
+          "csi": 1391,
+          "exposure_us": 10000
+        },
+        {
+          "t": 42.141,
+          "zwo": 2574,
+          "processed": 1389,
+          "csi": 1456,
+          "exposure_us": 10000
+        },
+        {
+          "t": 44.1477,
+          "zwo": 2687,
+          "processed": 1449,
+          "csi": 1521,
+          "exposure_us": 10000
+        },
+        {
+          "t": 46.1545,
+          "zwo": 2799,
+          "processed": 1509,
+          "csi": 1586,
+          "exposure_us": 10000
+        },
+        {
+          "t": 48.1617,
+          "zwo": 2912,
+          "processed": 1569,
+          "csi": 1651,
+          "exposure_us": 10000
+        },
+        {
+          "t": 50.169,
+          "zwo": 3024,
+          "processed": 1629,
+          "csi": 1716,
+          "exposure_us": 10000
+        },
+        {
+          "t": 52.1763,
+          "zwo": 3137,
+          "processed": 1689,
+          "csi": 1781,
+          "exposure_us": 10000
+        },
+        {
+          "t": 54.1838,
+          "zwo": 3249,
+          "processed": 1749,
+          "csi": 1846,
+          "exposure_us": 10000
+        },
+        {
+          "t": 56.1907,
+          "zwo": 3362,
+          "processed": 1809,
+          "csi": 1912,
+          "exposure_us": 10000
+        },
+        {
+          "t": 58.1975,
+          "zwo": 3474,
+          "processed": 1869,
+          "csi": 1977,
+          "exposure_us": 10000
+        },
+        {
+          "t": 60.2044,
+          "zwo": 3587,
+          "processed": 1929,
+          "csi": 2042,
+          "exposure_us": 10000
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "height": 960,
+      "requested_fps": 20,
+      "elapsed_s": 60.191,
+      "rates": {
+        "zwo": 14.01,
+        "processed": 14.01,
+        "csi": 32.43
+      },
+      "every_sample_advanced": true,
+      "snapshots": {
+        "active": [
+          {
+            "sequence": 889,
+            "width": 1280,
+            "height": 960
+          },
+          {
+            "sequence": 890,
+            "width": 1280,
+            "height": 960
+          }
+        ],
+        "acquisition": [
+          {
+            "sequence": 4155,
+            "width": 640,
+            "height": 480
+          },
+          {
+            "sequence": 4156,
+            "width": 640,
+            "height": 480
+          }
+        ]
+      },
+      "samples": [
+        {
+          "t": 0.0079,
+          "zwo": 45,
+          "processed": 1984,
+          "csi": 2199,
+          "exposure_us": 10000
+        },
+        {
+          "t": 2.014,
+          "zwo": 74,
+          "processed": 2013,
+          "csi": 2265,
+          "exposure_us": 10000
+        },
+        {
+          "t": 4.0199,
+          "zwo": 102,
+          "processed": 2041,
+          "csi": 2330,
+          "exposure_us": 10000
+        },
+        {
+          "t": 6.026,
+          "zwo": 130,
+          "processed": 2069,
+          "csi": 2395,
+          "exposure_us": 10000
+        },
+        {
+          "t": 8.0323,
+          "zwo": 158,
+          "processed": 2097,
+          "csi": 2460,
+          "exposure_us": 10000
+        },
+        {
+          "t": 10.0386,
+          "zwo": 186,
+          "processed": 2125,
+          "csi": 2525,
+          "exposure_us": 10000
+        },
+        {
+          "t": 12.0449,
+          "zwo": 214,
+          "processed": 2153,
+          "csi": 2590,
+          "exposure_us": 10000
+        },
+        {
+          "t": 14.0512,
+          "zwo": 242,
+          "processed": 2181,
+          "csi": 2655,
+          "exposure_us": 10000
+        },
+        {
+          "t": 16.0574,
+          "zwo": 270,
+          "processed": 2209,
+          "csi": 2720,
+          "exposure_us": 10000
+        },
+        {
+          "t": 18.064,
+          "zwo": 298,
+          "processed": 2237,
+          "csi": 2785,
+          "exposure_us": 10000
+        },
+        {
+          "t": 20.0707,
+          "zwo": 326,
+          "processed": 2265,
+          "csi": 2850,
+          "exposure_us": 10000
+        },
+        {
+          "t": 22.078,
+          "zwo": 355,
+          "processed": 2294,
+          "csi": 2915,
+          "exposure_us": 10000
+        },
+        {
+          "t": 24.0844,
+          "zwo": 383,
+          "processed": 2322,
+          "csi": 2980,
+          "exposure_us": 10000
+        },
+        {
+          "t": 26.0907,
+          "zwo": 411,
+          "processed": 2350,
+          "csi": 3045,
+          "exposure_us": 10000
+        },
+        {
+          "t": 28.0971,
+          "zwo": 439,
+          "processed": 2378,
+          "csi": 3110,
+          "exposure_us": 10000
+        },
+        {
+          "t": 30.1037,
+          "zwo": 467,
+          "processed": 2406,
+          "csi": 3175,
+          "exposure_us": 10000
+        },
+        {
+          "t": 32.1103,
+          "zwo": 495,
+          "processed": 2434,
+          "csi": 3240,
+          "exposure_us": 10000
+        },
+        {
+          "t": 34.1163,
+          "zwo": 523,
+          "processed": 2462,
+          "csi": 3306,
+          "exposure_us": 10000
+        },
+        {
+          "t": 36.1228,
+          "zwo": 551,
+          "processed": 2490,
+          "csi": 3371,
+          "exposure_us": 10000
+        },
+        {
+          "t": 38.1291,
+          "zwo": 579,
+          "processed": 2518,
+          "csi": 3436,
+          "exposure_us": 10000
+        },
+        {
+          "t": 40.1358,
+          "zwo": 607,
+          "processed": 2546,
+          "csi": 3501,
+          "exposure_us": 10000
+        },
+        {
+          "t": 42.1426,
+          "zwo": 635,
+          "processed": 2574,
+          "csi": 3566,
+          "exposure_us": 10000
+        },
+        {
+          "t": 44.149,
+          "zwo": 664,
+          "processed": 2603,
+          "csi": 3631,
+          "exposure_us": 10000
+        },
+        {
+          "t": 46.1551,
+          "zwo": 692,
+          "processed": 2631,
+          "csi": 3696,
+          "exposure_us": 10000
+        },
+        {
+          "t": 48.1612,
+          "zwo": 720,
+          "processed": 2659,
+          "csi": 3761,
+          "exposure_us": 10000
+        },
+        {
+          "t": 50.1676,
+          "zwo": 748,
+          "processed": 2687,
+          "csi": 3826,
+          "exposure_us": 10000
+        },
+        {
+          "t": 52.1739,
+          "zwo": 776,
+          "processed": 2715,
+          "csi": 3891,
+          "exposure_us": 10000
+        },
+        {
+          "t": 54.1802,
+          "zwo": 804,
+          "processed": 2743,
+          "csi": 3956,
+          "exposure_us": 10000
+        },
+        {
+          "t": 56.1862,
+          "zwo": 832,
+          "processed": 2771,
+          "csi": 4021,
+          "exposure_us": 10000
+        },
+        {
+          "t": 58.1926,
+          "zwo": 860,
+          "processed": 2799,
+          "csi": 4086,
+          "exposure_us": 10000
+        },
+        {
+          "t": 60.1993,
+          "zwo": 888,
+          "processed": 2827,
+          "csi": 4151,
+          "exposure_us": 10000
+        }
+      ]
+    }
+  ]
+}

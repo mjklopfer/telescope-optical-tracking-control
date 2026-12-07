@@ -1,5 +1,18 @@
 # Raspberry Pi 5 camera installation and verification
 
+## Verified on fresh Trixie arm64, December 7, 2026
+
+The Raspberry Pi 5 Model B Rev 1.1 ran Raspberry Pi OS Trixie arm64, kernel `6.18.65+rpt-rpi-2712`, Python 3.13.5, OpenCV 4.10.0, NumPy 2.2.4, Picamera2 0.3.39 and libusb 1.0.28. The restored applications used new Python environments and the same stock AArch64 ASI SDK 1.41.0.0 binary as the Bookworm trial. [Native results, dashboard samples and snapshot sequences](evidence/2026-12-07-trixie-arm64/camera-results.json)
+
+| ZWO ROI | Standalone RAW8, 12 s | Requested dashboard FPS | ZWO into buffer | Dashboard processed | CSI into buffer at 640×480 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 640×480 | 655 frames, 54.52 FPS | 30 | 56.03 FPS | 29.90 FPS | 32.43 FPS |
+| 1280×960 | 164 frames, 13.62 FPS | 20 | 14.01 FPS | 14.01 FPS | 32.43 FPS |
+
+The native trials used 10 ms exposure, gain 0, bandwidth 40 and bin 1. Each recorded one read timeout, one USB reset in the kernel log and zero SDK-reported dropped frames. During each one-minute dashboard run, all three counters advanced at every two-second sample. Both camera endpoints returned successive JPEGs at the selected sizes. The preview WebSocket returned successive JPEGs, and the viewer on port 8010 served its page. Automatic exposure and the original 640×480 primary camera settings were restored after the test.
+
+The Bridge, dashboard, camera viewer and INDI server were running and enabled at login, with user lingering enabled for unattended startup. The INDI AUX driver answered a property query. The Bridge management endpoint responded while the upstream Wi-Fi connection retried after a reset. Physical telescope motion and tracking accuracy require a separate run with fresh encoder feedback.
+
 ## Verified on Bookworm arm64, December 7, 2026
 
 Pi 5 Model B Rev 1.1, Ethernet, kernel `6.12.119+rpt-rpi-2712`, Python 3.11.2, OpenCV 4.6.0, NumPy 1.24.2, Picamera2 0.3.31, libusb 1.0.26, zwoasi 0.2.0 and native AArch64 ASI SDK 1.41.0.0. The Mini was on USB and the OV5647 on CSI. [Measured samples](evidence/2026-12-07-bookworm-arm64/camera-results.json)
@@ -68,7 +81,7 @@ Both standalone ZWO tests used 10 ms manual exposure, gain 0, bandwidth 40 and b
    ./video-bench 12 1280 960 1 10000 40
    ```
 
-6. For the restored KStars/Ekos setup on Bookworm, build the saved INDI 1.9.9 AUX driver against the installed INDI development package. The bundle includes the matching simulator launcher at `~/.local/bin/cosmos-ccd-simulator`. Confirm the address in the INDI configuration points at the Pi's Bridge if DHCP assigned the Pi a new address.
+6. For the restored KStars/Ekos setup, build the saved INDI 1.9.9 AUX driver against the installed INDI development package. This build succeeded on both 64-bit releases. The bundle includes the matching simulator launcher at `~/.local/bin/cosmos-ccd-simulator`. Confirm the address in the INDI configuration points at the Pi's Bridge if DHCP assigned the Pi a new address.
 
    ```sh
    cd ~/bookworm-restore
@@ -90,10 +103,10 @@ Both standalone ZWO tests used 10 ms manual exposure, gain 0, bandwidth 40 and b
 
 8. Open the dashboard on port 8000. Select the ZWO as primary and start the OV5647 as the secondary acquisition camera. Check for advancing `raw_frame_sequence`, processed `frame`, and `secondary_cameras.acquisition.buffer.sequence` in `/api/status`. Fetch `/api/camera/active/frame.jpg` and `/api/camera/acquisition/frame.jpg` twice and compare their `X-Telescope-Frame` headers. Open the viewer on port 8010 and confirm a live image. For a motor check, independently confirm both encoder replies are fresh before a bounded move.
 
-## Repeating the comparison on clean Trixie arm64
+## Interpreting the earlier 32-bit results
 
-The previous Pi 5 used Trixie **32-bit userspace**. SDKs **1.18, 1.20.3, 1.26, 1.39, 1.40 and 1.41** all had zero-frame or repeated-timeout video trials. The 1.18 demo also displayed zero FPS. The integrated dashboard briefly acquired frames and then stalled. SDK 1.41 in a temporary arm64 root on that kernel returned zero frames. An experimental libusb event-processing run with 1.41 produced 823 frames in 15.02 s. Sustained dashboard capture on a clean Trixie arm64 installation remains unconfirmed. [Earlier observations](CAMERA-FAILURE-PATHS.md)
+The previous Pi 5 used Trixie **32-bit userspace**. SDKs **1.18, 1.20.3, 1.26, 1.39, 1.40 and 1.41** all had zero-frame or repeated-timeout video trials. The 1.18 demo also displayed zero FPS. The integrated dashboard briefly acquired frames and then stalled. SDK 1.41 in a temporary arm64 root on that kernel returned zero frames. An experimental libusb event-processing run with 1.41 produced 823 frames in 15.02 s. The clean 64-bit installation subsequently streamed using stock SDK 1.41. Several variables changed together, so the cause of the earlier failures remains open. [Earlier observations](CAMERA-FAILURE-PATHS.md)
 
-With one SD card, verify an off-card backup before reimaging. The application bundle permits a reinstall. A complete card image is needed for an exact OS rollback. For a comparable trial, record the image release, userspace architecture, kernel, SDK checksum, libusb version, camera USB port and power configuration. Run both standalone tests on the fresh image first, with the same physical setup and stock SDK. Then repeat the dual-camera dashboard test and report raw sequence, processed sequence, CSI sequence, exposure, read timeouts, SDK drop count and kernel resets separately. A successful fresh run would establish a working configuration. Multiple variables changed between installations, so the cause of the earlier failures remains open.
+With one SD card, verify an off-card backup before reimaging. The application bundle permits a reinstall. A complete card image is needed for an exact OS rollback. For a comparable trial, record the image release, userspace architecture, kernel, SDK checksum, libusb version, camera USB port and power configuration. Run both standalone tests on the fresh image first, then repeat the dual-camera dashboard test at the same exposure.
 
 Bookworm arm64 on this Pi already has an 8-byte `time_t` and 8-byte pointers. Debian's Trixie time ABI transition affects third-party binaries on armhf and armel. For Trixie arm64, restore the portable profiles, create new virtual environments, use distro-native camera packages, rebuild the INDI driver against the target release and repeat the test with the same AArch64 vendor SDK. [Debian release notes](https://www.debian.org/releases/trixie/release-notes/whats-new.html)

@@ -2,7 +2,7 @@
 
 ## December 7 Pi 5 camera checkpoint
 
-The ZWO Mini and OV5647 streamed together on a clean Bookworm arm64 installation. Both JPEG endpoints and the viewer WebSocket returned fresh images. The Bridge management service was live, with motor output disabled and encoder verification pending at the camera checkpoint. [Installation and measurements](PI5-CAMERA-INSTALL.md)
+The ZWO Mini and OV5647 streamed together on clean Bookworm arm64 and Trixie arm64 installations. On Trixie the dashboard processed 29.90 FPS at 640×480 and 14.01 FPS at 1280×960 while CSI acquisition continued. Both JPEG endpoints and the preview WebSocket returned fresh images. The Bridge management service was live, with upstream Wi-Fi retrying and motor output disabled. Physical tracking on the new installation remains to be verified. [Installation and measurements](PI5-CAMERA-INSTALL.md)
 
 ## December 3 paired calibration
 
