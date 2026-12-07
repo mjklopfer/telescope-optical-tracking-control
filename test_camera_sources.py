@@ -1,7 +1,7 @@
 import unittest
 import threading
 import numpy as np
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from camera_sources import (CameraFrameBuffer, LegacyPiCapture, ZwoCapture,
                             enumerate_legacy_picamera, enumerate_zwo_cameras)
@@ -129,6 +129,15 @@ class FakeLegacyModule:
 
 
 class CameraSourceTests(unittest.TestCase):
+    def test_csi_timeout_detaches_preview_before_stopping(self):
+        camera = Mock()
+        camera.capture_request.side_effect = TimeoutError()
+        ring = CameraFrameBuffer(camera, 'picamera2')
+        ring.worker.join(timeout=2)
+        self.assertIsInstance(ring.error, TimeoutError)
+        ring.close()
+        self.assertEqual(camera.method_calls[-3:], [call.stop_preview(), call.stop(), call.close()])
+
     def test_buffer_drains_camera_while_consumer_holds_an_older_frame(self):
         class Device:
             def __init__(self):

@@ -8800,6 +8800,8 @@ class VisionDashboardEngine:
                             raise
                         with self.frame_ready:
                             self._resolve_optical_lock(None, time.monotonic())
+                            self.camera_recovery_status = 'CSI camera timed out. Reopening the camera and waiting for fresh frames.'
+                            self.camera_recovery_result = 'background retry active'
                             self.telemetry = dict(self.telemetry, state='CAMERA RECOVERY',
                                                   error='CSI capture timeout; reopening camera')
                             self.frame_ready.notify_all()

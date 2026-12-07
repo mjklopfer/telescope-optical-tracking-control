@@ -166,6 +166,11 @@ class CameraFrameBuffer:
         with self.io_lock:
             if self.source == 'picamera2':
                 try:
+                    # A timed-out capture_request can remain queued in Picamera2.
+                    # Detach our headless preview before stop() so the latter
+                    # can stop directly without waiting behind that request.
+                    if isinstance(self.error, TimeoutError) and getattr(self.device, '_preview', None) is not None:
+                        self.device.stop_preview()
                     self.device.stop()
                 finally:
                     self.device.close()
