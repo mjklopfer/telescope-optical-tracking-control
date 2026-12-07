@@ -1,5 +1,9 @@
 # Project status and AI handoff
 
+## December 7 Pi 5 camera checkpoint
+
+The ZWO Mini and OV5647 streamed together on a clean Bookworm arm64 installation. Both JPEG endpoints and the viewer WebSocket returned fresh images. The Bridge management service was live, with motor output disabled and encoder verification pending at the camera checkpoint. [Installation and measurements](PI5-CAMERA-INSTALL.md)
+
 ## December 3 paired calibration
 
 The operator subsequently reported substantially smoother motion. At the 5:38 PM Pacific follow-up the Pi still had the paired profile, vector coordination, center aim, 3 px precision tolerance and shake filtering selected. Motor feedback was fresh. Tracking had already stopped and the target was lost, so that snapshot supplies configuration context only. Time inside the 3 px ring and the cause of the improvement remain unverified.

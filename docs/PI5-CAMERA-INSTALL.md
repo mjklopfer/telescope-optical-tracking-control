@@ -1,0 +1,99 @@
+# Raspberry Pi 5 camera installation and verification
+
+## Verified on Bookworm arm64, December 7, 2026
+
+Pi 5 Model B Rev 1.1, Ethernet, kernel `6.12.119+rpt-rpi-2712`, Python 3.11.2, OpenCV 4.6.0, NumPy 1.24.2, Picamera2 0.3.31, libusb 1.0.26, zwoasi 0.2.0 and native AArch64 ASI SDK 1.41.0.0. The Mini was on USB and the OV5647 on CSI. [Measured samples](evidence/2026-12-07-bookworm-arm64/camera-results.json)
+
+| Test | Result |
+| --- | --- |
+| ZWO standalone, 640×480 RAW8 | 654 frames in 12.01 s, 54.44 FPS |
+| ZWO standalone, 1280×960 RAW8 | 164 frames in 12.04 s, 13.62 FPS |
+| CSI standalone | `rpicam-still` captured a valid 640×480 JPEG |
+| ZWO primary and CSI secondary simultaneously, both 640×480 | In 60.26 s, ZWO raw 56.04 FPS, ZWO processed 29.87 FPS with 30 requested, CSI raw 34.40 FPS. Every counter advanced at every sample. |
+| Viewer and API | Both role-specific JPEG endpoints returned advancing sequence numbers and valid JPEGs. The viewer on port 8010 served its page and its dashboard WebSocket returned successive JPEGs. |
+| Telescope | Bridge management verified, and both motors briefly supplied position replies. Feedback later went stale. Physical motion remains unverified for this installation. |
+
+Both standalone ZWO tests used 10 ms manual exposure, gain 0, bandwidth 40 and bin 1. Each recorded one read timeout, zero other errors and zero SDK-reported drops. The dashboard test used the same manual exposure, then restored automatic integration. With the camera reporting about 129 ms automatic exposure, the measured rate was 7.77 FPS. Compare camera integration time as well as ROI when comparing performance.
+
+## Restore onto a fresh card
+
+1. Install 64-bit Raspberry Pi OS, configure the login and SSH in Imager and boot with Ethernet. Check the board, OS and **userspace** before selecting an SDK.
+
+   ```sh
+   tr -d '\0' </proc/device-tree/model; echo
+   cat /etc/os-release
+   dpkg --print-architecture
+   uname -r
+   ip -br addr
+   ```
+
+2. On a machine using the private application restore bundle, copy the archive and its checksum file to the new user's home, verify with `sha256sum -c SHA256SUMS`, and extract there on a fresh install. It contains both project trees, profiles, systemd unit files, SDK binary and header, local INDI driver source, package manifests and benchmark evidence. Restore the consistent SQLite backup from `bookworm-restore/baseline/connection-profiles.sqlite` into `~/.cosmos90gt/connection-profiles.sqlite`. The dashboard is stored as `~/vision-tracking`. Create `~/telescope-optical-tracking-control` as a symlink to it. Keep this bundle off the SD card and private. For a source install, place this project and the [Bridge](https://github.com/mjklopfer/celestron-telescope-network-control) at their respective service paths.
+
+3. Install the distro camera stack, Python and build tools. The `--system-site-packages` environments below let the dashboard use the distro's matching OpenCV, libcamera and Picamera2 packages.
+
+   ```sh
+   sudo apt-get update
+   sudo apt-get install -y python3-venv python3-pip python3-opencv python3-numpy python3-picamera2 python3-psutil python3-serial rpicam-apps libusb-1.0-0 build-essential cmake curl ffmpeg v4l-utils kstars indi-bin libindi-dev libnova-dev libgsl-dev libev-dev libcfitsio-dev zlib1g-dev
+   cd ~/celestron-telescope-network-control
+   python3 -m venv --system-site-packages .venv
+   .venv/bin/pip install -e '.[mcp]'
+   cd ~/telescope-optical-tracking-control
+   python3 -m venv --system-site-packages .venv
+   .venv/bin/pip install -e . 'zwoasi==0.2.0' 'mcp>=1.9,<2'
+   ```
+
+4. Install the AArch64 SDK, USB permissions and the matching benchmark header. The restore bundle keeps both SDK files in `~/bookworm-restore/arm64`. To obtain the tested pair independently, download [the binary and header from this INDI vendor revision](https://github.com/indilib/indi-3rdparty/tree/aea4ed76a791f7b70e8b44e9b43c89d6deb68837/libasi).
+
+   ```sh
+   cd ~/bookworm-restore/arm64
+   echo '3ecf511979ed571131e7d7f4a467112aba21940b4dc91d63bd109b9683bf67c4  libASICamera2.bin' | sha256sum -c -
+   file libASICamera2.bin
+   sudo install -m644 libASICamera2.bin /usr/local/lib/libASICamera2.so
+   sudo install -m644 ~/telescope-optical-tracking-control/deploy/99-zwo-asi.rules /etc/udev/rules.d/
+   sudo ldconfig
+   sudo udevadm control --reload-rules
+   sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=03c3
+   ```
+
+5. Before starting any service that opens the cameras, establish the native baseline. These invocations match the Bookworm tests and use the benchmark's 250 ms read timeout.
+
+   ```sh
+   lsusb
+   rpicam-hello --list-cameras
+   rpicam-still -n -t 2000 --width 640 --height 480 -o /tmp/csi.jpg
+   file /tmp/csi.jpg
+   cd ~/bookworm-restore/arm64
+   g++ -O2 -I. ~/telescope-optical-tracking-control/tools/zwo_video_benchmark.cpp -L/usr/local/lib -lASICamera2 -o video-bench
+   ./video-bench 12 640 480 1 10000 40
+   ./video-bench 12 1280 960 1 10000 40
+   ```
+
+6. For the restored KStars/Ekos setup on Bookworm, build the saved INDI 1.9.9 AUX driver against the installed INDI development package. The bundle includes the matching simulator launcher at `~/.local/bin/cosmos-ccd-simulator`. Confirm the address in the INDI configuration points at the Pi's Bridge if DHCP assigned the Pi a new address.
+
+   ```sh
+   cd ~/bookworm-restore
+   cmake -S indi-3rdparty-1.9.9/indi-celestronaux -B build-aux -DCMAKE_INSTALL_PREFIX=/opt/indi-cosmos-1.9.9 -DCMAKE_BUILD_TYPE=Release
+   cmake --build build-aux -j3
+   sudo cmake --install build-aux
+   ```
+
+7. In `~/.config/telescope-optical-tracking-control/environment`, set `ZWO_ASI_LIB=/usr/local/lib/libASICamera2.so`. The tested startup settings selected `zwoasi:0` at 640×480, 30 requested FPS and USB bandwidth 40. Check the active Bridge profile before starting the restored units.
+
+   ```sh
+   ~/celestron-telescope-network-control/.venv/bin/python ~/celestron-telescope-network-control/connection_profiles.py route
+   cd ~/telescope-optical-tracking-control
+   .venv/bin/python tools/runtime_preflight.py --json --require-feature-tracker
+   sudo loginctl enable-linger "$USER"
+   systemctl --user daemon-reload
+   systemctl --user enable --now celestron-bridge telescope-vision-dashboard camera-capture-view cosmos-indi
+   ```
+
+8. Open the dashboard on port 8000. Select the ZWO as primary and start the OV5647 as the secondary acquisition camera. Check for advancing `raw_frame_sequence`, processed `frame`, and `secondary_cameras.acquisition.buffer.sequence` in `/api/status`. Fetch `/api/camera/active/frame.jpg` and `/api/camera/acquisition/frame.jpg` twice and compare their `X-Telescope-Frame` headers. Open the viewer on port 8010 and confirm a live image. For a motor check, independently confirm both encoder replies are fresh before a bounded move.
+
+## Repeating the comparison on clean Trixie arm64
+
+The previous Pi 5 used Trixie **32-bit userspace**. SDKs **1.18, 1.20.3, 1.26, 1.39, 1.40 and 1.41** all had zero-frame or repeated-timeout video trials. The 1.18 demo also displayed zero FPS. The integrated dashboard briefly acquired frames and then stalled. SDK 1.41 in a temporary arm64 root on that kernel returned zero frames. An experimental libusb event-processing run with 1.41 produced 823 frames in 15.02 s. Sustained dashboard capture on a clean Trixie arm64 installation remains unconfirmed. [Earlier observations](CAMERA-FAILURE-PATHS.md)
+
+With one SD card, verify an off-card backup before reimaging. The application bundle permits a reinstall. A complete card image is needed for an exact OS rollback. For a comparable trial, record the image release, userspace architecture, kernel, SDK checksum, libusb version, camera USB port and power configuration. Run both standalone tests on the fresh image first, with the same physical setup and stock SDK. Then repeat the dual-camera dashboard test and report raw sequence, processed sequence, CSI sequence, exposure, read timeouts, SDK drop count and kernel resets separately. A successful fresh run would establish a working configuration. Multiple variables changed between installations, so the cause of the earlier failures remains open.
+
+Bookworm arm64 on this Pi already has an 8-byte `time_t` and 8-byte pointers. Debian's Trixie time ABI transition affects third-party binaries on armhf and armel. For Trixie arm64, restore the portable profiles, create new virtual environments, use distro-native camera packages, rebuild the INDI driver against the target release and repeat the test with the same AArch64 vendor SDK. [Debian release notes](https://www.debian.org/releases/trixie/release-notes/whats-new.html)

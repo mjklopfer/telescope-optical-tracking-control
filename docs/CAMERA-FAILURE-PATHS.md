@@ -1,13 +1,15 @@
 # Camera failure paths and recovery evidence
 
-Updated December 4, 2026 (Pacific).
+Updated December 7, 2026 (Pacific).
 
 This file records observed camera failures, how to distinguish them, and the
 least disruptive recovery. A running dashboard process is not proof of live
 video. A cached recovery message is not proof either: the frame sequence must
 advance across several reads.
 
-## Pi 5 detects the ASI120MM Mini and then stops delivering frames
+## Pi 5 on Trixie detects the ASI120MM Mini and then stops delivering frames
+
+The same camera subsequently streamed on a clean Pi 5 Bookworm arm64 installation using SDK 1.41. The [Pi 5 installation and test record](PI5-CAMERA-INSTALL.md) lists the Trixie SDKs, standalone exception, dual-camera Bookworm measurements and clean Trixie arm64 comparison procedure.
 
 On December 4 the Pi 5 Model B Rev 1.1 booted Raspberry Pi OS Trixie with a 32-bit userspace. The migration carried over the pi-top's ARMv7 ZWO SDK (1.20.3), camera settings, orientation history and dynamic tracking profiles. On the Pi 5, 234 dashboard and camera software checks and 55 Bridge checks passed. These counts cover software checks run before connecting the camera.
 

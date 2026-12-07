@@ -1,0 +1,279 @@
+{
+  "date": "2026-12-07",
+  "board": "Raspberry Pi 5 Model B Rev 1.1",
+  "os": "Bookworm arm64",
+  "kernel": "6.12.119+rpt-rpi-2712",
+  "asi_sdk": "1.41.0.0",
+  "zwo_native": [
+    {
+      "camera": "ZWO ASI120MM Mini",
+      "roi": [
+        640,
+        480
+      ],
+      "binning": 1,
+      "exposure_us": 10000,
+      "bandwidth": 40,
+      "elapsed_seconds": 12.0139,
+      "frames": 654,
+      "fps": 54.4371,
+      "first_frame_seconds": 0.360939,
+      "timeouts": 1,
+      "other_errors": 0,
+      "sdk_dropped_frames": 0,
+      "minimum_fps": 8.0,
+      "passed": true
+    },
+    {
+      "camera": "ZWO ASI120MM Mini",
+      "roi": [
+        1280,
+        960
+      ],
+      "binning": 1,
+      "exposure_us": 10000,
+      "bandwidth": 40,
+      "elapsed_seconds": 12.0401,
+      "frames": 164,
+      "fps": 13.6212,
+      "first_frame_seconds": 0.400521,
+      "timeouts": 1,
+      "other_errors": 0,
+      "sdk_dropped_frames": 0,
+      "minimum_fps": 8.0,
+      "passed": true
+    }
+  ],
+  "dual_camera": {
+    "summary": {
+      "seconds": 60.26,
+      "requested_fps": 30,
+      "exposure_us": 10000,
+      "rates": {
+        "zwo": 56.04,
+        "processed": 29.87,
+        "csi": 34.4
+      },
+      "every_sample_advanced": true
+    },
+    "samples": [
+      {
+        "zwo": 1161,
+        "processed": 1101,
+        "csi": 3720,
+        "exposure_us": 10000,
+        "elapsed_s": 0.0
+      },
+      {
+        "zwo": 1274,
+        "processed": 1161,
+        "csi": 3789,
+        "exposure_us": 10000,
+        "elapsed_s": 2.006
+      },
+      {
+        "zwo": 1386,
+        "processed": 1221,
+        "csi": 3858,
+        "exposure_us": 10000,
+        "elapsed_s": 4.015
+      },
+      {
+        "zwo": 1499,
+        "processed": 1281,
+        "csi": 3928,
+        "exposure_us": 10000,
+        "elapsed_s": 6.026
+      },
+      {
+        "zwo": 1611,
+        "processed": 1341,
+        "csi": 3997,
+        "exposure_us": 10000,
+        "elapsed_s": 8.035
+      },
+      {
+        "zwo": 1724,
+        "processed": 1401,
+        "csi": 4066,
+        "exposure_us": 10000,
+        "elapsed_s": 10.043
+      },
+      {
+        "zwo": 1837,
+        "processed": 1461,
+        "csi": 4135,
+        "exposure_us": 10000,
+        "elapsed_s": 12.051
+      },
+      {
+        "zwo": 1949,
+        "processed": 1521,
+        "csi": 4204,
+        "exposure_us": 10000,
+        "elapsed_s": 14.06
+      },
+      {
+        "zwo": 2062,
+        "processed": 1581,
+        "csi": 4273,
+        "exposure_us": 10000,
+        "elapsed_s": 16.069
+      },
+      {
+        "zwo": 2174,
+        "processed": 1641,
+        "csi": 4342,
+        "exposure_us": 10000,
+        "elapsed_s": 18.078
+      },
+      {
+        "zwo": 2287,
+        "processed": 1701,
+        "csi": 4411,
+        "exposure_us": 10000,
+        "elapsed_s": 20.087
+      },
+      {
+        "zwo": 2399,
+        "processed": 1761,
+        "csi": 4480,
+        "exposure_us": 10000,
+        "elapsed_s": 22.095
+      },
+      {
+        "zwo": 2512,
+        "processed": 1821,
+        "csi": 4549,
+        "exposure_us": 10000,
+        "elapsed_s": 24.102
+      },
+      {
+        "zwo": 2624,
+        "processed": 1881,
+        "csi": 4618,
+        "exposure_us": 10000,
+        "elapsed_s": 26.111
+      },
+      {
+        "zwo": 2737,
+        "processed": 1941,
+        "csi": 4688,
+        "exposure_us": 10000,
+        "elapsed_s": 28.12
+      },
+      {
+        "zwo": 2850,
+        "processed": 2001,
+        "csi": 4757,
+        "exposure_us": 10000,
+        "elapsed_s": 30.129
+      },
+      {
+        "zwo": 2962,
+        "processed": 2061,
+        "csi": 4826,
+        "exposure_us": 10000,
+        "elapsed_s": 32.138
+      },
+      {
+        "zwo": 3075,
+        "processed": 2121,
+        "csi": 4895,
+        "exposure_us": 10000,
+        "elapsed_s": 34.147
+      },
+      {
+        "zwo": 3187,
+        "processed": 2181,
+        "csi": 4964,
+        "exposure_us": 10000,
+        "elapsed_s": 36.155
+      },
+      {
+        "zwo": 3300,
+        "processed": 2241,
+        "csi": 5033,
+        "exposure_us": 10000,
+        "elapsed_s": 38.165
+      },
+      {
+        "zwo": 3412,
+        "processed": 2301,
+        "csi": 5102,
+        "exposure_us": 10000,
+        "elapsed_s": 40.173
+      },
+      {
+        "zwo": 3525,
+        "processed": 2361,
+        "csi": 5171,
+        "exposure_us": 10000,
+        "elapsed_s": 42.182
+      },
+      {
+        "zwo": 3638,
+        "processed": 2421,
+        "csi": 5240,
+        "exposure_us": 10000,
+        "elapsed_s": 44.192
+      },
+      {
+        "zwo": 3750,
+        "processed": 2481,
+        "csi": 5309,
+        "exposure_us": 10000,
+        "elapsed_s": 46.202
+      },
+      {
+        "zwo": 3863,
+        "processed": 2541,
+        "csi": 5379,
+        "exposure_us": 10000,
+        "elapsed_s": 48.211
+      },
+      {
+        "zwo": 3975,
+        "processed": 2601,
+        "csi": 5448,
+        "exposure_us": 10000,
+        "elapsed_s": 50.22
+      },
+      {
+        "zwo": 4088,
+        "processed": 2661,
+        "csi": 5517,
+        "exposure_us": 10000,
+        "elapsed_s": 52.228
+      },
+      {
+        "zwo": 4200,
+        "processed": 2721,
+        "csi": 5586,
+        "exposure_us": 10000,
+        "elapsed_s": 54.237
+      },
+      {
+        "zwo": 4313,
+        "processed": 2781,
+        "csi": 5655,
+        "exposure_us": 10000,
+        "elapsed_s": 56.246
+      },
+      {
+        "zwo": 4426,
+        "processed": 2841,
+        "csi": 5724,
+        "exposure_us": 10000,
+        "elapsed_s": 58.255
+      },
+      {
+        "zwo": 4538,
+        "processed": 2901,
+        "csi": 5793,
+        "exposure_us": 10000,
+        "elapsed_s": 60.264
+      }
+    ]
+  }
+}

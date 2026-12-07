@@ -3,6 +3,8 @@
 This guide covers normal use of the optical dashboard. It assumes the companion
 Celestron Control Bridge is installed and configured for the mount.
 
+For a fresh Pi 5 or a replacement SD card, follow the [Bookworm 64-bit installation and camera checks](PI5-CAMERA-INSTALL.md). Open port 8000 on the Pi for the dashboard and port 8010 for the camera viewer. The Bridge reports telescope readiness separately from camera acquisition.
+
 ## Finding live controls
 
 Use **Settings** in the right panel to select **Camera selection**, **Exposure and gain**, **Tracking aim**, or **Learn and verify mapping**. Changing this menu only changes what is visible. The target lock, camera, motor link and any unapplied settings remain as they were. **Help** opens a short explanation for the selected task by tap, click or keyboard. Start, Stop, Clear Target and manual pointing remain beside the image.

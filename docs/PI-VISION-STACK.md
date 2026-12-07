@@ -14,6 +14,8 @@ client connection and command bounded physical movement only after output is arm
 
 ## Test host and installed base
 
+For the Pi 5 replacement host, use the [Bookworm arm64 installation and camera test record](PI5-CAMERA-INSTALL.md). The package versions below describe the earlier Pi 3B+.
+
 The base optical/control stack was validated on 2026-11-22 on a Raspberry Pi
 3B+, Raspberry Pi OS Trixie 32-bit (`armv7l`), Python 3.13.5. The recommended
 checkout and isolated environment are:
