@@ -782,6 +782,20 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertEqual(scaled['resolution_scale_factors'], [1.0, 1.0])
         self.assertTrue(scaled['mode_change_verify_required'])
 
+    def test_mac_webcam_opens_once_before_capture_worker(self):
+        engine = VisionDashboardEngine(source='v4l2', device='0', ui_mode='live')
+        capture = MagicMock()
+        with patch('tools.vision_dashboard.sys.platform', 'darwin'), \
+                patch.object(engine, '_start_camera_inventory'), \
+                patch('tools.vision_dashboard.threading.Thread.start'), \
+                patch.object(engine, '_start_capture', return_value=capture) as open_camera:
+            engine.start()
+            self.assertIs(engine.capture, capture)
+            engine.stop_event.set()
+            engine._capture_once()
+            open_camera.assert_called_once_with()
+            capture.release.assert_called_once()
+
     def test_capture_retry_adopts_requested_camera_before_open(self):
         engine = VisionDashboardEngine(
             source='picamera2', device='picamera2:0', ui_mode='live')

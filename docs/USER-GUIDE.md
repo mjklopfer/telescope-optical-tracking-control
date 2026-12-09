@@ -5,6 +5,18 @@ Celestron Control Bridge is installed and configured for the mount.
 
 For a fresh Pi 5 or a replacement SD card, follow the [64-bit Raspberry Pi OS installation and camera checks for Trixie and Bookworm](PI5-CAMERA-INSTALL.md). Open port 8000 on the Pi for the dashboard and port 8010 for the camera viewer. The Bridge reports telescope readiness separately from camera acquisition.
 
+## Mac webcam sanity check
+
+The built-in FaceTime camera can check the dashboard preview and feature lock on a Mac without connecting a telescope. From the project directory in the Mac's desktop Terminal, use the desktop vision dependencies and select webcam index 0 explicitly:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[desktop-vision]'
+.venv/bin/python tools/vision_dashboard.py --mode display-only --source v4l2 --device 0
+```
+
+Open `http://127.0.0.1:8000` and click a distinctive feature. **macOS requires camera approval** for the launching app. Choose **Allow** when the Mac prompts. If access was denied, enable the app under **System Settings → Privacy & Security → Camera** and relaunch it. During verification, macOS listed the FaceTime HD camera and synthetic tracking worked while the webcam still returned zero frames pending approval. Telescope guiding and ZWO acquisition require separate hardware tests.
+
 ## Finding live controls
 
 Use **Settings** in the right panel to select **Camera selection**, **Exposure and gain**, **Tracking aim**, or **Learn and verify mapping**. Changing this menu only changes what is visible. The target lock, camera, motor link and any unapplied settings remain as they were. **Help** opens a short explanation for the selected task by tap, click or keyboard. Start, Stop, Clear Target and manual pointing remain beside the image.

@@ -1443,6 +1443,15 @@ class VisionDashboardEngine:
                 self.camera_inventory_thread is not None):
             self.camera_inventory_thread.join(timeout=10.0)
         self.camera_recovery_requested = False
+        # AVFoundation presents first-use camera consent on the main thread.
+        # Give the worker this open capture so it does not reopen the webcam.
+        if (sys.platform == 'darwin' and self.source == 'v4l2'
+                and str(self.device).isdigit()
+                and threading.current_thread() is threading.main_thread()):
+            try:
+                self.capture = self._start_capture()
+            except (RuntimeError, cv2.error) as error:
+                self.camera_recovery_status = str(error)
         self.thread = threading.Thread(target=self._run, name='vision-capture', daemon=True)
         self.thread.start()
 
@@ -8788,7 +8797,8 @@ class VisionDashboardEngine:
             with self.lock:
                 self.source = self.desired_source
                 self.camera_reopen_requested = False
-            self.capture = self._start_capture()
+            if self.capture is None:
+                self.capture = self._start_capture()
             while not self.stop_event.is_set():
                 cycle = time.monotonic()
                 acquired_ns = time.monotonic_ns()
