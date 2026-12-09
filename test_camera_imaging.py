@@ -16,19 +16,48 @@ class CameraImagingTests(unittest.TestCase):
         driver.global_camera_info.return_value = [{'Id': 'sensor-a', 'Model': 'ov5647'}]
         stock = {'algorithms': [{'rpi.awb': {}}, {'rpi.alsc': {'omega': 1}}]}
         driver.load_tuning_file.return_value = stock
-        _, key, enabled = open_pi_camera(driver, 0, {'sensor-b'})
-        self.assertTrue(enabled)
+        _, key, mode, _ = open_pi_camera(driver, 0, {'sensor-b': 'off'})
+        self.assertEqual(mode, 'base')
         driver.assert_called_with(0)
-        _, _, enabled = open_pi_camera(driver, 0, {key})
-        self.assertFalse(enabled)
+        _, _, mode, _ = open_pi_camera(driver, 0, {key: 'off'})
+        self.assertEqual(mode, 'off')
         filename = driver.call_args.kwargs['tuning']
         self.assertEqual(json.loads(Path(filename).read_text()), {'algorithms': [{'rpi.awb': {}}]})
         driver._cm.reset.assert_called_once()
         self.assertIn('rpi.alsc', stock['algorithms'][1])
         driver.load_tuning_file.side_effect = RuntimeError('unknown sensor')
-        self.assertIsNone(open_pi_camera(driver, 0, {key})[2])
+        self.assertIsNone(open_pi_camera(driver, 0, {key: 'off'})[2])
         self.assertEqual(driver._cm.reset.call_count, 2)
         driver.assert_called_with(0)
+
+    def test_named_flat_only_replaces_alsc_for_its_sensor(self):
+        import hashlib
+        import tempfile
+        from tools.vision_dashboard import open_pi_camera
+        driver = Mock()
+        driver.global_camera_info.return_value = [{'Id': 'a', 'Model': 'ov5647'}]
+        stock = {'target': 'pisp', 'algorithms': [{'rpi.awb': {}}, {'rpi.alsc': {}}]}
+        driver.load_tuning_file.return_value = stock
+        row = [{'ct': 4000, 'table': [1.0] * 1024}]
+        flat = {'calibrations_Cr': row, 'calibrations_Cb': row}
+        with tempfile.TemporaryDirectory() as folder:
+            sensor = Path(folder) / hashlib.sha256(b'a').hexdigest()
+            sensor.mkdir()
+            payload = json.dumps({'target': 'pisp', 'algorithms': [{'rpi.alsc': flat}]}).encode()
+            digest = hashlib.sha256(payload).hexdigest()
+            filename = digest + '.tuning.json'
+            (sensor / filename).write_bytes(payload)
+            manifest = dict(version=1, id='gray', name='Telescope gray flat', file=filename,
+                            model='ov5647', sensor_id='a', target='pisp', sha256=digest)
+            (sensor / 'gray.profile.json').write_text(json.dumps(manifest))
+            _, _, mode, choices = open_pi_camera(driver, 0, {'a': 'gray'}, Path(folder))
+            self.assertEqual((mode, choices), ('gray', {'gray': 'Telescope gray flat'}))
+            loaded = json.loads(Path(driver.call_args.kwargs['tuning']).read_text())
+            self.assertEqual(loaded['algorithms'], [{'rpi.awb': {}}, {'rpi.alsc': flat}])
+            self.assertEqual(open_pi_camera(driver, 0, {'a': 'missing'}, Path(folder))[2], 'base')
+            driver.assert_called_with(0)
+            (sensor / filename).write_bytes(b'broken')
+            self.assertEqual(open_pi_camera(driver, 0, {'a': 'gray'}, Path(folder))[2:], ('base', {}))
 
     def test_mono_and_color_controls_follow_delivered_frame(self):
         limits = {'AwbEnable': {}, 'ColourGains': {'minimum': 0, 'maximum': 32}}

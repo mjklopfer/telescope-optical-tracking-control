@@ -1002,4 +1002,8 @@ Celestron describes extra motor travel on reversal. A manual slew against active
 
 ### Persistent link acceptance
 
+On December 7, 2026, the operator observed another loss of mount control with the hand controller physically disconnected from the telescope. The WiFly adapter answered two pings from the Pi. At 23:50 UTC the Bridge management endpoint was reachable and optical tracking was off, but neither axis had a current encoder reading after a dashboard recovery request. A connected handset was unnecessary for this failure. The point at which AUX replies stopped remains open. On recurrence, correlate the last successful reply on each axis with the Bridge's outbound packet trace.
+
+The operator confirmed the telescope was on wall power when it failed and on battery after the reset. The handset remained disconnected throughout. Both axes were replying by 23:51:39 UTC. Over the next four seconds each axis's reply count rose from 176 to 192. Both encoders held at zero with optical tracking off. A follow-up at 23:52:40 UTC confirmed seven more replies per axis in two seconds on battery. The reset and supply change occurred together, so this run cannot isolate the cause of recovery. Motion and sustained uptime remain untested for this run.
+
 Record Bridge outbound AUX timestamps and both encoder reply ages during idle, tracking, a return to idle and a dashboard reconnect on a joined telescope. Verify the existing idle heartbeat takes over at the configured interval, ordinary traffic suppresses redundant queries, and the Bridge retains upstream ownership through client transitions. Include a sustained run and measure the final optical centroid distance against the selected precision radius.

@@ -31,6 +31,7 @@ py-modules = [
   "celestron_probe",
   "camera_sources",
   "camera_imaging",
+  "flat_field_profiles",
   "endpoint_lock",
   "motor_control",
   "network_info",
