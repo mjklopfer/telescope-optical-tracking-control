@@ -787,7 +787,7 @@ class PositionController:
                             dispatch_started = None
 
                         if (dispatch_started is not None and self.armed
-                                and target and target['received'] > self.live_since):
+                                and target and target['received'] >= self.live_since):
                             changed_axes = []
                             if time.time() - target['utc'] > target['ttl']:
                                 if self.motion != 'stale_target_stopped':

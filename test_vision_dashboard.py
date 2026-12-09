@@ -2493,9 +2493,12 @@ class VisionDashboardTests(unittest.TestCase):
             self.assertAlmostEqual(restored.hil_proportional_lead, .4)
             self.assertTrue(restored.hil_dominant_axis_priority_enabled)
             self.assertEqual(restored.motion_coordination, 'independent')
+            self.assertEqual(restored.vector_path, 'observed-arc')
+            del restored.dynamic_tracking_profiles['Gentle test']['vector_path']
             del restored.dynamic_tracking_profiles['Gentle test']['motion_coordination']
             restored._restore_active_dynamic_tracking_profile()
             self.assertEqual(restored.motion_coordination, 'vector')
+            self.assertEqual(restored.vector_path, 'straight')
             restored.load_dynamic_tracking_profile('Gentle test')
             self.assertEqual(restored.motion_coordination, 'independent')
 
@@ -3154,6 +3157,132 @@ class VisionDashboardTests(unittest.TestCase):
         self.assertIn('encoder', stale['state'])
         marker['age_seconds'] = .05
         self.assertEqual(engine._observe_vector_motion(marker, 2., 1., 20.)['speed_deg_s'], 0.)
+
+    def test_firmware_only_keeps_optical_correction_without_adding_gear_takeup(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.command({'action': 'set_backlash_control', 'mode': 'firmware'})
+        marker = {'azimuth_degrees': 180., 'elevation_degrees': 5.}
+        for sign in (1, -1, 1):
+            step = (sign * .002, sign * -.004)
+            self.assertEqual(engine._apply_live_backlash_takeup(marker, *step), step)
+        self.assertEqual(engine._dynamic_tracking_settings()['backlash_control'], 'firmware')
+        engine.hil_enabled = True
+        with self.assertRaises(ValueError):
+            engine.set_backlash_control('adaptive')
+        with self.assertRaises(ValueError):
+            engine.set_vector_path('straight')
+
+    def test_vector_observer_uses_two_intervals_at_uneven_camera_cadence(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.set_hil_max_tracking_slew(1.)
+        marker = {'azimuth_degrees': 120., 'elevation_degrees': 5.}
+        for elapsed in (0., .46, 1.03, 1.49):
+            motion = engine._observe_vector_motion(marker, .16 * elapsed, 0., 10 + elapsed)
+        self.assertAlmostEqual(motion['rate_deg_s'][0], .16)
+        self.assertEqual(motion['state'], 'moving')
+        lost = engine._observe_vector_motion(marker, 1., 0., 14.)
+        self.assertEqual(lost['speed_deg_s'], 0.)
+
+    def test_arc_prediction_uses_held_out_sample_and_rejects_jump(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.set_hil_max_tracking_slew(2.)
+        engine.hil_display_span_degrees = 1.
+        samples = [(t, (359.8 + .4*t) % 360, 2. + .16*t*t)
+                   for t in (0., .25, .5, .75, 1., 1.25)]
+        rate = engine._observed_arc_rate(samples, .25, (.4, .36))
+        self.assertAlmostEqual(rate[0], .4)
+        self.assertAlmostEqual(rate[1], .44)
+        samples[-1] = (1.25, .3, 3.)
+        self.assertIsNone(engine._observed_arc_rate(samples, .25, (.4, .36)))
+
+    def test_straight_acceleration_and_stale_encoders_do_not_qualify_as_arc(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.hil_display_span_degrees = 1.
+        marker = {'azimuth_degrees': 54., 'elevation_degrees': 2.}
+        for tick in range(12):
+            t = tick * .25
+            distance = .25 * t + .07 * t * t
+            motion = engine._observe_vector_motion(marker, distance, .5 * distance, t)
+            self.assertNotEqual(motion['state'], 'following arc')
+        self.assertEqual(motion['state'], 'moving')
+        marker['age_seconds'] = 2.
+        self.assertEqual(engine._observe_vector_motion(marker, 1., .5, 3.)['rate_deg_s'], (0., 0.))
+        self.assertFalse(engine.vector_mount_samples)
+
+    def test_precision_hold_preserves_measured_motion_and_rejects_shake(self):
+        engine = VisionDashboardEngine(source='synthetic')
+        engine.set_precision_track(True, 3., True)
+        engine.hil_display_span_degrees = 1.
+        engine.hil_controller = MagicMock()
+        for tick in range(8):
+            marker = {'azimuth_degrees': 180. + tick * .02, 'elevation_degrees': 5.}
+            engine._apply_shared_dynamic_tracking(marker, 0., 0., 0., 10 + .25*tick, (.001, 0.))
+        self.assertAlmostEqual(engine.vector_observation['observed_rate_deg_s'][0], .08)
+        engine.precision_state = 'holding through post-move shake'
+        engine._apply_shared_dynamic_tracking(marker, 0., 0., 0., 12., (.03, -.04))
+        self.assertEqual(engine.vector_observation['rate_deg_s'], (0., 0.))
+        self.assertFalse(engine.vector_mount_samples)
+
+    def test_live_vector_dispatch_turns_with_a_circular_camera_track(self):
+        steps, arc_error, arc_residual, freezes = self._replay_circular_track('observed-arc')
+        straight_steps, straight_error, straight_residual, _ = self._replay_circular_track('straight')
+        self.assertGreaterEqual(len(steps), 12)
+        self.assertGreater(steps[0][0], 0.)
+        self.assertLess(steps[-1][0], 0.)
+        self.assertEqual(freezes, 0)
+        self.assertEqual(straight_steps, [])
+        self.assertLess(arc_error, straight_error)
+        self.assertLess(arc_residual, straight_residual)
+        for index in range(1, len(steps)):
+            before, after = steps[index - 1], steps[index]
+            dot = sum(a*b for a, b in zip(before, after))
+            self.assertGreater(dot / (math.hypot(*before) * math.hypot(*after)), math.cos(math.radians(30)))
+
+    def _replay_circular_track(self, path):
+        engine = VisionDashboardEngine(source='synthetic', ui_mode='live', width=640, height=480)
+        engine.hil_controller = MagicMock()
+        engine.set_hil_max_tracking_slew(1.)
+        engine.set_vector_path(path)
+        engine.hil_enabled = True
+        engine.orientation_calibration = {
+            'valid': True, 'matrix_px_per_degree': [[-1000., 0.], [0., -1000.]],
+            'inverse_degrees_per_pixel': [[-.001, 0.], [0., -.001]]}
+        az, el = 180., 0.
+        arc_steps = []
+        misses = []
+        residuals = []
+        for tick in range(24):
+            phase = .15 * tick
+            obj_az = 180.08 + .2 * math.sin(phase)
+            obj_el = .2 * (1. - math.cos(phase))
+            engine.hil_controller.status.return_value = {
+                'connection': 'live', 'feedback_live': True, 'armed': True,
+                'local_reference_set': True,
+                'positions': {'Azimuth': {'reference_degrees': az, 'age_seconds': .03},
+                              'Elevation': {'reference_degrees': el, 'age_seconds': .03}}}
+            selected = {'x': 320. + 1000. * (obj_az - az),
+                        'y': 240. + 1000. * (obj_el - el)}
+            with patch('tools.vision_dashboard.time.monotonic', return_value=10. + .25 * tick):
+                engine._hil_update(selected, 640, 480)
+            submitted = engine.hil_controller.submit.call_args
+            if engine.vector_observation['state'] == 'following arc':
+                self.assertTrue(submitted.kwargs['coordinated'])
+                next_az, next_el = submitted.args[:2]
+                step = (next_az - az, next_el - el)
+                arc_steps.append(step)
+                # The actual waypoint should advance along this target's tangent.
+                self.assertGreater(step[0]*math.cos(phase) + step[1]*math.sin(phase), 0.)
+            if tick >= 6:
+                residuals.append(math.hypot(selected['x'] - 320., selected['y'] - 240.))
+                da, de = engine.vector_observation['rate_deg_s']
+                future = phase + .15
+                misses.append(1000. * math.hypot(
+                    obj_az + .25 * da - (180.08 + .2 * math.sin(future)),
+                    obj_el + .25 * de - .2 * (1. - math.cos(future))))
+            if submitted:
+                az, el = submitted.args[:2]  # Ideal encoder response to the last command.
+            engine.hil_controller.submit.reset_mock()
+        return arc_steps, np.mean(misses), np.mean(residuals), engine.hil_controller.freeze.call_count
 
     def test_vector_matches_drifting_target_inside_capture_radius(self):
         engine = VisionDashboardEngine(source='synthetic', width=640, height=480)

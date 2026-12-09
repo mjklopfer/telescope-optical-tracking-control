@@ -162,7 +162,9 @@ class CameraSourceTests(unittest.TestCase):
                 device.advance.release()
             last = buffer.latest(5, timeout=1)
             self.assertEqual((first[0], last[0]), (1, 6))
-            self.assertGreater(last[1], first[1])
+            # Distinct deliveries may share a monotonic clock tick on Windows.
+            # The sequence and pixel contents above/below distinguish frames.
+            self.assertGreaterEqual(last[1], first[1])
             self.assertEqual((int(first[2][0, 0]), int(last[2][0, 0])), (1, 6))
             self.assertEqual(buffer.status()['capacity'], 16)
             self.assertEqual(buffer.next_recording_sample(1)[0], 2)

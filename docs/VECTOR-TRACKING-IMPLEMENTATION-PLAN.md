@@ -17,7 +17,26 @@ environment. Only the dashboard service restarted. The [full-resolution runs](ev
 | Catch and follow a moving feature | The controller estimates local target motion from image error plus encoder position over two intervals. Speed adds authority while closing a gap. Heading agreement gives up to one dispatch period of directional lead. | Align encoder and frame timestamps, detect sustained drift below single-interval jitter, and measure velocity matching through intercept. |
 | Distinguish a turn or tripod shake from a switch of object | Image continuity, whole-frame shift and feature appearance contribute evidence. Threshold tracking reserves the selected ID. Feature reacquisition checks the saved patch and rejects ambiguous matches. | Measure identity switches and rejected genuine turns on labeled scenes at actual camera cadence and magnification. |
 | Handle a blink or disappearance | The recovery window runs from the last credible observation. A confirmed return **before** the deadline resumes tracking. At or after it the box clears and optical tracking stops. A new selection and Start Tracking are required. The Bridge remains available for jog. | Verify at multiple frame rates, with capture stalled during recovery and with a Bridge reconnect overlapping expiry. A celestial model must obey the same deadline. |
-| Follow an arc | Successive two-axis waypoints can change direction. | Implement velocity-continuous joins, measured curvature and celestial priors. Finite positions alone cannot establish how smoothly the motors traverse the joins. |
+| Follow an arc | Select Straight lead or Observed arc in the vector controller. A local quadratic must predict a withheld sample within the jitter limit and outperform the straight fit. Crossing one axis can preserve forward motion through a turn. | Measure velocity and centering through waypoint joins on the real mount. Object-specific celestial priors remain open. |
+
+## Observed-arc comparison
+
+The regression replays the same 24 positions on a circular path at 4 Hz in Live
+Mode with a synthetic camera centroid and ideal encoder response. After the
+first six samples, mean one-step target prediction error was 2.51 px with
+Observed arc and 4.48 px with Straight lead. The dispatch path requested zero
+freezes with Observed arc and two with Straight lead. The test checks forward
+waypoints through the turn, including where the azimuth component changes sign.
+Mean distance from the synthetic centroid to the aim point over the same 18
+samples was 4.71 px for Observed arc and 14.73 px for Straight lead. The largest
+change between successive arc waypoint headings was 19.7 degrees. These
+measurements use the ideal encoder model and the standard capture setting.
+
+A separate network test sent each mode's finite waypoints to the ESP32 bench
+controller (0.3.6.2) with physical AUX disconnected and used its returned encoder
+positions for the next synthetic observation. Both virtual axes moved in both
+modes. The optical residual and tripod vibration on a physical mount remain to
+be measured.
 
 ## Implementation order
 

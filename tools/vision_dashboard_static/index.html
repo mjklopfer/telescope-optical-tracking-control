@@ -287,6 +287,18 @@
             <option value="independent">Independent axes (legacy axis-by-axis)</option>
           </select>
         </label>
+        <label id="vectorPathLabel">Target path
+          <select id="vectorPath">
+            <option value="observed-arc">Observed arc</option>
+            <option value="straight">Straight lead</option>
+          </select>
+        </label>
+        <label>Backlash control
+          <select id="backlashControl" title="Mount firmware uses the values already stored in the mount.">
+            <option value="adaptive">Adaptive optical take-up</option>
+            <option value="firmware">Mount firmware only</option>
+          </select>
+        </label>
         <p class="small" id="trackingMethodHelp">Choose the motor algorithm before starting tracking.</p>
         <label>Tracking accuracy
           <select id="trackingAccuracy"><option value="standard">Standard capture</option><option value="precision">Precision Track</option></select>
@@ -1257,6 +1269,13 @@
         ? 'Stop Tracking to change the mount tracking method.'
         : '';
       const independent = coordination.value === 'independent';
+      const vectorPath = document.getElementById('vectorPath');
+      vectorPath.value = data.vector_path || 'observed-arc';
+      vectorPath.disabled = independent || Boolean(hil.enabled);
+      const backlashControl = document.getElementById('backlashControl');
+      backlashControl.value = data.backlash_control || 'adaptive';
+      backlashControl.disabled = Boolean(hil.enabled);
+      document.getElementById('vectorPathLabel').hidden = independent;
       document.getElementById('legacyAxisOptions').hidden = !independent;
       document.getElementById('axisTopic').hidden = !independent;
       document.getElementById('axisTopic').disabled = !independent;
@@ -2054,6 +2073,10 @@
     document.getElementById('loadDynamicProfile').onclick=()=>{const name=document.getElementById('dynamicProfileSelect').value;if(name&&confirm(`Load Dynamic Tracking profile "${name}" and apply every setting in this menu?`))send({action:'load_dynamic_tracking_profile',name});};
     ['approachTaperEnabled','approachZonePx','approachMinimumScale','approachExponent','approachRampUp','approachRampDown'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');
     document.getElementById('approachTaperApply').onclick=()=>{const enabled=document.getElementById('approachTaperEnabled'),zone=document.getElementById('approachZonePx'),minimum=document.getElementById('approachMinimumScale'),exponent=document.getElementById('approachExponent'),rampUp=document.getElementById('approachRampUp'),rampDown=document.getElementById('approachRampDown');send({action:'set_hil_approach_taper',enabled:enabled.checked,zone_px:Number(zone.value),minimum_scale:Number(minimum.value),exponent:Number(exponent.value),ramp_up_seconds:Number(rampUp.value),ramp_down_seconds:Number(rampDown.value)});[enabled,zone,minimum,exponent,rampUp,rampDown].forEach(e=>delete e.dataset.pending);};
+    document.getElementById('backlashControl').onchange = event =>
+      send({action:'set_backlash_control', mode:event.target.value});
+    document.getElementById('vectorPath').onchange = event =>
+      send({action:'set_vector_path', path:event.target.value});
     document.getElementById('motionCoordination').onchange = event =>
       send({action:'set_motion_coordination', mode:event.target.value});
     ['dominantAxisPriorityEnabled','dominantAxisSwitchRatio','secondaryAxisScale'].forEach(id=>document.getElementById(id).onchange=e=>e.target.dataset.pending='1');

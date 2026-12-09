@@ -55,6 +55,31 @@ and braking response to advance along that direction. Both axes enter the
 capture radius together for a stationary feature. Each waypoint goes through the existing position
 dispatcher. Actual travel and arrival times depend on the two mount motors.
 
+Open **Tracking method and precision → Target path** with tracking stopped.
+**Straight lead** projects the recent direction for one dispatch interval.
+**Observed arc** starts with the same lead. Once at least six fresh samples show a
+turn larger than the jitter threshold, the controller checks whether the fitted
+curve predicts the newest observation more accurately than a line. A qualified
+curve steers the next paired AZ/EL waypoint. During a turn, the controller
+blends the closing velocity toward the target's velocity and recomputes the
+intercept at each dispatch. Extra gear take-up on either axis is limited to
+the optical error still visible in that direction. The motion status reads **following
+arc** while the fit is in use. A stationary feature, uncertain turn or long
+gap gives the controller no basis for curved lead. Both modes use the existing
+optical lock, slew cap and loss timeout.
+
+New configurations select Observed arc. Older saved profiles open with Straight
+lead. To keep a new choice, save the Dynamic Tracking profile. For a comparison,
+use the same profile, camera resolution, aim and speed cap in both runs. Record
+the centroid error and actual encoder travel through a turn.
+
+**Backlash control → Mount firmware only** bypasses the dashboard's adaptive
+gear take-up on reversals. The ordinary optical correction and precision servo
+remain active. This selector leaves the mount's four native settings as loaded.
+Use the Bridge's motor settings readback to record them before comparing modes.
+The Learn measurements are in degrees. Native compensation uses four 0–99
+integers that require separate reversal trials.
+
 When changing resolution, the dashboard prefers a native measurement for each
 axis. It can combine azimuth from one resolution with elevation from another
 for the same camera, mount and preview orientation. On a ZWO unbinned ROI the

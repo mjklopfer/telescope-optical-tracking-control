@@ -18,7 +18,8 @@ Follow the [vector tracking implementation and acceptance plan](docs/VECTOR-TRAC
 The finite-vector controller, short-window drift estimate and optical-loss
 deadline were deployed to the Pi and verified on December 1. The [two full-resolution traces](docs/evidence/2026-12-01-camera-throughput/README.md) establish a capture-rate baseline and an outstanding diagonal error. Record matched
 finite-vector and independent-axis runs, then use the results to tune the
-approach. Blended waypoint joins, celestial arc fits and native-rate output
+approach. Compare Straight lead and Observed arc on the same physical turn.
+Measured waypoint joins, celestial priors and native-rate output
 have separate implementation and acceptance steps below.
 
 ## Backlash ownership and known-position initialization
@@ -585,7 +586,7 @@ Celestron describes extra motor travel on reversal. A manual slew against active
   - Put **Motion Coordination**, **Vector Output Method**, **Tracking
     Behavior**, and the optional straight-vector/curved-arc model inside the
     existing **Dynamic Tracking Parameters** menu. Motion Coordination is
-    available. The separate output, behavior and arc selectors remain open.
+    available. Straight lead and Observed arc are selectable in Tracking method and precision. Separate output and celestial behavior selectors remain open.
     As each becomes available,
     include them in Dynamic Tracking named-profile save/load data, status
     telemetry and audit logs so a recalled profile states exactly which motion

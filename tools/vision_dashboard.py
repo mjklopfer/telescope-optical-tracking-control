@@ -1272,6 +1272,7 @@ class VisionDashboardEngine:
         # retains that axis until the other is larger by the hysteresis ratio.
         # These priority settings apply only to the independent-axis fallback.
         self.motion_coordination = 'vector'
+        self.vector_path = 'observed-arc'
         self.precision_track = False
         self.precision_progress = {}
         self.precision_jitter_px = 3.0
@@ -1306,6 +1307,7 @@ class VisionDashboardEngine:
         # that the new gear face is engaged. This is separate from the saved
         # training evidence: session observations are logged and reported but
         # do not silently rewrite mount firmware backlash settings.
+        self.backlash_control = 'adaptive'
         self.hil_backlash_state = {
             'azimuth': {'direction': 0, 'engaged': False},
             'elevation': {'direction': 0, 'engaged': False}}
@@ -6671,6 +6673,8 @@ class VisionDashboardEngine:
             'approach_ramp_down_seconds': self.hil_approach_ramp_down_seconds,
             'dominant_axis_priority_enabled': self.hil_dominant_axis_priority_enabled,
             'motion_coordination': self.motion_coordination,
+            'vector_path': self.vector_path,
+            'backlash_control': self.backlash_control,
             'precision_track': self.precision_track,
             'precision_jitter_px': self.precision_jitter_px,
             'precision_shake_filter': self.precision_shake_filter,
@@ -6748,6 +6752,8 @@ class VisionDashboardEngine:
         # profile still reproduces its original controller for comparisons.
         self.set_motion_coordination(settings.get(
             'motion_coordination', 'vector' if restoring else 'independent'))
+        self.set_vector_path(settings.get('vector_path', 'straight'))
+        self.set_backlash_control(settings.get('backlash_control', 'adaptive'))
         self.set_precision_track(settings.get('precision_track', False),
                                  settings.get('precision_jitter_px', 3.),
                                  settings.get('precision_shake_filter', True))
@@ -6892,19 +6898,25 @@ class VisionDashboardEngine:
             motion['state'] = 'waiting for recent encoder positions'
             self.vector_observation = motion
             return motion
-        if samples and now - samples[-1][0] > max(.75, 2.5 * period):
+        max_interval = max(.75, 2.5 * period)
+        if samples and now - samples[-1][0] > max_interval:
             samples.clear()
         if samples and now - samples[-1][0] < period * .8:
             return self.vector_observation
         az = (marker['azimuth_degrees'] + az_error) % 360
         el = marker['elevation_degrees'] + el_error
         samples.append((now, az, el))
-        while now - samples[0][0] > max(.65, 2.2 * period):
+        # Keep the latest two credible intervals even when camera delivery is
+        # slower than dispatch. The gap check above bounds both intervals.
+        while len(samples) > 6 and now - samples[0][0] > max(2., 6 * period):
             samples.popleft()
-        if len(samples) >= 3:
-            middle = samples[len(samples) // 2]
+        recent = [s for s in samples if now - s[0] <= max(.65, 2.2 * period)]
+        if len(recent) < 3:
+            recent = list(samples)[-3:]
+        if len(recent) >= 3:
+            middle = recent[len(recent) // 2]
             rates = []
-            for start, end in ((samples[0], middle), (middle, samples[-1])):
+            for start, end in ((recent[0], middle), (middle, recent[-1])):
                 da = (end[1] - start[1] + 180) % 360 - 180
                 de = end[2] - start[2]
                 pixels = self._pixel_magnitude_from_mount_step(da, de)
@@ -6927,12 +6939,71 @@ class VisionDashboardEngine:
                           'speed_deg_s': speed,
                           'observed_rate_deg_s': tuple(v * speed / last_speed for v in last),
                           'rate_deg_s': (last[0] * lead, last[1] * lead)}
+                if self.vector_path == 'observed-arc' and len(samples) >= 6 and alignment >= .8:
+                    arc = self._observed_arc_rate(samples, period, last)
+                    if arc is None and len(samples) > 6:
+                        # A sustained turn can change its acceleration direction
+                        # over the longer window. Check the newest local segment.
+                        arc = self._observed_arc_rate(list(samples)[-6:], period, last)
+                    if arc is not None:
+                        motion['rate_deg_s'] = arc
+                        motion['state'] = 'following arc'
         self.vector_observation = motion
         return motion
 
+    def _observed_arc_rate(self, samples, horizon, recent_rate):
+        """Use a local quadratic only when it predicts a held-out observation."""
+        points = np.array(samples, dtype=float)
+        t = points[:, 0] - points[-1, 0]
+        axes = points[:, 1:] - points[-1, 1:]
+        axes[:, 0] = (axes[:, 0] + 180.) % 360. - 180.
+        basis = np.column_stack((np.ones_like(t), t, t*t))
+        # Fit without the newest point. A new outlier must not steer the fit.
+        curve = np.linalg.lstsq(basis[:-1], axes[:-1], rcond=None)[0]
+        line = np.linalg.lstsq(basis[:-1, :2], axes[:-1], rcond=None)[0]
+        noise = max(1., self.vibration_threshold_px)
+        linear_miss = self._pixel_magnitude_from_mount_step(*line[0])
+        curve_miss = self._pixel_magnitude_from_mount_step(*curve[0])
+        if linear_miss is None or curve_miss is None or linear_miss <= noise or curve_miss > min(noise, linear_miss * .5):
+            return None
+        for residual in axes[:-1] - basis[:-1] @ curve:
+            if self._pixel_magnitude_from_mount_step(*residual) > noise:
+                return None
+        # Acceleration along a straight line does not establish a turn.
+        tangent = np.asarray(recent_rate, dtype=float)
+        tangent /= max(1.e-12, math.hypot(*tangent))
+        normal = curve[2] - np.dot(curve[2], tangent) * tangent
+        if self._pixel_magnitude_from_mount_step(*(normal * t[0]**2 / 4)) <= noise:
+            return None
+        # Once the newest observation has passed validation, anchor the
+        # forecast to it. Otherwise the fitted tangent lags through the turn.
+        curve = np.linalg.lstsq(basis, axes, rcond=None)[0]
+        velocity = curve[1] + horizon * curve[2]  # Mean velocity to the next waypoint.
+        if np.dot(velocity, recent_rate) <= 0:
+            return None
+        limit = min(self.hil_max_tracking_slew_deg_s, 1.5 * math.hypot(*recent_rate))
+        velocity *= min(1., limit / max(1.e-12, math.hypot(*velocity)))
+        return tuple(float(v) for v in velocity)
+
+    def _arc_intercept_step(self, correction, target_rate, period):
+        """Blend the closing velocity to zero in the target's moving frame."""
+        previous = self.hil_motion_profile_state.get('command_velocity_deg_s')
+        if previous is None or np.dot(previous, target_rate) <= 0:
+            return correction
+        # Cubic Hermite in the relative frame: start at zero displacement
+        # with the last commanded relative velocity, finish at the desired
+        # offset with zero relative velocity. Execute only the first interval.
+        travel_time = math.hypot(*correction) / self.hil_max_tracking_slew_deg_s
+        duration = max(2 * period, min(4 * period, travel_time))
+        u = period / duration
+        position_weight = u * u * (3 - 2 * u)
+        velocity_weight = period * (1 - u) ** 2
+        return tuple(position_weight * offset + velocity_weight * (v - drift)
+                     for offset, v, drift in zip(correction, previous, target_rate))
+
     def _apply_shared_dynamic_tracking(self, marker, center_error,
                                        raw_azimuth_error,
-                                       raw_elevation_error, now):
+                                       raw_elevation_error, now, observation_error=None):
         """Run the one controller used by Live and every Test Mode.
 
         The mode-specific optical/plant adapter has already produced mount-space
@@ -6945,12 +7016,15 @@ class VisionDashboardEngine:
         speed = 0.
         lead_az = lead_el = 0.
         precision_hold = self.precision_track and center_error == 0.
-        if precision_hold:
+        suppress_observation = precision_hold and (
+            observation_error is None or self.precision_state == 'holding through post-move shake')
+        if suppress_observation:
             self.vector_mount_samples.clear()
             self.vector_observation = {'state': self.precision_state, 'speed_deg_s': 0., 'rate_deg_s': (0., 0.)}
-        if self.motion_coordination == 'vector' and not precision_hold:
+        if self.motion_coordination == 'vector' and not suppress_observation:
+            observed_az, observed_el = observation_error or (raw_azimuth_error, raw_elevation_error)
             motion = self._observe_vector_motion(
-                marker, raw_azimuth_error, raw_elevation_error, now)
+                marker, observed_az, observed_el, now)
             speed = motion['speed_deg_s']
             period = 1 / max(1., self.hil_dispatch_rate_hz)
             lead_az, lead_el = (rate * period for rate in motion['rate_deg_s'])
@@ -6969,6 +7043,9 @@ class VisionDashboardEngine:
                 priority_azimuth_error, priority_elevation_error)
         initial = self.hil_initial_trajectory
         if speed > 0:
+            if motion['state'] == 'following arc':
+                delta_azimuth, delta_elevation = self._arc_intercept_step(
+                    (raw_azimuth_error, raw_elevation_error), motion['rate_deg_s'], period)
             delta_azimuth += lead_az
             delta_elevation += lead_el
         elif not precision_hold and self.hil_initial_trajectory_enabled and initial.get('valid'):
@@ -7022,12 +7099,33 @@ class VisionDashboardEngine:
                 marker, (raw_azimuth_error, raw_elevation_error), (delta_azimuth, delta_elevation), now)
         else:
             self.precision_progress.clear()
+        arc_residual = ((raw_azimuth_error, raw_elevation_error)
+                        if speed > 0 and motion['state'] == 'following arc' else None)
         delta_azimuth, delta_elevation = self._apply_live_backlash_takeup(
-            marker, delta_azimuth, delta_elevation)
+            marker, delta_azimuth, delta_elevation, arc_residual)
         return self._rate_limited_optical_target(
             marker, delta_azimuth, delta_elevation, approach_scale,
             pixel_error=center_error,
             following_step_px=self._pixel_magnitude_from_mount_step(lead_az, lead_el) if speed else 0.)
+
+    def set_backlash_control(self, mode):
+        if mode not in ('firmware', 'adaptive'):
+            raise ValueError('Choose mount firmware or adaptive take-up')
+        if self.hil_enabled:
+            raise ValueError('Stop tracking before changing backlash control')
+        self.backlash_control = mode
+        for state in self.hil_backlash_state.values():
+            state.clear()
+            state.update(direction=0, engaged=False)
+        self._reset_tracking_motion_profile()
+
+    def set_vector_path(self, path):
+        if path not in ('straight', 'observed-arc'):
+            raise ValueError('Choose Straight lead or Observed arc')
+        if self.hil_enabled:
+            raise ValueError('Stop tracking before changing the target path')
+        self.vector_path = path
+        self._reset_vector_observations()
 
     def set_motion_coordination(self, mode):
         if mode not in ('vector', 'independent'):
@@ -7036,6 +7134,7 @@ class VisionDashboardEngine:
             raise ValueError('Stop tracking before changing motion coordination')
         self.heading_hint = None
         self.motion_coordination = mode
+        self._reset_vector_observations()
         self.hil_control_error_state = None
         self.hil_filtered_error_rate = (0.0, 0.0)
         self.hil_closeout_axis_latched = [False, False]
@@ -7497,6 +7596,12 @@ class VisionDashboardEngine:
                                if requested_length else (0., 0.))
         direction_dot = sum(a * b for a, b in zip(requested_direction, old_direction))
         reversed_target = (any(old_direction) and direction_dot <= 0.0)
+        if reversed_target and following_step_px and self.vector_observation['state'] == 'following arc':
+            # Cross-track corrections may reverse one axis while both old and
+            # new waypoints still advance along the observed target tangent.
+            tangent = self.vector_observation['rate_deg_s']
+            if np.dot(tangent, old_direction) > 0 and np.dot(tangent, requested_direction) > 0:
+                reversed_target = False
         if reversed_target:
             # A center crossing or axis reversal cancels the old latched
             # position target before building a correction from fresh encoder
@@ -7599,6 +7704,7 @@ class VisionDashboardEngine:
             'deceleration_deg_s2': deceleration,
             'remaining_distance_degrees': magnitude,
             'command_step_degrees': step,
+            'command_velocity_deg_s': (step_azimuth / elapsed, step_elevation / elapsed),
             'carried_waypoint_degrees': carried,
             'elapsed_seconds': elapsed,
             'phase': phase,
@@ -7666,7 +7772,7 @@ class VisionDashboardEngine:
         return (prepared - started) * 1000, (time.monotonic() - prepared) * 1000
 
     def _apply_live_backlash_takeup(self, marker, delta_azimuth,
-                                    delta_elevation):
+                                    delta_elevation, arc_residual=None):
         """Take up slack while retaining an estimated position in its band.
 
         ``slack_fraction`` is zero at the negative gear face and one at the
@@ -7676,6 +7782,8 @@ class VisionDashboardEngine:
         uses only the estimated remaining slack instead of blindly applying a
         full backlash pulse every time.
         """
+        if self.backlash_control == 'firmware':
+            return delta_azimuth, delta_elevation
         # Backlash probing is deliberately independent of the selected high
         # tracking ceiling. A level-7/8/9 ceiling must not turn an unknown-face
         # probe into a large one-cycle position request. The motion profiler
@@ -7842,6 +7950,11 @@ class VisionDashboardEngine:
                             state['takeup_reach_degrees'] = min(remaining,
                                 max(takeup, state.get('takeup_reach_degrees', 0.)) + increment)
                     takeup = min(remaining, max(takeup, state.get('takeup_reach_degrees', 0.)))
+                if arc_residual is not None:
+                    # At a turn, following the target can reverse one motor
+                    # even if that axis is already centered or ahead. Add
+                    # extra take-up only against the outstanding optical gap.
+                    takeup = min(takeup, max(0., direction * arc_residual[index]))
                 adjusted[index] = raw + direction * takeup
                 state['commanded_takeup_degrees'] = max(
                     float(state.get('commanded_takeup_degrees', 0.0)), takeup)
@@ -8424,7 +8537,9 @@ class VisionDashboardEngine:
                                     'message': ('Center correction active: selected '
                                                 f'feature is {center_error:.1f} pixels '
                                                 'from frame center.')}
+                        observation_error = None
                         if self.precision_track:
+                            observation_error = self._mount_delta_from_pixels(error_x, error_y, width, height)
                             error_x, error_y = self._precision_error(error_x, error_y, target_now)
                             center_error = math.hypot(error_x, error_y)
                         raw_azimuth_error, raw_elevation_error = (
@@ -8437,7 +8552,7 @@ class VisionDashboardEngine:
                             finite_target = self._apply_shared_dynamic_tracking(
                                 marker, center_error,
                                 raw_azimuth_error, raw_elevation_error,
-                                target_now)
+                                target_now, observation_error)
                         if finite_target is not None:
                             azimuth, elevation = finite_target
                             # With a narrow field even a large pixel error can be
@@ -8584,6 +8699,7 @@ class VisionDashboardEngine:
                 'closeout_capture': dict(self.hil_closeout_state),
                 'axis_priority': dict(self.hil_axis_priority_state),
                 'motion_coordination': self.motion_coordination,
+                'vector_path': self.vector_path,
                 'observed_target_motion': dict(self.vector_observation),
                 'target_identity_check': dict(self.vector_identity),
                 'initial_trajectory': dict(self.hil_initial_trajectory,
@@ -9278,7 +9394,8 @@ class VisionDashboardEngine:
             snapshot.update(
                 ui_mode=self.ui_mode,
                 tracking_mode=self.tracking_mode,
-                motion_coordination=self.motion_coordination,
+                motion_coordination=self.motion_coordination, vector_path=self.vector_path,
+                backlash_control=self.backlash_control,
                 precision=dict(enabled=self.precision_track, jitter_px=self.precision_jitter_px,
                                shake_filter=self.precision_shake_filter, state=self.precision_state),
                 heading_hint=dict(self.heading_hint) if self.heading_hint else None,
@@ -9722,6 +9839,10 @@ class VisionDashboardEngine:
                 if not math.isfinite(length) or length < 1:
                     raise ValueError('Drag away from the target to indicate its direction')
                 self.heading_hint = dict(dx=dx/length, dy=dy/length, started=None)
+            elif action == 'set_backlash_control':
+                self.set_backlash_control(message.get('mode'))
+            elif action == 'set_vector_path':
+                self.set_vector_path(message.get('path'))
             elif action == 'set_motion_coordination':
                 self.set_motion_coordination(message.get('mode'))
             elif action == 'set_hil_axis_priority':
