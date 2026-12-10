@@ -166,12 +166,11 @@ recovery is in progress.
 
 ## Choose the camera
 
-1. Press **Refresh camera list**.
-2. Select the camera, role, resolution and requested frame rate.
-3. Press **Use selected camera as live camera**.
+1. Under **Settings → Camera selection**, choose the camera, role and resolution.
+2. Press **Switch live camera**. If that camera is already serving a secondary role, the button names the feed that will end. For a format or role change on the current camera, press **Apply camera settings**.
+3. Check **Camera device** and the live frame rate to confirm capture on the selected device.
 
-Changing a dropdown does not switch the feed by itself. **Recover active camera**
-reopens the camera already in use; it does not apply a staged dropdown choice.
+**Camera buffer** and **Browser preview** apply immediately. The buffer setting changes the live and secondary capture rings for this session. Browser preview size applies to this browser. **Refresh camera list** updates the inventory. **Recover active camera** reopens the current feed.
 
 Camera controls are populated from the selected backend. Unsupported controls
 are shown as unavailable rather than borrowing values from another camera.

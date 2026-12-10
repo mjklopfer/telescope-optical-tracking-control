@@ -6313,14 +6313,25 @@ class VisionDashboardEngine:
         self.secondary_cameras[role] = worker
         worker.thread.start()
 
-    def set_camera(self, device, width, height, fps, role='tracking'):
+    def set_camera(self, device, width, height, fps, role='tracking', release_secondary=None):
         if self.hil_enabled:
             raise ValueError('Turn tracking output OFF before changing cameras')
         device, width, height, fps = self._camera_selection(device, width, height, fps, role)
+        owner = camera_owner_key(device)
+        handoff = None
         for other_role, worker in self.secondary_cameras.items():
-            if worker.thread.is_alive() and (other_role == role or
-                    camera_owner_key(worker.session.device) == camera_owner_key(device)):
+            if not worker.thread.is_alive():
+                continue
+            same_device = camera_owner_key(worker.session.device) == owner
+            if same_device and other_role == release_secondary:
+                handoff = worker
+            elif same_device or other_role == role:
                 raise ValueError(f'Stop the {other_role} camera first')
+        if handoff:
+            handoff.stopping.set()
+            handoff.thread.join(timeout=2)
+            if handoff.thread.is_alive():
+                raise ValueError('Secondary camera is still closing. Apply the camera settings again once it stops.')
         self.device, self.width, self.height, self.requested_fps = device, width, height, fps
         self.camera_role = role
         self.desired_source = camera_source_for_device(device)
@@ -9784,7 +9795,7 @@ class VisionDashboardEngine:
             elif action == 'set_camera':
                 self.set_camera(message['device'], message['width'],
                                 message['height'], message['fps'],
-                                message.get('role', 'tracking'))
+                                message.get('role', 'tracking'), message.get('release_secondary'))
             elif action == 'set_camera_exposure':
                 self.set_camera_exposure(
                     message.get('automatic', True), message.get('exposure_value', 0),

@@ -397,8 +397,8 @@
         </fieldset>
 <div data-settings-page="camera">
         <div class="camera-view-settings">
-          <label>Browser preview<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
-          <label>Camera buffer<select id="cameraBufferDepth"><option value="8">8 frames</option><option value="16" selected>16 frames</option><option value="24">24 frames</option></select></label>
+          <label>Browser preview (applies immediately)<select id="previewSize"><option value="full">Full resolution</option><option value="compact">Up to 640 px wide</option><option value="off">Off</option></select></label>
+          <label>Camera buffer (applies immediately)<select id="cameraBufferDepth"><option value="8">8 frames</option><option value="16" selected>16 frames</option><option value="24">24 frames</option></select></label>
         </div>
 
         <fieldset>
@@ -415,7 +415,8 @@
           </label>
           <p id="cameraSettingsSource" style="color:var(--muted)">Select a camera to view where its resolution, frame-rate and control choices come from.</p>
           <p id="cameraCapabilitySummary" style="color:var(--muted)">Select a camera to compare its available exposure, gain and frame-control features.</p>
-          <div class="row"><button id="refreshCameras">Refresh camera list</button><button id="applyCamera" class="active-on">Use selected camera as live camera</button><button id="recoverCamera">Recover active camera</button></div>
+          <div class="row"><button id="refreshCameras">Refresh camera list</button><button id="applyCamera" class="active-on">Apply camera settings</button><button id="recoverCamera">Recover active camera</button></div>
+          <p id="cameraApplyStatus" role="status"></p>
           <details><summary>Secondary camera</summary>
             <div class="row"><button id="startSecondaryCamera">Start selected role</button><button id="stopSecondaryCamera">Stop selected role</button></div>
             <p id="secondaryStatus" role="status"></p>
@@ -1008,7 +1009,7 @@
     const aimTopic = document.getElementById('aimTopic');
     const tuningTopic = document.getElementById('tuningTopic');
     const topicHelp = {
-      camera:'Choose a camera and format, then select Use selected camera as live camera.',
+      camera:'Choose a camera, role and format, then apply the camera settings.',
       exposure:'Compare the camera readouts with your requested exposure and gain. Switch off automatic control to enter manual values.',
       aim:'Choose the aim point, image click behavior and maximum automatic tracking rate. Manual jog speed is set under Manual pointing.',
       features:'Choose a feature tracker for click-to-lock or adjust the threshold to pick detected objects.',
@@ -1038,7 +1039,10 @@
       socket.onerror = () => {setSocket('ERROR', false);showStaleFrame('Dashboard connection error; video freshness cannot be verified.');};
       socket.onmessage = event => {
         const data = JSON.parse(event.data);
-        if (data.event === 'command_error') { const text=`${data.action||'Command'} rejected: ${data.message}`;document.getElementById('message').textContent=text;if(data.action==='start_orientation_learning')document.getElementById('orientationStatus').textContent=text;if(data.action==='center_selected')document.getElementById('centerSelectedStatus').textContent=text;if(data.action==='clear_selection')document.getElementById('topClearTargetStatus').textContent=text;if(data.action==='align_encoder_marker_to_selected_target'||data.action==='zero_encoder_marker')document.getElementById('alignEncoderToTargetStatus').textContent=text;return; }
+        if (data.event === 'command_error') { const text=`${data.action||'Command'} rejected: ${data.message}`;document.getElementById('message').textContent=text;if(['set_camera','set_camera_buffer_depth'].includes(data.action)){
+          document.getElementById('cameraApplyStatus').textContent=text;
+          if(data.action==='set_camera_buffer_depth')delete document.getElementById('cameraBufferDepth').dataset.pending;
+        }if(data.action==='start_orientation_learning')document.getElementById('orientationStatus').textContent=text;if(data.action==='center_selected')document.getElementById('centerSelectedStatus').textContent=text;if(data.action==='clear_selection')document.getElementById('topClearTargetStatus').textContent=text;if(data.action==='align_encoder_marker_to_selected_target'||data.action==='zero_encoder_marker')document.getElementById('alignEncoderToTargetStatus').textContent=text;return; }
         update(data);
       };
     }
@@ -1062,6 +1066,7 @@
     }
     function setSocket(text, good) {
       if (!good) {
+        delete document.getElementById('cameraBufferDepth').dataset.pending;
         showEmergencyLink(false);
         document.getElementById('precisionStatus').textContent = 'Dashboard disconnected; motion unknown.';
         document.getElementById('precisionDistance').hidden = true;
@@ -1254,7 +1259,9 @@
       document.getElementById('dy').textContent = fmt(data.error_y_px, ' px');
       document.getElementById('fps').textContent = fmt(data.capture_fps, ' FPS');
       document.getElementById('rawCaptureRate').textContent = fmt(data.raw_capture_fps, ' FPS');
-      document.getElementById('cameraBufferDepth').value = String(data.camera_buffer_depth || 16);
+      const depth = document.getElementById('cameraBufferDepth');
+      if (depth.dataset.pending === String(data.camera_buffer_depth)) delete depth.dataset.pending;
+      if (!depth.dataset.pending) depth.value = String(data.camera_buffer_depth || 16);
       document.getElementById('trackerSkips').textContent = data.camera_buffer ? data.raw_frames_skipped ?? '—' : '—';
       document.getElementById('publicationAge').textContent = fmt(data.frame_age_at_publication_ms, ' ms');
       document.getElementById('latency').textContent = fmt(data.processing_ms, ' ms');
@@ -1266,7 +1273,7 @@
       coordination.value = data.motion_coordination || hil.motion_coordination || 'vector';
       coordination.disabled = Boolean(hil.enabled);
       document.getElementById('trackingMethodHelp').textContent = hil.enabled
-        ? 'Stop Tracking to change the mount tracking method.'
+        ? 'Stop tracking to change the mount method, target path or backlash control.'
         : '';
       const independent = coordination.value === 'independent';
       const vectorPath = document.getElementById('vectorPath');
@@ -1457,7 +1464,7 @@
       const activeDevice=String(data.camera_device||''),cameraFamily=activeDevice.startsWith('zwoasi:')?'zwo':(activeDevice.startsWith('picamera2:')?'picamera2':(activeDevice.startsWith('picamera:')?'picamera':(activeDevice.startsWith('v4l2:')?'uvc':'other'))),cameraFamilyName=cameraFamily==='zwo'?'ZWO ASI':(cameraFamily==='picamera2'?'Raspberry Pi Picamera2':(cameraFamily==='picamera'?'Raspberry Pi legacy camera':(cameraFamily==='uvc'?'Generic USB/UVC':'Active camera')));document.getElementById('cameraExposureLegend').textContent=`${cameraFamilyName} exposure and gain`;document.getElementById('cameraControlProfile').textContent=cameraAuto.available?`${cameraFamilyName} profile — this panel shows only controls reported by the active camera backend. Hardware ranges come from that driver.`:`${cameraFamilyName} profile — this capture backend does not currently expose adjustable exposure/gain controls to the dashboard.`;document.getElementById('autoExposureLabel').textContent=cameraFamily==='zwo'?'Automatic exposure and gain (ZWO AE/AGC)':(cameraFamily==='picamera2'?'Automatic exposure and gain (libcamera AE/AGC)':(cameraFamily==='picamera'?'Automatic exposure and gain (legacy MMAL)':'Automatic exposure and gain'));manualGain.step=cameraFamily==='zwo'?'1':'0.1';document.getElementById('cameraControlWarning').hidden=!cameraAuto.available;document.getElementById('autoExposureGroup').hidden=!cameraAuto.available||!autoSupported;document.getElementById('exposureSliderGroup').hidden=!cameraAuto.available||!manualExposureSupported;document.getElementById('manualCameraControls').hidden=!cameraAuto.available||(!manualExposureSupported&&!manualGainSupported);document.getElementById('applyExposure').hidden=!cameraAuto.available||(!manualExposureSupported&&!manualGainSupported);document.getElementById('gainLock').hidden=cameraFamily!=='zwo'||!autoSupported||!manualGainSupported;agcLock.hidden=!cameraAuto.available||!autoSupported||!manualExposureSupported||!manualGainSupported;agcLock.textContent=cameraAuto.agc_locked?'UNLOCK EXPOSURE + GAIN — RETURN TO AUTO':'LOCK EXPOSURE + GAIN AT CURRENT VALUES';
       const exposureStrategy=document.getElementById('exposureStrategy'),strategySupported=Boolean(cameraCapabilities.automatic_exposure_frame_limit);document.getElementById('exposureStrategyGroup').hidden=!cameraAuto.available||!autoSupported||!strategySupported;if(!exposureStrategy.dataset.pending&&cameraAuto.strategy)exposureStrategy.value=cameraAuto.strategy;exposureStrategy.disabled=!cameraAuto.available||!autoSupported||!strategySupported||!autoExposure.checked;const frameLimit=cameraAuto.frame_exposure_limit_us;document.getElementById('exposureStrategyStatus').hidden=!cameraAuto.available;document.getElementById('exposureStrategyStatus').textContent=!strategySupported?'This camera driver does not expose an automatic-exposure ceiling; low-light integration remains in effect.':cameraAuto.strategy==='frame-rate'?`Maintain requested frame rate: automatic exposure ceiling ${frameLimit??'one frame interval'} µs; the camera may choose any shorter value. Gain may rise and the image may remain underexposed. USB and processing limits can still reduce actual FPS.`:'Low-light integration: automatic exposure may exceed one requested frame interval, reducing actual FPS to gather more light.';
       document.getElementById('currentCameraExposure').textContent=cameraAuto.exposure_time_us!=null?`${cameraAuto.exposure_time_us} µs`:'Not reported';document.getElementById('currentCameraGain').textContent=cameraAuto.analogue_gain!=null?Number(cameraAuto.analogue_gain).toFixed(2):'Not reported';document.getElementById('currentCameraControlReadouts').hidden=!cameraAuto.available;
-      const activeCamera=(data.cameras||[]).find(camera=>camera.device===data.camera_device),yesNo=value=>value?'available':'unavailable';document.getElementById('cameraCapabilitySummary').textContent=`Selected camera capabilities — manual exposure: ${yesNo(cameraCapabilities.manual_exposure)}; automatic exposure: ${yesNo(cameraCapabilities.automatic_exposure)}; manual gain: ${yesNo(cameraCapabilities.manual_gain)}; automatic gain: ${yesNo(cameraCapabilities.automatic_gain)}; frame-budget/integration choice: ${yesNo(cameraCapabilities.automatic_exposure_frame_limit)}. Mode source: ${activeCamera?.settings_source||'not reported'}`;
+      const activeCamera=(data.cameras||[]).find(camera=>camera.device===data.camera_device),yesNo=value=>value?'available':'unavailable';document.getElementById('cameraCapabilitySummary').textContent=`Live camera (${activeCamera?.name||data.camera_device}) — manual exposure: ${yesNo(cameraCapabilities.manual_exposure)}; automatic exposure: ${yesNo(cameraCapabilities.automatic_exposure)}; manual gain: ${yesNo(cameraCapabilities.manual_gain)}; automatic gain: ${yesNo(cameraCapabilities.automatic_gain)}; frame-budget/integration choice: ${yesNo(cameraCapabilities.automatic_exposure_frame_limit)}. Mode source: ${activeCamera?.settings_source||'not reported'}`;
       const gainLock=document.getElementById('gainLock');gainLock.disabled=!cameraAuto.available||!autoSupported||!manualGainSupported;gainLock.textContent=cameraAuto.gain_locked?'UNLOCK GAIN — RETURN TO ZWO AE/AGC':'LOCK GAIN / USE SOFTWARE AUTO EXPOSURE';gainLock.className=cameraAuto.gain_locked?'active-on':'';document.getElementById('gainLockStatus').textContent=cameraAuto.gain_locked?`GAIN LOCKED at ${cameraAuto.analogue_gain!=null?Number(cameraAuto.analogue_gain).toFixed(0):'—'} — ZWO hardware AE/AGC is off; dashboard software auto-exposure is active at ${cameraAuto.exposure_time_us??'—'} µs.`:'ZWO AE/AGC currently controls exposure and gain together. Lock Gain turns hardware AE/AGC off, holds integer gain fixed, and uses dashboard software auto-exposure.';
       if(data.target_lock_exposure?.active){autoExposure.disabled=exposureValue.disabled=manualExposure.disabled=manualGain.disabled=true;document.getElementById('applyExposure').disabled=agcLock.disabled=gainLock.disabled=exposureStrategy.disabled=true;}
       const curve=data.image_curve||{},curveBlack=document.getElementById('curveBlack'),curveWhite=document.getElementById('curveWhite'),curveGamma=document.getElementById('curveGamma');if(!curveBlack.dataset.pending&&curve.black!=null)curveBlack.value=curve.black;if(!curveWhite.dataset.pending&&curve.white!=null)curveWhite.value=curve.white;if(!curveGamma.dataset.pending&&curve.gamma!=null)curveGamma.value=curve.gamma;[curveBlack,curveWhite,curveGamma].forEach(e=>e.disabled=false);document.getElementById('applyCurve').disabled=false;document.getElementById('curveSummary').textContent=`Black ${curveBlack.value}; white ${curveWhite.value}; gamma ${Number(curveGamma.value).toFixed(2)}.`;
@@ -1529,17 +1536,31 @@
 
     function updateCameras(cameras,currentDevice,currentSetting,currentRole){
       const camera=document.getElementById('cameraSelect'),signature=cameras.map(c=>`${c.device}:${c.settings.length}:${c.available!==false}`).join('|');
-      if(camera.dataset.applied===currentDevice){delete camera.dataset.pending;delete camera.dataset.applied;}
+      if(camera.dataset.applied===currentDevice && document.getElementById('cameraRole').dataset.applied===currentRole
+          && currentSetting && document.getElementById('cameraSetting').dataset.applied){
+        const requested=JSON.parse(document.getElementById('cameraSetting').dataset.applied);
+        if(requested.width===currentSetting.width && requested.height===currentSetting.height && Math.abs(requested.fps-currentSetting.fps)<.01){
+          delete camera.dataset.pending; delete camera.dataset.applied;
+          document.getElementById('cameraApplyStatus').textContent='Applied '+currentDevice+' · '+currentSetting.width+' × '+currentSetting.height+' @ '+currentSetting.fps+' FPS requested.';
+        }
+      }
       if(camera.dataset.signature!==signature){camera.innerHTML=cameras.length?'':'<option value="">No CSI, USB/V4L2, or ZWO ASI cameras found</option>';cameras.forEach(c=>{const o=document.createElement('option');o.value=c.device;o.disabled=c.available===false;o.textContent=`${c.name} — ${c.transport||'camera'}${c.available===false?' — unavailable':''}`;o.title=c.error||c.settings_source||'';camera.appendChild(o);});camera.dataset.signature=signature;}
       if(cameras.some(c=>c.device===currentDevice)&&!camera.dataset.pending)camera.value=currentDevice;
       const selected=cameras.find(c=>c.device===camera.value),setting=document.getElementById('cameraSetting'),settingSignature=selected?`${selected.device}:${selected.settings.map(s=>`${s.width}x${s.height}@${s.fps}`).join(',')}`:'';
-      if(setting.dataset.applied&&currentSetting){const applied=JSON.parse(setting.dataset.applied);if(applied.width===currentSetting.width&&applied.height===currentSetting.height&&Math.abs(applied.fps-currentSetting.fps)<.01){delete setting.dataset.pending;delete setting.dataset.applied;}}
+      if(!camera.dataset.applied&&setting.dataset.applied&&currentSetting){const applied=JSON.parse(setting.dataset.applied);if(applied.width===currentSetting.width&&applied.height===currentSetting.height&&Math.abs(applied.fps-currentSetting.fps)<.01){delete setting.dataset.pending;delete setting.dataset.applied;}}
       document.getElementById('cameraSettingsSource').textContent=selected?.settings_source||'The selected camera did not report how these choices were determined.';
       if(setting.dataset.signature!==settingSignature){setting.innerHTML=selected?'':'<option value="">Select a camera</option>';if(selected)selected.settings.forEach(s=>{const o=document.createElement('option');o.value=JSON.stringify(s);o.textContent=`${s.width} × ${s.height} @ ${s.fps.toFixed(2)} FPS${s.mode_kind?' — '+s.mode_kind:''}`;setting.appendChild(o);});setting.dataset.signature=settingSignature;}
-      if(selected&&currentSetting&&!setting.dataset.pending){const match=[...setting.options].find(o=>{const s=JSON.parse(o.value);return s.width===currentSetting.width&&s.height===currentSetting.height&&Math.abs(s.fps-currentSetting.fps)<.01;});if(match)setting.value=match.value;}
-      const role=document.getElementById('cameraRole'),roles=selected?.roles||[{value:'tracking',label:'Primary tracking camera'},{value:'acquisition',label:'Preview / acquisition camera'},{value:'recording',label:'Imaging / recording camera'}],roleSignature=roles.map(r=>r.value).join('|');if(role.dataset.applied===currentRole){delete role.dataset.pending;delete role.dataset.applied;}if(role.dataset.signature!==roleSignature){role.innerHTML='';roles.forEach(r=>{const o=document.createElement('option');o.value=r.value;o.textContent=r.label;role.appendChild(o);});role.dataset.signature=roleSignature;}if(!role.dataset.pending&&roles.some(r=>r.value===currentRole))role.value=currentRole;document.getElementById('cameraRoleHelp').textContent=role.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';
+      if(selected?.device===currentDevice&&currentSetting&&!setting.dataset.pending){const match=[...setting.options].find(o=>{const s=JSON.parse(o.value);return s.width===currentSetting.width&&s.height===currentSetting.height&&Math.abs(s.fps-currentSetting.fps)<.01;});if(match)setting.value=match.value;}
+      const role=document.getElementById('cameraRole'),roles=selected?.roles||[{value:'tracking',label:'Primary tracking camera'},{value:'acquisition',label:'Preview / acquisition camera'},{value:'recording',label:'Imaging / recording camera'}],roleSignature=roles.map(r=>r.value).join('|');if(!camera.dataset.applied&&role.dataset.applied===currentRole){delete role.dataset.pending;delete role.dataset.applied;}if(role.dataset.signature!==roleSignature){role.innerHTML='';roles.forEach(r=>{const o=document.createElement('option');o.value=r.value;o.textContent=r.label;role.appendChild(o);});role.dataset.signature=roleSignature;}if(!role.dataset.pending&&roles.some(r=>r.value===currentRole))role.value=currentRole;document.getElementById('cameraRoleHelp').textContent=role.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';
       [document.getElementById('refreshCameras'),document.getElementById('applyCamera'),document.getElementById('liveBoxSize'),document.getElementById('liveTracker')].forEach(e=>e.disabled=Boolean(state?.hardware_loop?.enabled));
       const secondary=state?.secondary_cameras||{}, worker=secondary[role.value];
+      const apply = document.getElementById('applyCamera');
+      const owner = Object.keys(secondary).find(name => secondary[name].device === camera.value);
+      apply.dataset.releaseSecondary = owner || '';
+      apply.textContent = state?.hardware_loop?.enabled ? 'Stop tracking to apply camera settings' : owner ? 'End ' + owner + ' feed and switch live camera' :
+        camera.value !== currentDevice ? 'Switch live camera' : 'Apply camera settings';
+      apply.disabled = !selected || !setting.value || Boolean(state?.hardware_loop?.enabled);
+      apply.title = state?.hardware_loop?.enabled ? 'Stop tracking before changing the live camera.' : '';
       document.getElementById('startSecondaryCamera').disabled=!setting.value||camera.value===currentDevice||role.value==='tracking'||role.value===state?.camera_role||Boolean(worker);
       document.getElementById('stopSecondaryCamera').disabled=!worker;
       document.getElementById('secondaryStatus').textContent=Object.entries(secondary).map(([name,w])=>
@@ -1849,7 +1870,7 @@
     document.getElementById('liveRecord').onclick=()=>send({action:'set_recording',enabled:!Boolean(state?.recording)});
     document.getElementById('refreshCameras').onclick=()=>send({action:'refresh_cameras'});
     document.getElementById('recoverCamera').onclick=()=>{document.getElementById('cameraRecoveryStatus').textContent='Recovery request sent; waiting for the camera worker.';document.getElementById('recoverCamera').disabled=true;send({action:'recover_camera'});};
-    document.getElementById('cameraSelect').onchange=e=>{e.target.dataset.pending='1';updateCameras(state?.cameras||[],e.target.value,null,document.getElementById('cameraRole').value);};
+    document.getElementById('cameraSelect').onchange=e=>{e.target.dataset.pending='1';updateCameras(state?.cameras||[],state?.camera_device,state?.camera_settings,state?.camera_role);};
     document.getElementById('cameraRole').onchange=e=>{e.target.dataset.pending='1';document.getElementById('cameraRoleHelp').textContent=e.target.value==='tracking'?'Primary tracking permits telescope correction.':'This role provides images without permitting optical motor output. Change to Primary tracking camera to drive the mount.';};
     document.getElementById('cameraSetting').onchange=e=>e.target.dataset.pending='1';
     const scopeEl=id=>document.getElementById(id);
@@ -2013,7 +2034,10 @@
         role:document.getElementById('cameraRole').value,...JSON.parse(setting)});
     };
     document.getElementById('stopSecondaryCamera').onclick=()=>send({action:'stop_secondary_camera',role:document.getElementById('cameraRole').value});
-    document.getElementById('applyCamera').onclick=()=>{const c=document.getElementById('cameraSelect'),s=document.getElementById('cameraSetting'),r=document.getElementById('cameraRole');if(!c.value||!s.value)return;const setting=JSON.parse(s.value);c.dataset.pending='1';s.dataset.pending='1';r.dataset.pending='1';c.dataset.applied=c.value;s.dataset.applied=s.value;r.dataset.applied=r.value;send({action:'set_camera',device:c.value,role:r.value,...setting});};
+    document.getElementById('applyCamera').onclick=()=>{const c=document.getElementById('cameraSelect'),s=document.getElementById('cameraSetting'),r=document.getElementById('cameraRole');if(!c.value||!s.value)return;const setting=JSON.parse(s.value);c.dataset.pending='1';s.dataset.pending='1';r.dataset.pending='1';c.dataset.applied=c.value;s.dataset.applied=s.value;r.dataset.applied=r.value;const status=document.getElementById('cameraApplyStatus');
+      if(socket?.readyState!==WebSocket.OPEN){status.textContent='Dashboard disconnected. Reconnect and apply again.';return;}
+      status.textContent='Applying camera settings…';
+      send({action:'set_camera',device:c.value,role:r.value,release_secondary:document.getElementById('applyCamera').dataset.releaseSecondary,...setting});};
     ['autoExposure','manualGain','exposureStrategy'].forEach(id=>document.getElementById(id).onchange=e=>{e.target.dataset.pending='1';if(id==='autoExposure'){const exposureSlider=document.getElementById('exposureValue'),manualExposure=document.getElementById('manualExposure');if(e.target.checked)rememberManualExposure(manualExposure.value||exposureSlider.value);else restoreManualExposure();exposureSlider.disabled=e.target.checked;manualExposure.disabled=e.target.checked;document.getElementById('manualGain').disabled=e.target.checked;document.getElementById('exposureStrategy').disabled=!e.target.checked;}});
     document.getElementById('manualGain').oninput=e=>{e.target.dataset.pending='1';delete e.target.dataset.applied;};
     document.getElementById('manualExposure').oninput=e=>{e.target.dataset.pending='1';delete e.target.dataset.applied;setExposureSlider(e.target.value,{remember:true});};
@@ -2104,8 +2128,15 @@
     }, 500);
     previewSize.onchange = openPreview;
     document.addEventListener('visibilitychange', openPreview);
-    document.getElementById('cameraBufferDepth').onchange = e =>
+    document.getElementById('cameraBufferDepth').onchange = e => {
+      if (socket?.readyState !== WebSocket.OPEN) {
+        e.target.value = String(state?.camera_buffer_depth || 16);
+        document.getElementById('cameraApplyStatus').textContent = 'Dashboard disconnected. Reconnect to change the camera buffer.';
+        return;
+      }
+      e.target.dataset.pending = e.target.value;
       send({action:'set_camera_buffer_depth', frames:Number(e.target.value)});
+    };
     connect();
     window.addEventListener('load', openPreview, {once:true});
   </script>

@@ -49,6 +49,26 @@ class VisionDashboardTests(unittest.TestCase):
             engine.start_secondary_camera('zwoasi:0', 640, 480, 15, 'recording')
         self.assertEqual(engine.secondary_cameras, {})
 
+    def test_live_camera_handoff_requires_matching_secondary_role(self):
+        engine = VisionDashboardEngine(source='zwoasi', device='zwoasi:0')
+        engine.cameras = [{'device': 'picamera2:0', 'settings': [
+            {'width': 640, 'height': 480, 'fps': 30}]}]
+        worker = MagicMock()
+        worker.session.device = 'picamera2:0'
+        worker.thread.is_alive.return_value = True
+        engine.secondary_cameras['acquisition'] = worker
+        args = ('picamera2:0', 640, 480, 30)
+        with self.assertRaisesRegex(ValueError, 'Stop the acquisition'):
+            engine.set_camera(*args, release_secondary='recording')
+        worker.stopping.set.assert_not_called()
+        with self.assertRaisesRegex(ValueError, 'still closing'):
+            engine.set_camera(*args, release_secondary='acquisition')
+        self.assertEqual(engine.device, 'zwoasi:0')
+        worker.thread.is_alive.side_effect = [True, False]
+        engine.set_camera(*args, release_secondary='acquisition')
+        self.assertEqual(engine.device, 'picamera2:0')
+        self.assertTrue(engine.camera_reopen_requested)
+
     def setUp(self):
         # Unit tests must never enumerate or open the Pi's physical CSI camera
         # while the live tracker owns it.  Hardware availability is covered by
