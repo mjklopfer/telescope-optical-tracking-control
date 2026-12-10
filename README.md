@@ -14,6 +14,12 @@ AUX motor communication and the Control Bridge. This repository owns the camera,
 target selection, optical tracking, mapping, browser dashboard, telemetry and
 tracking-control algorithms.
 
+On the MacBook Pro, Python 3.11.4 served the dashboard and reported a lock on
+54 sampled synthetic frames at 640×480 with motor output disabled. macOS
+enumerated the FaceTime HD camera. Live webcam capture still required camera
+permission. Mac ZWO capture and physical mount tracking remain unverified.
+[Mac webcam check and approval](docs/USER-GUIDE.md#mac-webcam-sanity-check)
+
 ![Live tracking overview](docs/images/live-tracking-overview.png)
 
 *A demonstrated live run with a ZWO camera, measured two-axis mapping, fresh
