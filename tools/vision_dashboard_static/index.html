@@ -11,27 +11,22 @@
     body { margin:0; font:14px system-ui, sans-serif; background:#0e141b; color:var(--text); }
     header { padding:14px 18px; border-bottom:1px solid var(--line); display:grid;
       grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; }
-    .header-status-strip { display:grid; grid-template-columns:11rem 8.5rem 11rem 18rem;
-      gap:6px; align-items:stretch; min-width:0; }
-    .header-status-strip .mode-rocker { display:grid; grid-template-columns:1fr 1fr; min-width:0; }
-    .header-status-strip .mode-rocker button { min-width:0; padding:4px; font-size:13px; }
-    .header-status-strip .badge { min-width:0; min-height:2.7rem; display:flex; align-items:center;
-      justify-content:center; text-align:center; line-height:1.12; white-space:normal; overflow-wrap:anywhere; }
-    #compactMotorLabel { display:none; }
-    @media(max-width:1220px) {
-      header { grid-template-columns:minmax(0,1fr); }
-      .header-status-strip { grid-template-columns:11rem 8.5rem 11rem minmax(12rem,1fr); }
-    }
-    @media(max-width:760px) {
-      .header-status-strip { grid-template-columns:minmax(7rem,1.1fr) repeat(3,minmax(0,1fr)); }
-      .header-status-strip .badge { font-size:12px; padding:4px; }
-      #compactMotorLabel { display:inline; }
-      #fullMotorLabel, .mode-suffix { display:none; }
-    }
-    @media(max-width:520px) {
-      header { padding:8px; }
-      .header-status-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    }
+    .header-status-strip { display:flex; align-items:center; flex-wrap:wrap; gap:10px; min-width:0; }
+    .header-status-strip .mode-rocker { display:grid; grid-template-columns:1fr 1fr; }
+    .header-status-strip .mode-rocker button { min-width:0; padding:4px 8px; font-size:13px; }
+    .header-indicators { display:grid; grid-template-columns:1.1fr 1.2fr 1fr; align-items:center;
+      width:22rem; max-width:100%; padding:4px; border:1px solid var(--line); border-radius:4px; background:#101820; }
+    .header-indicators .badge { display:flex; align-items:center; justify-content:center; gap:5px;
+      height:20px; min-width:0; padding:0 2px; background:transparent; border-radius:0;
+      font-size:10px; line-height:1; white-space:nowrap; font-weight:650; color:var(--text); }
+    .header-indicators .badge + .badge { border-left:1px solid var(--line); }
+    .header-indicators .badge::before { content:""; width:6px; height:6px; border-radius:50%;
+      flex:none; background:var(--muted); }
+    .header-indicators .locked::before { background:var(--green); }
+    .header-indicators .lost::before, .header-indicators .error::before { background:var(--red); }
+    .header-indicators .searching::before, .header-indicators .coasting::before { background:var(--amber); }
+    @media(max-width:900px) { header { grid-template-columns:minmax(0,1fr); } }
+    @media(max-width:520px) { header { padding:8px; } .mode-suffix { display:none; } }
     .app-title { min-width:0; }
     h1 { font-size:19px; margin:0; }
     .app-subtitle { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
@@ -222,9 +217,11 @@
     <div class="app-title"><h1>Celestron Telescope Optical Tracking Control</h1><span class="app-subtitle">Wi-Fi GoTo mount optical tracking via Raspberry Pi</span></div>
     <div class="header-status-strip">
       <div class="mode-rocker"><button id="liveMode" aria-label="Live mode">LIVE<span class="mode-suffix"> MODE</span></button><button id="testMode" aria-label="Test mode">TEST<span class="mode-suffix"> MODE</span></button></div>
-      <span id="socketBadge" class="badge searching">CONNECTING</span>
-      <span id="trackBadge" class="badge searching">STARTING</span>
-      <span id="motorBadge" class="badge error" title="Motor output disabled"><span id="fullMotorLabel">MOTOR OUTPUT DISABLED</span><span id="compactMotorLabel">MOTOR OFF</span></span>
+      <div class="header-indicators" role="group" aria-label="Dashboard, optical lock and motor status">
+        <span id="socketBadge" class="badge searching" title="Dashboard connection">CONNECTING</span>
+        <span id="trackBadge" class="badge searching" title="Optical target lock">STARTING</span>
+        <span id="motorBadge" class="badge error" title="Motor output disabled">MOTOR OFF</span>
+      </div>
     </div>
     <div class="emergency-stop-row"><button id="emergencyStop" class="link-unconfirmed" title="Motor link unconfirmed. Stop delivery cannot be confirmed.">EMERGENCY STOP · LINK UNCONFIRMED</button></div>
   </header>
@@ -1429,8 +1426,8 @@
       else if (hil.enabled) motorLabels = ['TRACKING ARMED', 'ARMED'];
       else if (hil.available && hil.connection === 'live') motorLabels = ['MOTOR LINK READY', 'LINK READY'];
       else motorLabels = ['MOTOR LINK UNAVAILABLE', 'LINK DOWN'];
-      document.getElementById('fullMotorLabel').textContent = motorLabels[0];
-      document.getElementById('compactMotorLabel').textContent = motorLabels[1];
+      motorBadge.textContent = motorLabels[1];
+      motorBadge.setAttribute('aria-label', motorLabels[0]);
       motorBadge.title = motorLabels[0];
       motorBadge.className=`badge ${softRunning?'searching':(hil.enabled?(confirmation.state==='moving'?'locked':confirmation.state==='lagging'?'searching':'locked'):(hil.available&&hil.connection==='live'?'':'error'))}`;
       const targetRate=hil.target_rate?` target rate AZ ${hil.target_rate.azimuth_deg_s.toFixed(2)}°/s, EL ${hil.target_rate.elevation_deg_s.toFixed(2)}°/s;`:'';
